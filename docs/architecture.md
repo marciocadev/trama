@@ -110,7 +110,7 @@ The last test used a separate `CLAUDE_CONFIG_DIR` and a local fake of the Messag
 
 ## Phase 1 results
 
-Measured on 2026-12-22 with the same setup, through the real engine. `pnpm simulate` repeats all but the last two. The tests also pass on Node 22.24.0 with two cores, and a whole prompt runs on Node 22.13.0 with the fake Claude.
+Measured on 2026-12-22 with the same setup, through the real engine. `pnpm simulate` repeats all but the last two. A whole prompt runs on Node 22.13.0 with the fake Claude.
 
 | Scenario                                                       | Result                                                |
 | -------------------------------------------------------------- | ----------------------------------------------------- |
@@ -151,6 +151,8 @@ Measured on 2026-12-22 on Ubuntu 26.04 in WSL2, with the real window on a virtua
 | Do moving, resizing, the minimum size, maximizing and minimizing work without a native frame? | Yes            |
 
 The Prompt tab was measured against `docs/design/trama-visual.html` at 1280 × 820. The box, the tabs, the bars and the page have the same size and height. The tabs start 10 px further right, because the window buttons are 24 px wide to be easier to hit. Captures: [1280 × 820](design/phase-2/prompt-1280x820.png) and [880 × 600](design/phase-2/prompt-880x600.png).
+
+All tests also pass on Node 22.24.0 in a clean copy. With Volta, `pnpm` picks its own Node whatever comes first on the `PATH`: `pnpm exec node -v` tells which one it is.
 
 Not tested yet: Windows and macOS.
 
