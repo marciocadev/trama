@@ -1,0 +1,29 @@
+import type { Request } from "@trama/core/protocol";
+
+export type EngineOutput =
+  | { type: "line"; line: string }
+  /** The engine ended. `stderr` is the last part of its log. */
+  | { type: "exited"; stderr: string };
+
+export type Platform = "windows" | "macos" | "linux";
+
+/** What the page needs from outside. Tauri provides it, and `src/demo` in a normal browser. */
+export type Backend = {
+  platform: Platform;
+  /** Asks the user for a folder. Null when they cancel. */
+  pickFolder: () => Promise<string | null>;
+  /** Starts the engine of a project, or takes over the one that is already running. */
+  startEngine: (root: string, onOutput: (output: EngineOutput) => void) => Promise<void>;
+  send: (root: string, request: Request) => Promise<void>;
+  minimize: () => void;
+  toggleMaximize: () => void;
+  close: () => void;
+};
+
+export class BackendError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}

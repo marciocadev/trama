@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./decisions": "./src/decisions.ts",
-    "./protocol": "./src/protocol.ts"
+    "./protocol": "./src/protocol.ts",
+    "./client": "./src/client.ts"
   },
   "dependencies": {
     "diff": "^9.0.0",

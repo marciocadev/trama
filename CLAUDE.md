@@ -1,6 +1,6 @@
 # Trama
 
-Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a prompt, Claude proposes a plan as a graph of steps, the user approves it in the app, and hooks record the code each step wrote. The plugin, `core` and the engine exist (phase 1); the desktop app does not yet. `TRAMA.md` is the specification, in Portuguese; everything else in this repository is in English. Work on one phase at a time, and only when the user asks for it.
+Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a prompt, Claude proposes a plan as a graph of steps, the user approves it in the app, and hooks record the code each step wrote. The plugin, `core`, the engine and the window with the Prompt tab exist (phase 2); the Graph tab is a placeholder without approval. `TRAMA.md` is the specification, in Portuguese; everything else in this repository is in English. Work on one phase at a time, and only when the user asks for it.
 
 ## Packages
 
@@ -11,13 +11,17 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - `packages/engine`: one Node process per open project. Starts `claude` and serves the app (`docs/protocol.md`).
   - `test/fake-claude.ts` replaces Claude in the tests and runs the real hooks and MCP server.
 - `scripts/simulate-app.ts`: drives the engine with the real `claude`.
-- Later: `apps/desktop` (phase 2).
+- `apps/desktop`: the window. `src` is React, `src-tauri` is Rust.
+  - `src/app/controller.ts` has every action of the user; components call it and follow its store.
+  - `src/demo` replaces Tauri and the engine in a normal browser. `?demo=` opens each situation.
 
 ## Commands
 
-- `pnpm check`: types, lint, `plugin/dist` up to date, tests. Must pass before a commit.
+- `pnpm check`: types, lint, `plugin/dist` up to date, Rust, tests. Must pass before a commit.
 - `pnpm build`: rebuild `plugin/dist` and the engine.
 - `pnpm format`: fix formatting and lint.
+- `pnpm --filter desktop dev`: the page in a browser, with demonstration data.
+- `pnpm --filter desktop tauri dev`: the real app.
 - `pnpm simulate [plan] [partial] [question] [guard] [allow] [deny] [failing] [cancel]`: real integration. Spends the user's Claude usage.
 - `claude plugin validate --strict ./plugin` and `claude plugin validate --strict .`
 

@@ -3,7 +3,7 @@
 Trama has two parts that meet in one SQLite file, `.trama/local/trama.db`, inside the user's project.
 
 - **Plugin** (`plugin/`, sources in `packages/plugin-src`): runs inside Claude Code. The MCP server receives the plan and waits for the user. The hooks block edits that have no approved step and record the ones that happen.
-- **App**: the engine (`packages/engine`) is a Node process per open project. It starts Claude, writes the user's decisions and reports what changes. The window (phase 2) will talk to it with the [protocol](protocol.md).
+- **App**: the engine (`packages/engine`) is a Node process per open project. It starts Claude, writes the user's decisions and reports what changes. The window (`apps/desktop`) talks to it with the [protocol](protocol.md).
 
 `packages/core` holds the schema, the rules and all the SQL. Plugin and engine bundle it. The user's decisions live apart, in `@trama/core/decisions`. The build of the plugin fails if that module ends up in its bundle, so nothing Claude can call is able to approve.
 
@@ -52,6 +52,23 @@ Text is stored compressed. It is left out for binary files, files over 2 MB, sen
 ### When the engine dies
 
 Closing the app, or an unexpected error in the engine, stops Claude first: SIGINT, then the whole process group after 5 s. If the engine is killed, Claude goes on: measured, it was still running 8 s later. The next start marks that prompt as `interrupted` and withdraws its step. From then on the hooks deny its edits and permission requests, and the server refuses its plans and steps. Until then it can only go on with steps that were already approved.
+
+## The window
+
+```
+React page  ──invoke──►  Rust  ──stdin──►  engine (one per open project)
+            ◄─Channel──        ◄─stdout─
+```
+
+- **Rust** (`src-tauri`) starts the engines, passes lines on and opens the folder dialog. It refuses operations that are not in the protocol and does not read anything else.
+- **The page** has no access to files, shell or network: the content security policy allows only its own files and the calls to Rust. `src/lib/tauri.ts` is the only file that calls Tauri, and the linter enforces it.
+- **`Controller`** has every action of the user, and **`Project`** follows one engine. Both are plain classes with a store, so the tests run them against the real engine without a window.
+- **Engines stay alive** when the user moves to another project, so its run goes on. An engine ends when its stdin closes, which also happens if the app crashes.
+- **After the page reloads**, Rust hands it the engine that is already running.
+- **A folder is opened only after the user says they trust it.** `claude -p` runs the hooks and MCP servers of a project without asking. The page remembers the answer, the drafts, the model and the recent projects in its local storage.
+- **In a normal browser**, `src/demo` takes the place of Tauri and the engine and speaks the same protocol. `?demo=` opens each situation: `empty`, `new`, `loading`, `missing`, `logged_out`, `already_open`, `stopped`, `no_node`.
+
+The app needs `node` and `claude` on the `PATH` it was started with. On macOS and Linux, an app started from an icon may have a shorter `PATH` than a terminal. Phase 4 ships its own Node and has to solve this for `claude`.
 
 ## Phase 0 results
 
@@ -120,6 +137,23 @@ The first version of the partial approval told Claude nothing about the steps th
 
 `packages/engine/test/fake-claude.ts` stands in for `claude -p`. It prints the same kind of stream and runs the real hooks and the real server from `plugin/`, so the engine tests cover everything except the model. CI runs them through `pnpm check`.
 
+## Phase 2 results
+
+Measured on 2026-12-22 on Ubuntu 26.04 in WSL2, with the real window on a virtual display (Xvfb and Openbox), driven by WebKitWebDriver and `xdotool`. These tools are not part of the repository.
+
+| Question                                                             | Result                                          |
+| -------------------------------------------------------------------- | ----------------------------------------------- |
+| Does the box have the focus when the app opens?                      | Yes: typing without a click reaches it          |
+| Does a prompt reach the real Claude?                                 | Yes: folder dialog, trust, send, answer on screen |
+| Does opening a project create files?                                 | No. Only sending the first prompt does          |
+| Do `Ctrl+.`, reconnecting after the engine is killed, and reloading work? | Yes                                        |
+| Does closing the window end the engine and Claude during a run?      | Yes, in about a second                          |
+| Do moving, resizing, the minimum size, maximizing and minimizing work without a native frame? | Yes            |
+
+The Prompt tab was measured against `docs/design/trama-visual.html` at 1280 × 820. The box, the tabs, the bars and the page have the same size and height. The tabs start 10 px further right, because the window buttons are 24 px wide to be easier to hit. Captures: [1280 × 820](design/phase-2/prompt-1280x820.png) and [880 × 600](design/phase-2/prompt-880x600.png).
+
+Not tested yet: Windows and macOS.
+
 ### Left for later phases
 
-Writing and importing `.trama/history/` (phase 4; the `history` setting is already stored), and starting the engine through `wsl.exe` (phase 4).
+Writing and importing `.trama/history/` (phase 4; the `history` setting is already stored), and starting the engine through `wsl.exe` (phase 4). The graph, the approval, the permissions and the diffs (phase 3).

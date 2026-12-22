@@ -221,7 +221,7 @@ describe.concurrent("queue and cancellation", () => {
     expect((await app.until(waiting.promptId, ended)).status).toBe("answered");
     expect((await app.prompt(dropped.promptId)).status).toBe("interrupted");
     await expect(app.request("prompt.cancel", { promptId: waiting.promptId })).rejects.toThrow(
-      "rule: This prompt is not running.",
+      "This prompt is not running.",
     );
   });
 
@@ -324,7 +324,9 @@ describe.concurrent("project", () => {
       history: true,
       claude: { status: "logged_out", version: "2.1.356" },
     });
-    await expect(app.request("prompt.submit", { text: "Hi" })).rejects.toThrow("not_enabled");
+    await expect(app.request("prompt.submit", { text: "Hi" })).rejects.toMatchObject({
+      code: "not_enabled",
+    });
     expect(existsSync(join(root, ".trama"))).toBe(false);
     expect(await app.request("project.enable", { history: false })).toMatchObject({
       enabled: true,
@@ -343,7 +345,9 @@ describe.concurrent("project", () => {
   test("is open in one window only", async ({ open, start }) => {
     const { root, app } = await open();
     const second = start(root);
-    await expect(second.request("project.open", {})).rejects.toThrow("already_open");
+    await expect(second.request("project.open", {})).rejects.toMatchObject({
+      code: "already_open",
+    });
     await app.close();
     expect(await second.request("project.open", {})).toMatchObject({ enabled: true });
   });
@@ -387,6 +391,8 @@ describe.concurrent("project", () => {
         error: { code: "bad_request" },
       });
     }
-    await expect(app.request("graph.get", { promptId: "ghost" })).rejects.toThrow("rule");
+    await expect(app.request("graph.get", { promptId: "ghost" })).rejects.toMatchObject({
+      code: "rule",
+    });
   });
 });

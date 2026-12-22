@@ -2,28 +2,16 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
-import {
-  Event,
-  type Op,
-  type PromptGraph,
-  RESPONSE_DATA,
-  type Request,
-  Response,
-  type ResponseData,
-} from "@trama/core/protocol";
+import { type Params, ProtocolClient } from "@trama/core/client";
+import { type Event, type Op, type PromptGraph, Response } from "@trama/core/protocol";
 import { ENGINE } from "@trama/engine/build";
-
-type Params<O extends Op> = Omit<Extract<Request, { op: O }>, "id" | "op">;
 
 export class EngineClient {
   readonly events: Event[] = [];
   readonly process: ChildProcess;
-  readonly #waiting = new Map<
-    number,
-    { resolve: (response: Response) => void; reject: (error: Error) => void }
-  >();
-  #closed = false;
-  #nextId = 1;
+  readonly #protocol: ProtocolClient;
+  /** Requests that a test wrote by hand. */
+  readonly #raw = new Map<number, (response: Response) => void>();
 
   constructor(options: { root: string; args: string[]; env?: NodeJS.ProcessEnv }) {
     this.process = spawn(process.execPath, [ENGINE, ...options.args], {
@@ -32,21 +20,17 @@ export class EngineClient {
       stdio: ["pipe", "pipe", process.env.TRAMA_DEBUG ? "inherit" : "ignore"],
     });
     if (!this.process.stdout) throw new Error("No stdout");
+    this.#protocol = new ProtocolClient(
+      (request) => this.send(JSON.stringify(request)),
+      (event) => this.events.push(event),
+    );
     this.process.stdin?.on("error", () => {});
-    this.process.on("close", () => {
-      this.#closed = true;
-      for (const { reject } of this.#waiting.values()) reject(new Error("The engine ended"));
-    });
+    this.process.on("close", () => this.#protocol.end(new Error("The engine ended")));
     createInterface({ input: this.process.stdout }).on("line", (line) => {
-      const message: unknown = JSON.parse(line);
-      const event = Event.safeParse(message);
-      if (event.success) {
-        this.events.push(event.data);
-        return;
-      }
-      const response = Response.parse(message);
-      this.#waiting.get(response.id)?.resolve(response);
-      this.#waiting.delete(response.id);
+      const response = Response.safeParse(JSON.parse(line));
+      const waiting = response.success && this.#raw.get(response.data.id);
+      if (waiting) waiting(response.data);
+      else this.#protocol.receive(line);
     });
   }
 
@@ -54,21 +38,15 @@ export class EngineClient {
     this.process.stdin?.write(`${line}\n`);
   }
 
+  /** Sends a message that may not be in the protocol. */
   async respond(id: number, message: object): Promise<Response> {
-    if (this.#closed) throw new Error("The engine is closed");
-    const response = new Promise<Response>((resolve, reject) => {
-      this.#waiting.set(id, { resolve, reject });
-    });
+    const response = new Promise<Response>((resolve) => this.#raw.set(id, resolve));
     this.send(JSON.stringify(message));
     return response;
   }
 
-  async request<O extends Op>(op: O, params: Params<O>): Promise<ResponseData<O>> {
-    const id = this.#nextId++;
-    const response = await this.respond(id, { id, op, ...params });
-    if (!response.ok) throw new Error(`${response.error.code}: ${response.error.message}`);
-    // The schema of `op` produces exactly its data; TypeScript cannot follow the lookup.
-    return RESPONSE_DATA[op].parse(response.data) as ResponseData<O>;
+  request<O extends Op>(op: O, params: Params<O>) {
+    return this.#protocol.request(op, params);
   }
 
   async prompt(promptId: string): Promise<PromptGraph> {
@@ -107,7 +85,7 @@ export class EngineClient {
   async close(): Promise<void> {
     if (this.process.exitCode !== null || this.process.signalCode !== null) return;
     const closed = new Promise((resolve) => this.process.on("close", resolve));
-    this.#closed = true;
+    this.#protocol.end(new Error("The engine was closed"));
     this.process.stdin?.end();
     await closed;
   }

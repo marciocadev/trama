@@ -1,0 +1,106 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "./tokens.css";
+
+/* Only the tokens exist: the palette and the sizes of Tailwind are turned off. */
+@theme inline {
+  --color-*: initial;
+  --color-frame-a: var(--frame-a);
+  --color-frame-b: var(--frame-b);
+  --color-page-a: var(--page-a);
+  --color-page-b: var(--page-b);
+  --color-raised: var(--raised);
+  --color-raised-2: var(--raised-2);
+  --color-pinned: var(--pinned);
+  --color-tab-hover: var(--tab-hover);
+  --color-line: var(--line);
+  --color-line-soft: var(--line-soft);
+  --color-fill-hover: var(--fill-hover);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-action: var(--action);
+  --color-on-action: var(--on-action);
+  --color-focus: var(--focus);
+  --color-asked: var(--asked);
+  --color-inferred: var(--inferred);
+  --color-constraint: var(--constraint);
+  --color-running: var(--running);
+  --color-done: var(--done);
+  --color-alert: var(--alert);
+  --color-thread-1: var(--thread-1);
+  --color-thread-2: var(--thread-2);
+  --color-thread-3: var(--thread-3);
+
+  --text-*: initial;
+  --text-label: 11px;
+  --text-small: 12px;
+  --text-base: 13px;
+  --text-title: 15px;
+  --text-hero: 17px;
+
+  --radius-*: initial;
+  --radius-control: var(--r-control);
+  --radius-tab: var(--r-tab);
+  --radius-panel: var(--r-panel);
+  --radius-hero: var(--r-hero);
+  --radius-pill: var(--r-pill);
+
+  --shadow-*: initial;
+  --shadow-float: var(--shadow-float);
+
+  --font-sans: var(--font);
+  --font-mono: var(--mono);
+  --ease-ui: var(--ease);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  body {
+    background: var(--page-a);
+    color: var(--ink);
+    font: 13px / 1.4 var(--font);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    cursor: default;
+  }
+
+  button {
+    transition:
+      background-color var(--t-fast) var(--ease),
+      border-color var(--t-fast) var(--ease),
+      color var(--t-fast) var(--ease);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  ::placeholder {
+    color: var(--ink-3);
+    opacity: 1;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+  }
+}
+
+/* Shows that something is alive without moving it, so it also suits reduced motion. */
+@utility animate-breathe {
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.45;
+  }
+}

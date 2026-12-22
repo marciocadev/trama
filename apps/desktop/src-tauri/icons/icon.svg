@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>Trama</title>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#2f2226"/>
+  <g transform="translate(13 19) scale(1.06)">
+    <path fill="#e0a9c8" d="M28 21v-7a6 6 0 0 1 12 0v7zM28 43h12v33a6 6 0 0 1-12 0z"/>
+    <path fill="#a2567f" d="M56 14a6 6 0 0 1 12 0v62a6 6 0 0 1-12 0z"/>
+    <path fill="#e3b95f" d="M51 26v12H14a6 6 0 0 1 0-12zM73 26h9a6 6 0 0 1 0 12h-9z"/>
+  </g>
+</svg>

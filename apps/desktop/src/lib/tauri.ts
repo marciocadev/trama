@@ -1,0 +1,39 @@
+/** The only file that calls Tauri. */
+import { Channel, type InvokeArgs, invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { z } from "zod";
+import { type Backend, BackendError, type EngineOutput, type Platform } from "./backend.ts";
+
+const CommandError = z.object({ code: z.string(), message: z.string() });
+
+async function call<T>(command: string, args?: InvokeArgs): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error) {
+    const known = CommandError.safeParse(error);
+    throw known.success
+      ? new BackendError(known.data.code, known.data.message)
+      : new BackendError("internal", String(error));
+  }
+}
+
+export { isTauri } from "@tauri-apps/api/core";
+
+export function createTauriBackend(): Backend {
+  const appWindow = getCurrentWindow();
+  return {
+    platform: currentPlatform(),
+    pickFolder: () => call<string | null>("pick_folder"),
+    startEngine: (root, onOutput) =>
+      call<void>("engine_start", { root, output: new Channel<EngineOutput>(onOutput) }),
+    send: (root, request) => call<void>("engine_send", { root, request }),
+    minimize: () => void appWindow.minimize(),
+    toggleMaximize: () => void appWindow.toggleMaximize(),
+    close: () => void appWindow.close(),
+  };
+}
+
+function currentPlatform(): Platform {
+  if (navigator.userAgent.includes("Windows")) return "windows";
+  return navigator.userAgent.includes("Mac OS") ? "macos" : "linux";
+}

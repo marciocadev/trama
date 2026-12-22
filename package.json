@@ -10,13 +10,14 @@
   },
   "scripts": {
     "build": "pnpm -r build",
-    "check": "pnpm typecheck && pnpm lint && pnpm check:dist && pnpm test",
+    "check": "pnpm typecheck && pnpm lint && pnpm check:dist && pnpm check:rust && pnpm test",
     "check:dist": "pnpm --filter @trama/plugin-src check:dist",
+    "check:rust": "pnpm --filter @trama/engine build && pnpm --filter @trama/desktop check:rust",
     "format": "biome check --write .",
     "lint": "biome check --error-on-warnings .",
     "simulate": "node scripts/simulate-app.ts",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p apps/desktop/tsconfig.json"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",

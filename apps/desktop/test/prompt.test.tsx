@@ -1,0 +1,253 @@
+// @vitest-environment jsdom
+import "./setup.ts";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test, vi } from "vitest";
+import { App } from "../src/app/App.tsx";
+import { Controller, ControllerProvider } from "../src/app/controller.ts";
+import { createDemo } from "../src/demo/backend.ts";
+
+const LAST = "Create a login endpoint with JWT and protect the admin routes.";
+
+/** The whole app over the demonstration project. */
+async function open(situation: string | null = null) {
+  const { backend, storage } = createDemo(situation);
+  const controller = new Controller(backend, storage);
+  render(
+    <ControllerProvider value={controller}>
+      <App />
+    </ControllerProvider>,
+  );
+  if (situation === null) await screen.findAllByText(LAST);
+  const box = () => screen.getByRole<HTMLTextAreaElement>("combobox");
+  return { user: userEvent.setup(), controller, backend, storage, box };
+}
+
+const tab = (name: RegExp) => screen.getByRole("tab", { name });
+const isSelected = (name: RegExp) => tab(name).getAttribute("aria-selected") === "true";
+
+describe("prompt box", () => {
+  test("has the focus when the app opens, and again with a new prompt", async () => {
+    const { user, box } = await open();
+    expect(document.activeElement).toBe(box());
+    await user.click(tab(/Graph/));
+    await user.keyboard("{Control>}n{/Control}");
+    expect(document.activeElement).toBe(box());
+  });
+
+  test("Enter sends, and the Graph tab opens on the new prompt", async () => {
+    const { user, box } = await open();
+    await user.type(box(), "Why is it slow?{Enter}");
+    expect(await screen.findByRole("heading", { level: 1, name: "Why is it slow?" })).toBeTruthy();
+    expect(isSelected(/Graph/)).toBe(true);
+    await user.click(tab(/Prompt/));
+    expect(box().value).toBe("");
+  });
+
+  test("Shift+Enter breaks the line, and an empty box sends nothing", async () => {
+    const { user, box, backend } = await open();
+    const send = vi.spyOn(backend, "send");
+    await user.type(box(), "  {Enter}");
+    await user.clear(box());
+    await user.type(box(), "one{Shift>}{Enter}{/Shift}two");
+    expect(box().value).toBe("one\ntwo");
+    expect(send).not.toHaveBeenCalled();
+    expect(isSelected(/Prompt/)).toBe(true);
+  });
+
+  test("Enter that ends the composition of a character does not send", async () => {
+    const { user, box, controller } = await open();
+    const submit = vi.spyOn(controller, "submit");
+    await user.type(box(), "にほん");
+    fireEvent.keyDown(box(), { key: "Enter", isComposing: true });
+    fireEvent.keyDown(box(), { key: "Enter", keyCode: 229 });
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(submit).toHaveBeenCalledOnce();
+  });
+
+  test("the up arrow brings the last prompt back, only when the box is empty", async () => {
+    const { user, box } = await open();
+    await user.type(box(), "text{ArrowUp}");
+    expect(box().value).toBe("text");
+    await user.clear(box());
+    await user.type(box(), "{ArrowUp}");
+    expect(box().value).toBe(LAST);
+  });
+
+  test("each project keeps its own draft, also after the app closes", async () => {
+    const { user, box, backend, storage } = await open();
+    await user.type(box(), "For the api");
+    await user.click(screen.getByRole("button", { name: "storefront" }));
+    await waitFor(() => expect(box().value).toBe(""));
+    await user.type(box(), "For the store");
+    await user.click(screen.getByRole("button", { name: "my-api" }));
+    await waitFor(() => expect(box().value).toBe("For the api"));
+    expect(new Controller(backend, storage).draft()).toBe("For the api");
+  });
+
+  test("the chosen model goes with the prompt", async () => {
+    const { user, box, backend } = await open();
+    const send = vi.spyOn(backend, "send");
+    await user.click(screen.getByRole("button", { name: "Model: Default model" }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Opus" }));
+    await user.type(box(), "Hi{Enter}");
+    await waitFor(() =>
+      expect(send.mock.calls.map(([, request]) => request)).toContainEqual(
+        expect.objectContaining({ op: "prompt.submit", text: "Hi", model: "opus" }),
+      ),
+    );
+  });
+});
+
+describe("files", () => {
+  test("@ finds files, and the keyboard picks one", async () => {
+    const { user, box } = await open();
+    await user.type(box(), "Fix @rout");
+    const list = await screen.findByRole("listbox");
+    await waitFor(() => expect(within(list).getAllByRole("option")).toHaveLength(4));
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(box().value).toBe("Fix @src/routes/cart.ts ");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(isSelected(/Prompt/)).toBe(true);
+  });
+
+  test("the button starts a mention at the caret, and Escape leaves it", async () => {
+    const { user, box } = await open();
+    await user.type(box(), "See");
+    await user.click(screen.getByRole("button", { name: "Add a file" }));
+    expect(box().value).toBe("See @");
+    await screen.findByRole("listbox");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  test("an address with @ is not a mention", async () => {
+    const { user, box } = await open();
+    await user.type(box(), "Write to ana@example");
+    expect(box().getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+describe("opening a project", () => {
+  test("sending without a project asks for the folder, for trust, and then waits", async () => {
+    const { user, box, controller } = await open("empty");
+    await user.type(box(), "Build a parser{Enter}");
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("/home/ana/code/new-idea")).toBeTruthy();
+    expect(controller.store.get().project).toBeNull();
+
+    await user.click(within(dialog).getByRole("button", { name: "Trust and open" }));
+    const history = await screen.findByRole<HTMLInputElement>("checkbox");
+    expect(box().value).toBe("Build a parser");
+    expect(controller.store.get().project?.store.get().view?.enabled).toBe(false);
+
+    await user.click(history);
+    await user.type(box(), "{Enter}");
+    await screen.findByRole("heading", { level: 1, name: "Build a parser" });
+    expect(controller.store.get().project?.store.get().view).toMatchObject({
+      enabled: true,
+      history: false,
+    });
+  });
+
+  test("a folder that is not trusted is not opened nor remembered", async () => {
+    const { user, controller, backend } = await open("empty");
+    const start = vi.spyOn(backend, "startEngine");
+    await user.keyboard("{Control>}o{/Control}");
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(controller.store.get()).toMatchObject({ project: null, settings: { projects: [] } });
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["missing", "Claude Code is not installed", "curl -fsSL https://claude.ai/install.sh | bash"],
+    ["logged_out", "Claude Code is not signed in", "claude auth login"],
+  ])("%s: says the command, and sends nothing", async (situation, title, command) => {
+    const { user, box, controller } = await open(situation);
+    await screen.findByRole("heading", { name: title });
+    expect(screen.getByText(command)).toBeTruthy();
+    await user.type(box(), "Hi{Enter}");
+    await waitFor(() => expect(controller.store.get().tab).toBe("prompt"));
+    expect(box().value).toBe("Hi");
+  });
+
+  test.each([
+    ["already_open", "This project is open in another window"],
+    ["no_node", "Node is missing or too old"],
+    ["loading", /Opening my-api/],
+  ])("%s: says what is wrong", async (situation, text) => {
+    await open(situation);
+    expect(await screen.findByText(text)).toBeTruthy();
+  });
+
+  test("an engine that stopped can be started again", async () => {
+    const { user } = await open("stopped");
+    await user.click(await screen.findByRole("button", { name: "Reconnect" }));
+    await waitFor(() => expect(screen.queryByText(/lost its connection/)).toBeNull());
+    expect(screen.getAllByText(LAST).length).toBeGreaterThan(0);
+  });
+});
+
+describe("window", () => {
+  test("shortcuts change tabs and toggle the history", async () => {
+    const { user } = await open();
+    await user.keyboard("{Control>}2{/Control}");
+    expect(isSelected(/Graph/)).toBe(true);
+    await user.keyboard("{Control>}1{/Control}");
+    expect(isSelected(/Prompt/)).toBe(true);
+    await user.keyboard("{Control>}b{/Control}");
+    expect(screen.getByRole("complementary", { name: "History" })).toBeTruthy();
+    await user.keyboard("{Control>}b{/Control}");
+    expect(screen.queryByRole("complementary", { name: "History" })).toBeNull();
+  });
+
+  test("a prompt that runs can be cancelled with the keyboard and edited again", async () => {
+    const { user, box } = await open();
+    await user.type(box(), "Why?{Enter}");
+    await screen.findByRole("button", { name: "Cancel" });
+    await user.keyboard("{Control>}.{/Control}");
+    await user.click(await screen.findByRole("button", { name: "Edit and send again" }));
+    expect(box().value).toBe("Why?");
+    expect(document.activeElement).toBe(box());
+  });
+
+  test("the history opens a prompt, loads older ones, and the arrows move between them", async () => {
+    const { user } = await open();
+    await user.keyboard("{Control>}b{/Control}");
+    const panel = screen.getByRole("complementary", { name: "History" });
+    const count = () => within(panel).getAllByRole("listitem").length;
+    expect(count()).toBe(8);
+    await user.click(within(panel).getByRole("button", { name: "Show older prompts" }));
+    await waitFor(() => expect(count()).toBe(12));
+
+    const title = (name: string) => screen.findByRole("heading", { level: 1, name });
+    await user.click(within(panel).getByRole("button", { name: /Replace the logger/ }));
+    await title("Replace the logger");
+    expect(screen.getByText("Usage limit reached")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Previous prompt" }));
+    await title("Paginate the list of orders");
+    await user.click(screen.getByRole("button", { name: "Next prompt" }));
+    await user.click(screen.getByRole("button", { name: "Next prompt" }));
+    await title("Upgrade the database driver");
+  });
+
+  test("the Graph tab counts the steps that wait for approval", async () => {
+    await open();
+    await waitFor(() => expect(tab(/Graph/).textContent).toContain("3 steps wait"));
+  });
+
+  test("menus work with the keyboard and give the focus back", async () => {
+    const { user } = await open();
+    const button = screen.getByRole("button", { name: "Trama menu" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    expect(document.activeElement?.textContent).toContain("New prompt");
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement?.textContent).toContain("Open a project");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+});

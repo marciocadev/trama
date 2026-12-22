@@ -274,8 +274,9 @@ const SCENARIOS: Record<string, (prompt: string) => Promise<string>> = {
 
   hang: async () => {
     say("Working");
-    await sleep(600_000);
-    return "";
+    // Ends with the test, even when nobody is left to stop it.
+    while (existsSync(cwd)) await sleep(200);
+    process.exit(1);
   },
 
   resumed: async () => say(flags.resume ? `resumed ${flags.model}` : "new"),
