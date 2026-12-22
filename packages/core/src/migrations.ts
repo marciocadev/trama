@@ -1,6 +1,6 @@
 /**
  * Each entry upgrades the database by one version (`PRAGMA user_version`).
- * Never edit an entry that has shipped: append a new one.
+ * Never edit an entry that has been released: append a new one.
  */
 export const MIGRATIONS: readonly string[] = [
   `
@@ -8,14 +8,17 @@ export const MIGRATIONS: readonly string[] = [
     id TEXT PRIMARY KEY,
     number INTEGER NOT NULL UNIQUE,
     text TEXT NOT NULL,
-    session_id TEXT,
+    session_id TEXT NOT NULL,
     source TEXT NOT NULL CHECK (source IN ('app', 'terminal')),
     status TEXT NOT NULL,
     answer TEXT,
     created_at INTEGER NOT NULL,
-    finished_at INTEGER
+    finished_at INTEGER,
+    -- Grows with every change to the prompt or to anything that belongs to it.
+    touched INTEGER NOT NULL DEFAULT 0
   ) STRICT;
   CREATE INDEX prompts_by_session ON prompts (session_id, number);
+  CREATE INDEX prompts_by_touched ON prompts (touched);
 
   CREATE TABLE plans (
     id TEXT PRIMARY KEY,
@@ -26,6 +29,8 @@ export const MIGRATIONS: readonly string[] = [
     feedback TEXT,
     created_at INTEGER NOT NULL,
     decided_at INTEGER,
+    -- When Claude learned about the decision.
+    delivered_at INTEGER,
     UNIQUE (prompt_id, revision)
   ) STRICT;
 
@@ -44,8 +49,9 @@ export const MIGRATIONS: readonly string[] = [
     status TEXT NOT NULL,
     started_at INTEGER,
     finished_at INTEGER,
-    UNIQUE (prompt_id, ordinal)
+    UNIQUE (plan_id, ordinal)
   ) STRICT;
+  CREATE INDEX steps_by_prompt ON steps (prompt_id);
 
   CREATE TABLE step_deps (
     step_id TEXT NOT NULL REFERENCES steps (id),
@@ -57,9 +63,11 @@ export const MIGRATIONS: readonly string[] = [
     id TEXT PRIMARY KEY,
     step_id TEXT NOT NULL REFERENCES steps (id),
     text TEXT NOT NULL,
-    met INTEGER NOT NULL DEFAULT 0,
+    -- NULL until Claude reports on it.
+    met INTEGER,
     evidence TEXT
   ) STRICT;
+  CREATE INDEX criteria_by_step ON criteria (step_id);
 
   CREATE TABLE sessions (
     id TEXT PRIMARY KEY,
@@ -75,15 +83,39 @@ export const MIGRATIONS: readonly string[] = [
     prompt_id TEXT REFERENCES prompts (id),
     step_id TEXT REFERENCES steps (id),
     session_id TEXT NOT NULL,
-    tool_use_id TEXT NOT NULL,
+    tool_use_id TEXT,
     file TEXT NOT NULL,
-    operation TEXT NOT NULL CHECK (operation IN ('created', 'modified')),
+    operation TEXT NOT NULL CHECK (operation IN ('created', 'modified', 'deleted')),
+    patch TEXT,
+    added INTEGER,
+    removed INTEGER,
     out_of_scope INTEGER NOT NULL,
+    reviewed_at INTEGER,
     created_at INTEGER NOT NULL
   ) STRICT;
+  CREATE INDEX changes_by_prompt ON changes (prompt_id);
+  CREATE INDEX changes_by_file ON changes (file);
+
+  CREATE TABLE change_contents (
+    change_id TEXT PRIMARY KEY REFERENCES changes (id),
+    before BLOB,
+    after BLOB,
+    skipped_reason TEXT
+  ) STRICT;
+
+  -- State of the files before a tool runs. Deleted when the tool's changes are recorded.
+  CREATE TABLE snapshots (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    step_id TEXT REFERENCES steps (id),
+    last_change INTEGER NOT NULL,
+    state BLOB NOT NULL
+  ) STRICT;
+  CREATE INDEX snapshots_by_session ON snapshots (session_id);
 
   CREATE TABLE permission_requests (
     id TEXT PRIMARY KEY,
+    prompt_id TEXT REFERENCES prompts (id),
     session_id TEXT NOT NULL,
     tool_name TEXT NOT NULL,
     input TEXT NOT NULL,
@@ -92,6 +124,7 @@ export const MIGRATIONS: readonly string[] = [
     created_at INTEGER NOT NULL,
     decided_at INTEGER
   ) STRICT;
+  CREATE INDEX permission_requests_by_prompt ON permission_requests (prompt_id);
 
   CREATE TABLE events (
     id TEXT PRIMARY KEY,
@@ -101,10 +134,34 @@ export const MIGRATIONS: readonly string[] = [
     detail TEXT,
     created_at INTEGER NOT NULL
   ) STRICT;
+  CREATE INDEX events_by_prompt ON events (prompt_id, kind);
 
   CREATE TABLE engine_heartbeat (
     pid INTEGER PRIMARY KEY,
     updated_at INTEGER NOT NULL
   ) STRICT;
+  ${touchTriggers()}
   `,
 ];
+
+/** Any process may write; the triggers let the engine find out which prompts changed. */
+function touchTriggers(): string {
+  const touch = (promptId: string) =>
+    `UPDATE prompts SET touched = (SELECT max(touched) + 1 FROM prompts) WHERE id = ${promptId};`;
+  const triggers = [
+    `CREATE TRIGGER prompts_added AFTER INSERT ON prompts BEGIN ${touch("NEW.id")} END;`,
+    `CREATE TRIGGER prompts_changed AFTER UPDATE OF status, answer, session_id, finished_at ON prompts
+     BEGIN ${touch("NEW.id")} END;`,
+    `CREATE TRIGGER criteria_changed AFTER UPDATE ON criteria
+     BEGIN ${touch("(SELECT prompt_id FROM steps WHERE id = NEW.step_id)")} END;`,
+  ];
+  for (const table of ["plans", "steps", "changes", "permission_requests"]) {
+    for (const action of ["INSERT", "UPDATE"]) {
+      triggers.push(
+        `CREATE TRIGGER ${table}_${action.toLowerCase()} AFTER ${action} ON ${table}
+         BEGIN ${touch("NEW.prompt_id")} END;`,
+      );
+    }
+  }
+  return triggers.join("\n");
+}

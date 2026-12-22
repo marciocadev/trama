@@ -1,0 +1,93 @@
+# Protocol between the app and the engine
+
+The app starts one engine per project, in the project's folder and in the same system as the project:
+
+```bash
+node engine.mjs --plugin <folder of the plugin> [--claude <executable>]
+```
+
+They exchange one JSON object per line: requests on stdin, responses and events on stdout. Logs go to stderr only. Closing stdin stops the engine, and the engine stops Claude first.
+
+The schemas in `packages/core/src/protocol.ts` are the source of truth, and the engine checks every message in both directions with them. The file has no Node imports, so the interface can use it too.
+
+## Requests
+
+Each request has an `id`, an integer chosen by the app, and an `op`. The response carries the same `id`. Responses may arrive in another order.
+
+| `op`                | Fields                             | `data` in the response                                   |
+| ------------------- | ---------------------------------- | -------------------------------------------------------- |
+| `project.open`      |                                    | `ProjectView`. Creates no files                          |
+| `project.enable`    | `history`                          | `ProjectView`. Creates `.trama/`                         |
+| `prompt.submit`     | `text`, `model?`, `resume?`        | `{ promptId }`                                           |
+| `prompt.cancel`     | `promptId`                         | `{}`                                                     |
+| `prompt.list`       | `cursor?`                          | `{ prompts, nextCursor }`, newest first, 50 per page     |
+| `graph.get`         | `promptId`, or `null` for all      | `Graph`                                                  |
+| `plan.decide`       | `planId`, `decision`               | `{}`                                                     |
+| `permission.decide` | `requestId`, `allow`, `message?`   | `{}`. Claude reads `message`                             |
+| `change.content`    | `changeId`                         | `{ patch, before, after, skippedReason }`                |
+| `change.review`     | `changeIds`, `reviewed`            | `{}`                                                     |
+| `change.assign`     | `changeId`, `stepId`               | `{}`. Only from no step to a step of the same prompt      |
+| `files.search`      | `query`                            | `{ files }`, best match first, up to 50                  |
+
+- Send `project.open` first. Until the project is enabled, only `project.open`, `project.enable` and `files.search` work.
+- `resume` is the `sessionId` of an earlier prompt and continues that conversation. `model` is an alias or name that `claude --model` accepts; leave it out to use the user's default.
+- One prompt runs at a time. The others stay `queued`, in order.
+- `prompt.cancel` answers at once. The prompt is over when its status is `interrupted`.
+
+`decision` is one of:
+
+```ts
+| { kind: "approve"; stepIds: string[]; droppedCriteria: string[] }
+| { kind: "request_changes"; feedback: string }
+| { kind: "reject" }
+```
+
+Steps that are not in `stepIds` become `skipped`. Approving a step requires the ones it depends on to be approved too, or done already; otherwise the engine answers with a `rule` error.
+
+## Responses
+
+```ts
+| { id: number; ok: true; data: unknown }
+| { id: number; ok: false; error: { code: ErrorCode; message: string } }
+```
+
+| `code`         | Meaning                                                                    |
+| -------------- | -------------------------------------------------------------------------- |
+| `bad_request`  | The message is not in this protocol                                        |
+| `not_enabled`  | The project has no `.trama/` yet                                           |
+| `already_open` | Another engine has the project open                                        |
+| `rule`         | Trama refused the operation. The message can be shown to the user          |
+| `internal`     | Anything else, such as a damaged database                                  |
+
+A line that is not JSON, or has no `id`, cannot be answered. The engine logs it and goes on.
+
+## Events
+
+| `event`         | Fields               | When                                                              |
+| --------------- | -------------------- | ----------------------------------------------------------------- |
+| `graph.changed` | `promptId`           | Something in the prompt changed. Ask for it again with `graph.get` |
+| `run.state`     | `promptId`, `status` | The status of the prompt changed                                  |
+| `run.text`      | `promptId`, `delta`  | Claude wrote more of its answer                                   |
+| `run.activity`  | `promptId`, `label`  | Claude started using a tool, such as `Editing src/login.ts`       |
+
+`graph.changed` and `run.state` also cover prompts typed in the terminal. They arrive up to about 300 ms after the change. `run.text` and `run.activity` are not stored: the final text is in `answer`.
+
+## Status of a prompt
+
+```
+queued → reading → awaiting_approval → running → done
+```
+
+A prompt can also end as `answered` (no code changed), `rejected`, `interrupted` or `failed`. When it ends, `finishedAt` is set. A `failed` prompt has a `failure` with a message and one of these codes:
+
+| `code`              | Meaning                                                           |
+| ------------------- | ----------------------------------------------------------------- |
+| `claude_missing`    | Claude Code is not installed or not on the `PATH`                 |
+| `logged_out`        | Claude Code is not signed in                                      |
+| `usage_limit`       | The user's Claude plan reached its limit                          |
+| `plugin_not_loaded` | The plugin, its server or its hooks did not start. Claude was stopped |
+| `claude_error`      | Any other failure, with what Claude reported                      |
+
+## Untrusted text
+
+Prompts, answers, file names, diffs, labels and error messages may contain anything. The interface must show them as text, never as HTML.

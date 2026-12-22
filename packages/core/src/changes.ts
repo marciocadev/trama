@@ -1,0 +1,247 @@
+/**
+ * Records what each tool changed. A snapshot keeps the files as they were before the tool, and the
+ * difference to the files afterwards becomes the change.
+ */
+import { statSync } from "node:fs";
+import { resolve } from "node:path";
+import { deflateSync, inflateSync } from "node:zlib";
+import { ulid } from "ulid";
+import { z } from "zod";
+import { type Diff, diffStates, FileState, isSameState, readState, toState } from "./contents.ts";
+import { type Db, transaction } from "./db.ts";
+import { dirtyFiles, fileAtCommit, filesChangedBetween, headCommit, isGitProject } from "./git.ts";
+import { type Operation, SkippedReason as Reason, type SkippedReason } from "./model.ts";
+import { activeStep, findStep } from "./plans.ts";
+import { isTramaPath, projectPath, readConfig } from "./project.ts";
+import { currentPrompt } from "./prompts.ts";
+import { isInScope, matches } from "./scope.ts";
+
+/** A command that touches more files than this gets the rest recorded without their text. */
+const MAX_FILES_WITH_TEXT = 200;
+const MAX_TEXT_LENGTH = 16 * 1024 * 1024;
+
+const SnapshotState = z.object({
+  /** `file`: only the listed files matter. `git`: any file that git sees may have changed. */
+  kind: z.enum(["file", "git"]),
+  head: z.string().nullable(),
+  files: z.record(z.string(), FileState),
+});
+type SnapshotState = z.infer<typeof SnapshotState>;
+
+const SnapshotRow = z.object({
+  id: z.string(),
+  session_id: z.string(),
+  step_id: z.string().nullable(),
+  last_change: z.number(),
+  state: z
+    .instanceof(Uint8Array)
+    .transform((state) => SnapshotState.parse(JSON.parse(inflateSync(state).toString("utf8")))),
+});
+type Snapshot = z.infer<typeof SnapshotRow>;
+
+/** Before an edit tool. */
+export function snapshotFile(
+  db: Db,
+  at: { root: string; sessionId: string; toolUseId: string; file: string },
+): void {
+  const path = projectPath(at.root, at.file) ?? resolve(at.root, at.file);
+  saveSnapshot(db, at.toolUseId, at.sessionId, {
+    kind: "file",
+    head: null,
+    files: { [path]: readState(at.root, path) },
+  });
+}
+
+/** Before a shell command. Without git there is nothing to compare with. */
+export function snapshotGit(
+  db: Db,
+  at: { root: string; sessionId: string; toolUseId: string },
+): void {
+  if (!isGitProject(at.root)) return;
+  const reader = createReader(at.root);
+  const files = dirtyFiles(at.root).filter((path) => !isTramaPath(path));
+  saveSnapshot(db, at.toolUseId, at.sessionId, {
+    kind: "git",
+    head: headCommit(at.root),
+    files: Object.fromEntries(files.map((path) => [path, reader(path)])),
+  });
+}
+
+/** Marks the start of a prompt, so `recordUnexplained` knows what changed since then. */
+export function snapshotPrompt(db: Db, at: { root: string; sessionId: string }): void {
+  snapshotGit(db, { ...at, toolUseId: baselineId(at.sessionId) });
+}
+
+/** After a tool: records its changes under the step that was active when it started. */
+export function recordToolChanges(
+  db: Db,
+  at: { root: string; sessionId: string; toolUseId: string },
+): void {
+  const snapshot = loadSnapshots(db, at.sessionId).find(({ id }) => id === at.toolUseId);
+  if (!snapshot) return;
+  recordDifferences(db, at.root, snapshot);
+  db.prepare("DELETE FROM snapshots WHERE id = ?").run(snapshot.id);
+}
+
+/**
+ * Records what is left in the session. Claude Code does not call `PostToolUse` when a command
+ * fails, and a failed command may have changed files too. Safe to call while tools still run:
+ * what is already recorded is not recorded again.
+ */
+export function recordPendingTools(db: Db, at: { root: string; sessionId: string }): void {
+  for (const snapshot of loadSnapshots(db, at.sessionId)) {
+    if (snapshot.id !== baselineId(at.sessionId)) recordDifferences(db, at.root, snapshot);
+  }
+}
+
+/** At the end of a turn: changes since the prompt that no tool accounts for, outside the plan. */
+export function recordUnexplained(db: Db, at: { root: string; sessionId: string }): void {
+  recordPendingTools(db, at);
+  const baseline = loadSnapshots(db, at.sessionId).find(
+    ({ id }) => id === baselineId(at.sessionId),
+  );
+  if (baseline) recordDifferences(db, at.root, { ...baseline, step_id: null });
+  db.prepare("DELETE FROM snapshots WHERE session_id = ? AND id <> ?").run(
+    at.sessionId,
+    baselineId(at.sessionId),
+  );
+}
+
+const baselineId = (sessionId: string) => `prompt:${sessionId}`;
+
+function saveSnapshot(db: Db, id: string, sessionId: string, state: SnapshotState): void {
+  db.prepare(
+    `INSERT OR REPLACE INTO snapshots (id, session_id, step_id, last_change, state)
+     VALUES (?, ?, ?, (SELECT coalesce(max(rowid), 0) FROM changes), ?)`,
+  ).run(id, sessionId, activeStep(db, sessionId)?.id ?? null, deflateSync(JSON.stringify(state)));
+}
+
+function loadSnapshots(db: Db, sessionId: string): Snapshot[] {
+  return z
+    .array(SnapshotRow)
+    .parse(
+      db.prepare("SELECT * FROM snapshots WHERE session_id = ? ORDER BY rowid").all(sessionId),
+    );
+}
+
+function recordDifferences(db: Db, root: string, snapshot: Snapshot): void {
+  const { ignore } = readConfig(root);
+  const read = createReader(root);
+  const files = candidates(root, snapshot.state).filter(
+    (path) => !isTramaPath(path) && !matches(path, ignore),
+  );
+  for (const [index, file] of files.entries()) {
+    const after = read(file);
+    const hasText = index < MAX_FILES_WITH_TEXT;
+    // One transaction per file: another session may record the same file at the same time.
+    transaction(db, () => {
+      const before = stateBefore(db, root, snapshot, file, { after, hasText });
+      if (!isSameState(before, after)) insertChange(db, snapshot, file, before, after);
+    });
+  }
+}
+
+function candidates(root: string, state: SnapshotState): string[] {
+  const files = new Set(Object.keys(state.files));
+  if (state.kind === "git") {
+    for (const path of dirtyFiles(root)) files.add(path);
+    const head = headCommit(root);
+    if (state.head && head && state.head !== head) {
+      for (const path of filesChangedBetween(root, state.head, head)) files.add(path);
+    }
+  }
+  return [...files].sort();
+}
+
+/** The last known state: what another tool recorded since the snapshot, or the snapshot itself. */
+function stateBefore(
+  db: Db,
+  root: string,
+  snapshot: Snapshot,
+  file: string,
+  { after, hasText }: { after: FileState; hasText: boolean },
+): FileState {
+  const recorded = db
+    .prepare(
+      `SELECT operation, after, skipped_reason, created_at FROM changes
+       JOIN change_contents ON change_id = changes.id
+       WHERE file = ? AND changes.rowid > ? ORDER BY changes.rowid DESC LIMIT 1`,
+    )
+    .get(file, snapshot.last_change);
+  if (recorded) {
+    if (recorded.operation === "deleted") return { kind: "absent" };
+    if (recorded.after instanceof Uint8Array) {
+      return { kind: "text", text: inflateSync(recorded.after).toString("utf8") };
+    }
+    // The text was not stored. The file is the same if nobody wrote to it since.
+    const modifiedAt = statSync(resolve(root, file), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+    if (after.kind === "skipped" && modifiedAt <= Number(recorded.created_at)) return after;
+    return { kind: "skipped", reason: Reason.parse(recorded.skipped_reason), stamp: "recorded" };
+  }
+
+  const known = snapshot.state.files[file];
+  if (known) return known;
+  // Git did not list the file before, so it was as in the commit, or it did not exist.
+  const { head } = snapshot.state;
+  if (!head) return { kind: "absent" };
+  if (!hasText) return { kind: "skipped", reason: "too_many", stamp: "commit" };
+  return toState(file, fileAtCommit(root, head, file), "commit");
+}
+
+function insertChange(
+  db: Db,
+  snapshot: Snapshot,
+  file: string,
+  before: FileState,
+  after: FileState,
+): void {
+  const step = snapshot.step_id ? findStep(db, snapshot.step_id) : null;
+  const promptId = step?.prompt_id ?? currentPrompt(db, snapshot.session_id)?.id ?? null;
+  const operation: Operation =
+    before.kind === "absent" ? "created" : after.kind === "absent" ? "deleted" : "modified";
+  const diff: Diff = diffStates(file, before, after);
+  const id = ulid();
+  db.prepare(
+    `INSERT INTO changes (id, prompt_id, step_id, session_id, tool_use_id, file, operation, patch,
+       added, removed, out_of_scope, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    promptId,
+    step?.id ?? null,
+    snapshot.session_id,
+    snapshot.id === baselineId(snapshot.session_id) ? null : snapshot.id,
+    file,
+    operation,
+    diff.patch,
+    diff.added,
+    diff.removed,
+    step && !isInScope(step.scope, file) ? 1 : 0,
+    Date.now(),
+  );
+  db.prepare(
+    "INSERT INTO change_contents (change_id, before, after, skipped_reason) VALUES (?, ?, ?, ?)",
+  ).run(id, storedText(before), storedText(after), skippedReason(before, after));
+}
+
+function storedText(state: FileState): Uint8Array | null {
+  return state.kind === "text" ? deflateSync(state.text) : null;
+}
+
+function skippedReason(before: FileState, after: FileState): SkippedReason | null {
+  if (after.kind === "skipped") return after.reason;
+  return before.kind === "skipped" ? before.reason : null;
+}
+
+/** Reads files until a budget is spent; after that, only their size and time. */
+function createReader(root: string): (path: string) => FileState {
+  let files = 0;
+  let length = 0;
+  return (path) => {
+    const spent = files >= MAX_FILES_WITH_TEXT || length >= MAX_TEXT_LENGTH;
+    const state = readState(root, path, { namesOnly: spent });
+    files += 1;
+    if (state.kind === "text") length += state.text.length;
+    return state;
+  };
+}

@@ -3,22 +3,55 @@
 Trama has two parts that meet in one SQLite file, `.trama/local/trama.db`, inside the user's project.
 
 - **Plugin** (`plugin/`, sources in `packages/plugin-src`): runs inside Claude Code. The MCP server receives the plan and waits for the user. The hooks block edits that have no approved step and record the ones that happen.
-- **App** (phases 1 and 2): starts Claude, shows the plan and writes the user's decisions.
+- **App**: the engine (`packages/engine`) is a Node process per open project. It starts Claude, writes the user's decisions and reports what changes. The window (phase 2) will talk to it with the [protocol](protocol.md).
 
-`packages/core` holds the schema, the rules and all the SQL. The plugin bundles it; the engine will import it. The user's decisions live apart, in `@trama/core/decisions`, and the plugin never imports that module, so nothing Claude can call is able to approve.
+`packages/core` holds the schema, the rules and all the SQL. Plugin and engine bundle it. The user's decisions live apart, in `@trama/core/decisions`. The build of the plugin fails if that module ends up in its bundle, so nothing Claude can call is able to approve.
 
 ## How a prompt runs
 
-1. The app stores the prompt and starts `claude -p` with `TRAMA_RUN_ID` set to the id of that prompt.
+1. The engine stores the prompt as `queued`. When its turn comes, it starts `claude -p` with `TRAMA_RUN_ID` set to the id of that prompt.
 2. `SessionStart` registers the session (`hooks_seen_at`) and injects the rules and the `session_id`.
-3. `UserPromptSubmit` finds the prompt through `TRAMA_RUN_ID`. Without it, the prompt came from the terminal and gets a new row.
-4. Claude calls `plan_propose`. The server polls the database every second until another process decides.
-5. `step_start` makes a step active. `PreToolUse` denies edits without one, allows edits in its scope and leaves the others to the user.
-6. `PostToolUse` records the change under the active step. `step_finish` closes the step.
+3. On `system/init`, the engine checks that the plugin loaded, its server did not fail and the hooks ran. If not, it stops Claude, because nothing would block an edit.
+4. `UserPromptSubmit` finds the prompt through `TRAMA_RUN_ID`. Without it, the prompt came from the terminal and gets a new row.
+5. Claude calls `plan_propose`. The server polls the database every second until another process decides.
+6. `step_start` makes a step active. `PreToolUse` denies edits without one, allows edits in its scope and leaves the others to the user.
+7. `PostToolUse` records the change under the active step. `step_finish` closes the step.
+8. `Stop` records what no tool explained and asks once to go on with unfinished steps.
+9. The engine closes the prompts of the app, because it also knows how the process ended. In the terminal, `Stop` and `SessionEnd` do it.
 
 A new prompt withdraws the active step, so an old approval never covers new work.
 
 Every hook and tool call opens the database again and looks for `.trama/` from `CLAUDE_PROJECT_DIR` up. That is why `/trama:on` works without restarting the session: the server was already running, and finds the folder on its next call.
+
+### How the engine notices changes
+
+Hooks and server are other processes. Triggers in the database give each prompt a growing `touched` number whenever the prompt or anything that belongs to it changes. Every 300 ms the engine reads `PRAGMA data_version`. When it moved, the engine asks for the prompts touched since the last time and sends `graph.changed` for each one, plus `run.state` when the status is new.
+
+### Where a change comes from
+
+- **Edit, Write:** `PreToolUse` keeps the file as it was in `snapshots`, and `PostToolUse` compares.
+- **Bash:** the same with the files that `git status` lists and the current commit. A commit is not a change; a checkout is. Without git, changes made by shell commands go unnoticed.
+- **A Bash command that fails** has no `PostToolUse`. Its snapshot stays, and the next `Bash` or `Stop` records its changes under the step that was active at the time.
+- **Anything else** shows up when `Stop` compares git with the start of the prompt. It is recorded without a step, and the user can assign it to one.
+
+Two sessions in the same folder do not record each other's edits, but git cannot tell which of two shell commands that ran at the same moment changed a file.
+
+Text is stored compressed. It is left out for binary files, files over 2 MB, sensitive names (`isSensitive` in `packages/core/src/contents.ts`), and past the first 200 files of one command. Permission requests hide the text of sensitive files too.
+
+### Rules the specification leaves open
+
+- **`queued`** is an extra prompt status, for the visible queue.
+- **`snapshots`** is an extra table, described above. `plans.delivered_at` and `prompts.touched` are extra columns.
+- **One plan at a time** can wait for the user in each prompt.
+- **After a rejection**, new proposals for that prompt are refused, unless the user had already approved other steps.
+- **A criterion that was not met** makes the step `failed`. Claude can start it again.
+- **Constraints** authorise no edits and hold no step back. They close with `step_finish`, like the others.
+- **Scope:** a folder name covers what is inside it, and an empty scope is the whole project. Absolute paths, `..` and negated patterns are refused.
+- **Failures** of a run are `events` of kind `prompt.failed`. Failures of a hook are `hook.failed`.
+
+### When the engine dies
+
+Closing the app, or an unexpected error in the engine, stops Claude first: SIGINT, then the whole process group after 5 s. If the engine is killed, Claude goes on: measured, it was still running 8 s later. The next start marks that prompt as `interrupted` and withdraws its step. From then on the hooks deny its edits and permission requests, and the server refuses its plans and steps. Until then it can only go on with steps that were already approved.
 
 ## Phase 0 results
 
@@ -58,6 +91,35 @@ The last test used a separate `CLAUDE_CONFIG_DIR` and a local fake of the Messag
 
 **Decision (2026-12-22):** `hooks.json` does not set `onFailure`. With `"block"`, a missing `node` would also stop edits in projects that do not use Trama, because the hook is what checks for `.trama/`, and the plugin must not interfere there. It would also need Claude Code 2.1.295 or later. The app runs in `manual` mode, so the gap only affects terminal users in `acceptEdits` mode. The plugin's README says so.
 
-### Left for phase 1
+## Phase 1 results
 
-Diffs and stored file contents, files changed by `Bash`, the `Stop` hook, cycle detection, partial approval, and delivery of pending decisions in the terminal.
+Measured on 2026-12-22 with the same setup, through the real engine. `pnpm simulate` repeats all but the last two. The tests also pass on Node 22.24.0 with two cores, and a whole prompt runs on Node 22.13.0 with the fake Claude.
+
+| Scenario                                                       | Result                                                |
+| -------------------------------------------------------------- | ----------------------------------------------------- |
+| Submit, approve, finish                                        | `reading → awaiting_approval → running → done`        |
+| Approve one of two steps                                       | Only that step is done, and the other is not proposed again |
+| Question, then `resume` in the same conversation               | `answered`, and Claude remembers                      |
+| Edit without a plan                                            | Denied                                                |
+| Permission from the app                                        | Allowed and denied                                    |
+| Bash command that fails after changing a file                  | The change belongs to the step                        |
+| Cancel                                                         | `interrupted`, without force                          |
+| Not signed in (separate `CLAUDE_CONFIG_DIR`)                   | `failed` with `logged_out`                            |
+| Limit reached (local fake of the Messages API, status 429)     | `failed` with `usage_limit`                           |
+
+The first version of the partial approval told Claude nothing about the steps the user left out. In one run a second plan arrived without the step the script wanted, most likely the skipped one again. Plans now list them in `left_out`, with the instruction not to propose them, and the five later runs had a single plan.
+
+### More facts to build on
+
+- **A Bash command that exits with an error fires `PostToolUseFailure`**, not `PostToolUse`.
+- **`--resume` keeps the session id** and fires `SessionStart` again.
+- **SIGINT produces a `result`** with `is_error: true`, `subtype: "error_during_execution"` and no text, and `SessionEnd` runs.
+- **`claude auth status` prints JSON** with `loggedIn`. It also prints data of the account, which the engine does not read further.
+
+### How the tests replace Claude
+
+`packages/engine/test/fake-claude.ts` stands in for `claude -p`. It prints the same kind of stream and runs the real hooks and the real server from `plugin/`, so the engine tests cover everything except the model. CI runs them through `pnpm check`.
+
+### Left for later phases
+
+Writing and importing `.trama/history/` (phase 4; the `history` setting is already stored), and starting the engine through `wsl.exe` (phase 4).

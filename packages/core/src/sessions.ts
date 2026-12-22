@@ -1,6 +1,6 @@
 import { ulid } from "ulid";
 import { z } from "zod";
-import { type Db, transaction } from "./db.ts";
+import type { Db } from "./db.ts";
 
 const SessionRow = z.object({
   id: z.string(),
@@ -10,9 +10,6 @@ const SessionRow = z.object({
   ended_at: z.number().nullable(),
 });
 export type Session = z.infer<typeof SessionRow>;
-
-const PromptRow = z.object({ id: z.string(), number: z.number(), text: z.string() });
-export type Prompt = z.infer<typeof PromptRow>;
 
 /** Called by the hooks: `hooks_seen_at` proves that they run in this session. */
 export function registerSession(db: Db, sessionId: string, runId: string | null): void {
@@ -24,64 +21,27 @@ export function registerSession(db: Db, sessionId: string, runId: string | null)
   ).run(sessionId, runId, now, now);
 }
 
-export function endSession(db: Db, sessionId: string): void {
-  db.prepare("UPDATE sessions SET ended_at = ? WHERE id = ?").run(Date.now(), sessionId);
-}
-
 export function getSession(db: Db, sessionId: string): Session | null {
   const row = db.prepare("SELECT * FROM sessions WHERE id = ?").get(sessionId);
   return row ? SessionRow.parse(row) : null;
 }
 
-/** Called by the app before it starts Claude. The returned id is the run id (`TRAMA_RUN_ID`). */
-export function createAppPrompt(db: Db, sessionId: string, text: string): string {
-  return transaction(db, () => insertPrompt(db, { sessionId, text, source: "app" }));
+export function closeSession(db: Db, sessionId: string): void {
+  db.prepare("UPDATE sessions SET ended_at = ? WHERE id = ?").run(Date.now(), sessionId);
+  db.prepare("DELETE FROM snapshots WHERE session_id = ?").run(sessionId);
 }
 
-/** Called by the `UserPromptSubmit` hook. A prompt sent by the app already has a row. */
-export function recordPrompt(
+export function recordEvent(
   db: Db,
-  prompt: { sessionId: string; runId: string | null; text: string },
-): string {
-  return transaction(db, () => {
-    // A step approved for an earlier prompt must not authorise edits for this one.
-    db.prepare("UPDATE sessions SET active_step_id = NULL WHERE id = ?").run(prompt.sessionId);
-    if (prompt.runId !== null) {
-      const known = db
-        .prepare("UPDATE prompts SET session_id = ? WHERE id = ?")
-        .run(prompt.sessionId, prompt.runId);
-      if (known.changes === 1) return prompt.runId;
-    }
-    return insertPrompt(db, { ...prompt, source: "terminal" });
-  });
-}
-
-export function currentPrompt(db: Db, sessionId: string): Prompt | null {
-  const row = db
-    .prepare(
-      "SELECT id, number, text FROM prompts WHERE session_id = ? ORDER BY number DESC LIMIT 1",
-    )
-    .get(sessionId);
-  return row ? PromptRow.parse(row) : null;
-}
-
-export function recordEvent(db: Db, kind: string, detail: string): void {
-  db.prepare("INSERT INTO events (id, kind, detail, created_at) VALUES (?, ?, ?, ?)").run(
-    ulid(),
-    kind,
-    detail,
-    Date.now(),
-  );
-}
-
-function insertPrompt(
-  db: Db,
-  prompt: { sessionId: string; text: string; source: "app" | "terminal" },
-): string {
-  const id = ulid();
+  event: { kind: string; detail: string; promptId?: string },
+): void {
   db.prepare(
-    `INSERT INTO prompts (id, number, text, session_id, source, status, created_at)
-     VALUES (?, (SELECT coalesce(max(number), 0) + 1 FROM prompts), ?, ?, ?, 'reading', ?)`,
-  ).run(id, prompt.text, prompt.sessionId, prompt.source, Date.now());
-  return id;
+    "INSERT INTO events (id, prompt_id, kind, detail, created_at) VALUES (?, ?, ?, ?, ?)",
+  ).run(ulid(), event.promptId ?? null, event.kind, event.detail, Date.now());
+}
+
+/** Keeps a failure of a hook. It does not wait: the hook may have spent its time on a busy database. */
+export function recordHookFailure(db: Db, detail: string): void {
+  db.exec("PRAGMA busy_timeout = 100");
+  recordEvent(db, { kind: "hook.failed", detail });
 }

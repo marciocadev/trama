@@ -6,9 +6,11 @@
   "license": "MIT",
   "exports": {
     ".": "./src/index.ts",
-    "./decisions": "./src/decisions.ts"
+    "./decisions": "./src/decisions.ts",
+    "./protocol": "./src/protocol.ts"
   },
   "dependencies": {
+    "diff": "^9.0.0",
     "picomatch": "^4.0.3",
     "ulid": "^3.0.2",
     "zod": "^4.6.7"

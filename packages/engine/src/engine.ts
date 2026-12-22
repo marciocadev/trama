@@ -1,0 +1,337 @@
+import { randomUUID } from "node:crypto";
+import { basename } from "node:path";
+import {
+  beat,
+  createAppPrompt,
+  type Db,
+  dataVersion,
+  enableProject,
+  findProject,
+  finishPrompt,
+  getPrompt,
+  listPrompts,
+  openProjectDb,
+  type PromptStatus,
+  RuleError,
+  readChangeContent,
+  readConfig,
+  readGraph,
+  recentEngines,
+  setPromptStatus,
+  stopBeating,
+  toSummary,
+  touchedSince,
+} from "@trama/core";
+import { assignChange, decidePermission, decidePlan, reviewChanges } from "@trama/core/decisions";
+import {
+  type ErrorCode,
+  Event,
+  type Op,
+  type ProjectView,
+  RESPONSE_DATA,
+  Request,
+  Response,
+  type ResponseData,
+} from "@trama/core/protocol";
+import { z } from "zod";
+import { type ClaudeOptions, ClaudeRun, checkClaude } from "./claude.ts";
+import { searchFiles } from "./files.ts";
+import { describeTool, type Message, textDelta } from "./stream.ts";
+
+const POLL_MS = 300;
+const BEAT_MS = 2_000;
+const PAGE = 50;
+
+type Turn = { promptId: string; sessionId: string; resume: boolean; model?: string };
+type Handlers = {
+  [O in Op]: (request: Extract<Request, { op: O }>) => ResponseData<O> | Promise<ResponseData<O>>;
+};
+
+class EngineError extends Error {
+  readonly code: ErrorCode;
+  constructor(code: ErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** Serves one project: answers the app, runs one prompt at a time and reports what changes. */
+export class Engine {
+  readonly #options: ClaudeOptions;
+  readonly #write: (line: string) => void;
+  readonly #queue: Turn[] = [];
+  readonly #statuses = new Map<string, PromptStatus>();
+  #db: Db | null = null;
+  #active: { promptId: string; run: ClaudeRun; closed: Promise<void> } | null = null;
+  #timers: NodeJS.Timeout[] = [];
+  #dataVersion = 0;
+  #touched = 0;
+  #closing = false;
+
+  constructor(
+    options: { cwd: string; claude: string; plugin: string },
+    write: (line: string) => void,
+  ) {
+    // The hooks look for `.trama/` in the same way, so both use the same folder.
+    const root = findProject(options.cwd) ?? options.cwd;
+    this.#options = { root, claude: options.claude, plugin: options.plugin };
+    this.#write = write;
+  }
+
+  async handle(line: string): Promise<void> {
+    let value: unknown;
+    try {
+      value = JSON.parse(line);
+    } catch {
+      console.error("Ignored a line that is not JSON");
+      return;
+    }
+    const id = z.object({ id: z.number().int() }).safeParse(value);
+    if (!id.success) {
+      console.error("Ignored a request without an id");
+      return;
+    }
+    const request = Request.safeParse(value);
+    if (!request.success) {
+      this.#respondError(id.data.id, "bad_request", z.prettifyError(request.error));
+      return;
+    }
+    try {
+      const data = await this.#dispatch(request.data);
+      this.#send(Response, { id: request.data.id, ok: true, data });
+    } catch (error) {
+      this.#respondError(request.data.id, errorCode(error), errorMessage(error));
+    }
+    this.#publish();
+  }
+
+  /** Stops the current run and closes the database. Nothing is left running. */
+  async close(): Promise<void> {
+    this.#closing = true;
+    for (const { promptId } of this.#queue.splice(0)) this.#finish(promptId);
+    this.#active?.run.cancel();
+    await this.#active?.closed;
+    for (const timer of this.#timers) clearInterval(timer);
+    if (this.#db) {
+      stopBeating(this.#db, process.pid);
+      this.#db.close();
+      this.#db = null;
+    }
+  }
+
+  readonly #handlers: Handlers = {
+    "project.open": () => {
+      if (!this.#db && findProject(this.#options.root) === this.#options.root) this.#connect();
+      return this.#describeProject();
+    },
+    "project.enable": ({ history }) => {
+      enableProject(this.#options.root, { history });
+      if (!this.#db) this.#connect();
+      return this.#describeProject();
+    },
+    "prompt.submit": ({ text, model, resume }) => {
+      const sessionId = resume ?? randomUUID();
+      const promptId = createAppPrompt(this.#database, sessionId, text);
+      this.#queue.push({
+        promptId,
+        sessionId,
+        resume: resume !== undefined,
+        ...(model ? { model } : {}),
+      });
+      this.#startNext();
+      return { promptId };
+    },
+    "prompt.cancel": ({ promptId }) => {
+      const queued = this.#queue.findIndex((turn) => turn.promptId === promptId);
+      if (queued !== -1) {
+        this.#queue.splice(queued, 1);
+        this.#finish(promptId);
+      } else if (this.#active?.promptId === promptId) {
+        this.#active.run.cancel();
+      } else {
+        throw new RuleError("This prompt is not running.");
+      }
+      return {};
+    },
+    "prompt.list": ({ cursor }) => {
+      const before = cursor === undefined ? {} : { before: z.coerce.number().int().parse(cursor) };
+      const prompts = listPrompts(this.#database, { ...before, limit: PAGE + 1 });
+      const page = prompts.slice(0, PAGE);
+      const more = prompts.length > PAGE;
+      return {
+        prompts: page.map(toSummary),
+        nextCursor: more ? String(page.at(-1)?.number) : null,
+      };
+    },
+    "graph.get": ({ promptId }) => readGraph(this.#database, promptId),
+    "plan.decide": ({ planId, decision }) => {
+      decidePlan(this.#database, planId, decision);
+      return {};
+    },
+    "permission.decide": ({ requestId, allow, message }) => {
+      decidePermission(this.#database, requestId, { allow, message });
+      return {};
+    },
+    "change.content": ({ changeId }) => readChangeContent(this.#database, changeId),
+    "change.review": ({ changeIds, reviewed }) => {
+      reviewChanges(this.#database, changeIds, reviewed);
+      return {};
+    },
+    "change.assign": ({ changeId, stepId }) => {
+      assignChange(this.#database, changeId, stepId);
+      return {};
+    },
+    "files.search": ({ query }) => ({ files: searchFiles(this.#options.root, query) }),
+  };
+
+  async #dispatch<O extends Op>(request: Extract<Request, { op: O }>): Promise<unknown> {
+    const op: O = request.op;
+    const data = await this.#handlers[op](request);
+    return RESPONSE_DATA[op].parse(data);
+  }
+
+  get #database(): Db {
+    if (!this.#db) {
+      throw new EngineError("not_enabled", "Turn on Trama for this project first.");
+    }
+    return this.#db;
+  }
+
+  #connect(): void {
+    const db = openProjectDb(this.#options.root);
+    if (recentEngines(db).some((pid) => pid !== process.pid && isRunning(pid))) {
+      db.close();
+      throw new EngineError("already_open", "This project is already open in another window.");
+    }
+    this.#db = db;
+    // The process that was running these is gone.
+    for (const prompt of listPrompts(db, { limit: -1 })) {
+      const open = ["queued", "reading", "awaiting_approval", "running"].includes(prompt.status);
+      if (prompt.source === "app" && open) finishPrompt(db, prompt.id, { kind: "interrupted" });
+    }
+    const { prompts, touched } = touchedSince(db, 0);
+    for (const { id, status } of prompts) this.#statuses.set(id, status);
+    this.#touched = touched;
+    this.#dataVersion = dataVersion(db);
+    beat(db, process.pid);
+    this.#timers = [
+      setInterval(() => this.#guarded(() => this.#poll()), POLL_MS),
+      setInterval(() => this.#guarded(() => this.#db && beat(this.#db, process.pid)), BEAT_MS),
+    ];
+  }
+
+  async #describeProject(): Promise<ProjectView> {
+    const { root } = this.#options;
+    return {
+      root,
+      name: basename(root),
+      enabled: this.#db !== null,
+      history: readConfig(root).history,
+      claude: await checkClaude(this.#options),
+    };
+  }
+
+  #startNext(): void {
+    if (this.#active || this.#closing) return;
+    const turn = this.#queue.shift();
+    if (!turn) return;
+    const { promptId } = turn;
+    const text = getPrompt(this.#database, promptId)?.text ?? "";
+    setPromptStatus(this.#database, promptId, "reading");
+    const run = new ClaudeRun(
+      this.#options,
+      { ...turn, prompt: text, runId: promptId },
+      (message) => this.#report(promptId, message),
+    );
+    const closed = run.finished
+      .catch((error: unknown) => ({
+        kind: "failed" as const,
+        failure: { code: "claude_error" as const, message: errorMessage(error) },
+      }))
+      .then((outcome) => {
+        this.#guarded(() => finishPrompt(this.#database, promptId, outcome));
+        this.#active = null;
+        this.#guarded(() => this.#startNext());
+        this.#publish();
+      });
+    this.#active = { promptId, run, closed };
+  }
+
+  #finish(promptId: string): void {
+    this.#guarded(() => finishPrompt(this.#database, promptId, { kind: "interrupted" }));
+  }
+
+  #report(promptId: string, message: Message): void {
+    if (message.type === "stream_event") {
+      const delta = textDelta(message);
+      if (delta) this.#send(Event, { event: "run.text", promptId, delta });
+      return;
+    }
+    if (message.type !== "assistant") return;
+    for (const { type, name, input } of message.message.content) {
+      if (type !== "tool_use" || !name) continue;
+      const label = describeTool(this.#options.root, name, input ?? {});
+      if (label) this.#send(Event, { event: "run.activity", promptId, label });
+    }
+  }
+
+  /** `data_version` changes when another process writes: a hook or the MCP server. */
+  #poll(): void {
+    if (!this.#db) return;
+    const version = dataVersion(this.#db);
+    if (version === this.#dataVersion) return;
+    this.#dataVersion = version;
+    this.#publish();
+  }
+
+  /** Tells the app which prompts changed since the last time. */
+  #publish(): void {
+    this.#guarded(() => {
+      if (!this.#db) return;
+      const { prompts, touched } = touchedSince(this.#db, this.#touched);
+      this.#touched = touched;
+      for (const { id: promptId, status } of prompts) {
+        if (this.#statuses.get(promptId) !== status) {
+          this.#statuses.set(promptId, status);
+          this.#send(Event, { event: "run.state", promptId, status });
+        }
+        this.#send(Event, { event: "graph.changed", promptId });
+      }
+    });
+  }
+
+  #respondError(id: number, code: ErrorCode, message: string): void {
+    this.#send(Response, { id, ok: false, error: { code, message } });
+  }
+
+  #send<S extends z.ZodType>(schema: S, message: z.input<S>): void {
+    this.#write(JSON.stringify(schema.parse(message)));
+  }
+
+  /** Background work must not end the engine: a busy database is tried again on the next tick. */
+  #guarded(work: () => void): void {
+    try {
+      work();
+    } catch (error) {
+      console.error(errorMessage(error));
+    }
+  }
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "EPERM";
+  }
+}
+
+function errorCode(error: unknown): ErrorCode {
+  if (error instanceof EngineError) return error.code;
+  return error instanceof RuleError ? "rule" : "internal";
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

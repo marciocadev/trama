@@ -1,50 +1,125 @@
 /**
  * The user's decisions. Only the app may import this module: nothing that Claude can call
- * (MCP server, hooks) is allowed to reach it.
+ * (MCP server, hooks) is allowed to reach it. `packages/plugin-src/build.ts` enforces it.
  */
 import { type Db, transaction } from "./db.ts";
-import { type PlanStatus, RuleError } from "./model.ts";
-
-export type Decision =
-  { kind: "approve" } | { kind: "request_changes"; feedback: string } | { kind: "reject" };
-
-const PLAN_STATUS = {
-  approve: "approved",
-  request_changes: "changes_requested",
-  reject: "rejected",
-} as const satisfies Record<Decision["kind"], PlanStatus>;
+import { type Decision, RuleError } from "./model.ts";
+import { criteriaOf, dependenciesOf, describe, findStep, getPlan, stepsOfPlan } from "./plans.ts";
+import { acceptedStepStates, getPrompt, setPromptStatus } from "./prompts.ts";
+import { isInScope } from "./scope.ts";
 
 export function decidePlan(db: Db, planId: string, decision: Decision): void {
   transaction(db, () => {
-    const feedback = decision.kind === "request_changes" ? decision.feedback : null;
-    const decided = db
-      .prepare(
-        "UPDATE plans SET status = ?, feedback = ?, decided_at = ? WHERE id = ? AND status = 'pending'",
-      )
-      .run(PLAN_STATUS[decision.kind], feedback, Date.now(), planId);
-    if (decided.changes !== 1)
-      throw new RuleError(`Plan "${planId}" is not waiting for a decision.`);
+    const plan = getPlan(db, planId);
+    if (plan.status !== "pending") {
+      throw new RuleError(`This plan is already ${plan.status.replace("_", " ")}.`);
+    }
+    if (getPrompt(db, plan.prompt_id)?.status !== "awaiting_approval") {
+      throw new RuleError("Claude is no longer waiting for this plan. Send the prompt again.");
+    }
 
-    if (decision.kind === "approve") {
-      db.prepare("UPDATE steps SET status = 'approved' WHERE plan_id = ?").run(planId);
-      db.prepare(
-        "UPDATE prompts SET status = 'running' WHERE id = (SELECT prompt_id FROM plans WHERE id = ?)",
-      ).run(planId);
+    const hadAcceptedSteps = acceptedStepStates(db, plan.prompt_id).length > 0;
+    const close = db.prepare(
+      "UPDATE plans SET status = ?, feedback = ?, decided_at = ? WHERE id = ?",
+    );
+    switch (decision.kind) {
+      case "approve":
+        acceptSteps(db, planId, decision);
+        close.run("approved", null, Date.now(), planId);
+        setPromptStatus(db, plan.prompt_id, "running");
+        return;
+      case "request_changes":
+        close.run("changes_requested", decision.feedback, Date.now(), planId);
+        setPromptStatus(db, plan.prompt_id, hadAcceptedSteps ? "running" : "reading");
+        return;
+      case "reject":
+        close.run("rejected", null, Date.now(), planId);
+        setPromptStatus(db, plan.prompt_id, hadAcceptedSteps ? "running" : "rejected");
+        return;
+      default:
+        decision satisfies never;
     }
   });
+}
+
+function acceptSteps(
+  db: Db,
+  planId: string,
+  { stepIds, droppedCriteria }: Extract<Decision, { kind: "approve" }>,
+): void {
+  const accepted = new Set(stepIds);
+  const steps = stepsOfPlan(db, planId);
+  const known = new Set(steps.map(({ id }) => id));
+  const unknown = stepIds.find((id) => !known.has(id));
+  if (unknown) throw new RuleError(`Step "${unknown}" is not part of this plan.`);
+  if (!steps.some(({ id, kind }) => accepted.has(id) && kind !== "constraint")) {
+    throw new RuleError("Select at least one step to approve, or reject the plan.");
+  }
+
+  for (const step of steps) {
+    if (!accepted.has(step.id)) continue;
+    const missing = dependenciesOf(db, step.id).filter(
+      ({ id, status }) => !accepted.has(id) && !["approved", "running", "done"].includes(status),
+    );
+    if (missing.length > 0) {
+      throw new RuleError(
+        `${describe(step)} depends on ${missing.map(describe).join(", ")}, which is not approved.`,
+      );
+    }
+  }
+
+  const setStatus = db.prepare("UPDATE steps SET status = ? WHERE id = ?");
+  for (const { id } of steps) setStatus.run(accepted.has(id) ? "approved" : "skipped", id);
+
+  const criteria = new Set(steps.flatMap(({ id }) => criteriaOf(db, id)).map(({ id }) => id));
+  for (const id of droppedCriteria) {
+    if (!criteria.has(id)) throw new RuleError(`Criterion "${id}" is not part of this plan.`);
+    db.prepare("DELETE FROM criteria WHERE id = ?").run(id);
+  }
 }
 
 export function decidePermission(
   db: Db,
   requestId: string,
-  answer: { allow: boolean; message?: string },
+  answer: { allow: boolean; message?: string | undefined },
 ): void {
   const decided = db
     .prepare(
-      "UPDATE permission_requests SET status = ?, message = ?, decided_at = ? WHERE id = ? AND status = 'pending'",
+      `UPDATE permission_requests SET status = ?, message = ?, decided_at = ?
+       WHERE id = ? AND status = 'pending'`,
     )
     .run(answer.allow ? "allowed" : "denied", answer.message ?? null, Date.now(), requestId);
-  if (decided.changes !== 1) {
-    throw new RuleError(`Permission request "${requestId}" is not waiting for an answer.`);
-  }
+  if (decided.changes !== 1)
+    throw new RuleError("This request is no longer waiting for an answer.");
+}
+
+export function reviewChanges(db: Db, changeIds: readonly string[], reviewed: boolean): void {
+  transaction(db, () => {
+    const update = db.prepare("UPDATE changes SET reviewed_at = ? WHERE id = ?");
+    for (const id of changeIds) {
+      const updated = update.run(reviewed ? Date.now() : null, id);
+      if (updated.changes !== 1) throw new RuleError(`There is no change "${id}".`);
+    }
+  });
+}
+
+/** Explains a change that no step covered. */
+export function assignChange(db: Db, changeId: string, stepId: string): void {
+  transaction(db, () => {
+    const change = db.prepare("SELECT * FROM changes WHERE id = ?").get(changeId);
+    if (!change) throw new RuleError(`There is no change "${changeId}".`);
+    if (change.step_id !== null) throw new RuleError("This change already belongs to a step.");
+    const step = findStep(db, stepId);
+    if (!step || step.prompt_id !== change.prompt_id) {
+      throw new RuleError("The step must belong to the same prompt as the change.");
+    }
+    if (step.kind === "constraint" || ["proposed", "skipped"].includes(step.status)) {
+      throw new RuleError(`${describe(step)} did no work, so it cannot explain a change.`);
+    }
+    db.prepare("UPDATE changes SET step_id = ?, out_of_scope = ? WHERE id = ?").run(
+      step.id,
+      isInScope(step.scope, String(change.file)) ? 0 : 1,
+      changeId,
+    );
+  });
 }

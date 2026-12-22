@@ -1,4 +1,18 @@
+/** Vocabulary shared by every part of Trama. No Node imports: the interface uses it too. */
 import { z } from "zod";
+
+export const PromptStatus = z.enum([
+  "queued",
+  "reading",
+  "awaiting_approval",
+  "running",
+  "done",
+  "answered",
+  "rejected",
+  "interrupted",
+  "failed",
+]);
+export type PromptStatus = z.infer<typeof PromptStatus>;
 
 export const PlanStatus = z.enum(["pending", "approved", "changes_requested", "rejected"]);
 export type PlanStatus = z.infer<typeof PlanStatus>;
@@ -7,9 +21,29 @@ export const StepStatus = z.enum(["proposed", "approved", "running", "done", "sk
 export type StepStatus = z.infer<typeof StepStatus>;
 
 export const StepKind = z.enum(["asked", "inferred", "constraint"]);
+export type StepKind = z.infer<typeof StepKind>;
 
 export const PermissionStatus = z.enum(["pending", "allowed", "denied", "expired"]);
 export type PermissionStatus = z.infer<typeof PermissionStatus>;
+
+export const Operation = z.enum(["created", "modified", "deleted"]);
+export type Operation = z.infer<typeof Operation>;
+
+/** Why the text of a changed file was not stored. */
+export const SkippedReason = z.enum(["sensitive", "binary", "too_large", "too_many"]);
+export type SkippedReason = z.infer<typeof SkippedReason>;
+
+export const Failure = z.object({
+  code: z.enum([
+    "claude_missing",
+    "logged_out",
+    "usage_limit",
+    "plugin_not_loaded",
+    "claude_error",
+  ]),
+  message: z.string(),
+});
+export type Failure = z.infer<typeof Failure>;
 
 export const ProposedStep = z.object({
   ref: z.string().min(1).describe('Local key, e.g. "auth-route"'),
@@ -22,8 +56,11 @@ export const ProposedStep = z.object({
     .describe('Verbatim text from the prompt; required for "asked"'),
   reason: z.string().optional().describe('Required for "inferred"'),
   depends_on: z.array(z.string()).optional().describe("Refs of this plan, or ids of earlier steps"),
-  scope: z.array(z.string()).optional().describe("Globs, relative to the project"),
-  criteria: z.array(z.string()).max(8).optional().describe("Verifiable outcomes"),
+  scope: z
+    .array(z.string().min(1))
+    .optional()
+    .describe("Globs of the files it may change, relative to the project. Omit only if unknown"),
+  criteria: z.array(z.string().min(1)).max(8).optional().describe("Verifiable outcomes"),
 });
 
 export const PlanProposal = z.object({
@@ -36,28 +73,22 @@ export type PlanProposal = z.infer<typeof PlanProposal>;
 export const CriterionResult = z.object({
   id: z.string(),
   met: z.boolean(),
-  evidence: z.string(),
+  evidence: z.string().min(1),
 });
 export type CriterionResult = z.infer<typeof CriterionResult>;
 
-export type StepView = {
-  id: string;
-  label: string;
-  title: string;
-  status: StepStatus;
-  scope: string[];
-  criteria: { id: string; text: string; met: boolean }[];
-};
+export const Decision = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("approve"),
+    stepIds: z.array(z.string()),
+    droppedCriteria: z.array(z.string()),
+  }),
+  z.object({ kind: z.literal("request_changes"), feedback: z.string().trim().min(1) }),
+  z.object({ kind: z.literal("reject") }),
+]);
+export type Decision = z.infer<typeof Decision>;
 
-export type PlanView = {
-  plan_id: string;
-  status: PlanStatus;
-  summary: string;
-  feedback: string | null;
-  steps: StepView[];
-};
-
-/** An error whose message tells Claude how to correct the call. */
+/** A broken rule. The message says how to correct the call. */
 export class RuleError extends Error {
   override readonly name = "RuleError";
 }

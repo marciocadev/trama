@@ -16,9 +16,13 @@ export function openDb(path: string): Db {
   }
 }
 
-/** Runs `work` in a write transaction and rolls back if it throws. */
+const inTransaction = new WeakSet<Db>();
+
+/** Runs `work` in a write transaction and rolls back if it throws. Inner calls join the outer one. */
 export function transaction<T>(db: Db, work: () => T): T {
+  if (inTransaction.has(db)) return work();
   db.exec("BEGIN IMMEDIATE");
+  inTransaction.add(db);
   try {
     const result = work();
     db.exec("COMMIT");
@@ -26,7 +30,14 @@ export function transaction<T>(db: Db, work: () => T): T {
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
+  } finally {
+    inTransaction.delete(db);
   }
+}
+
+/** Changes when another connection, in this or another process, writes to the database. */
+export function dataVersion(db: Db): number {
+  return Number(db.prepare("PRAGMA data_version").get()?.data_version);
 }
 
 function migrate(db: Db): void {

@@ -8,5 +8,5 @@ The plugin only acts in projects that have a `.trama/` folder. Type `/trama:on` 
 
 The hooks stop normal edits that have no approved step, but they are not a sandbox:
 
-- A shell command you allow can still change files.
+- A shell command you allow can still change files. Trama records what git detects, so in a folder without git those changes go unnoticed.
 - The hooks need Node 22.13 or later on the `PATH`. If they cannot start, Claude Code carries on without them: it asks you before each edit in `manual` mode, but edits go through in `acceptEdits` mode.

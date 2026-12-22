@@ -1,0 +1,337 @@
+/**
+ * Stands in for `claude -p` without a model. It runs the hooks and the MCP server of the plugin it
+ * receives, as Claude Code does, and follows the scenario named at the start of the prompt:
+ * "[complete] Add a greeting".
+ */
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { text } from "node:stream/consumers";
+import { setTimeout as sleep } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { z } from "zod";
+
+const TRAMA = "mcp__plugin_trama_trama__";
+const args = process.argv.slice(2);
+
+if (args[0] === "--version") {
+  console.log("2.1.356 (Claude Code)");
+  process.exit(0);
+}
+if (args[0] === "auth") {
+  const loggedIn = !process.env.FAKE_LOGGED_OUT;
+  console.log(JSON.stringify({ loggedIn, email: "someone@example.invalid" }));
+  process.exit(loggedIn ? 0 : 1);
+}
+
+// Strict: a flag that Claude Code does not have makes the run fail.
+const { values: flags } = parseArgs({
+  args,
+  options: {
+    print: { type: "boolean", short: "p" },
+    "output-format": { type: "string" },
+    verbose: { type: "boolean" },
+    "include-partial-messages": { type: "boolean" },
+    "plugin-dir": { type: "string", default: "" },
+    "session-id": { type: "string" },
+    resume: { type: "string" },
+    "permission-mode": { type: "string" },
+    disallowedTools: { type: "string" },
+    model: { type: "string" },
+  },
+});
+
+const HooksFile = z.object({
+  hooks: z.record(
+    z.string(),
+    z.array(
+      z.object({
+        matcher: z.string().default(""),
+        hooks: z.array(z.object({ command: z.string(), args: z.array(z.string()) })),
+      }),
+    ),
+  ),
+});
+const HookOutput = z.object({
+  decision: z.string().optional(),
+  reason: z.string().default(""),
+  hookSpecificOutput: z
+    .object({
+      permissionDecision: z.enum(["allow", "deny"]).optional(),
+      permissionDecisionReason: z.string().default(""),
+      updatedInput: z.record(z.string(), z.unknown()).optional(),
+      decision: z.object({ behavior: z.string(), message: z.string().optional() }).optional(),
+    })
+    .optional(),
+});
+const ServersFile = z.object({
+  mcpServers: z.object({ trama: z.object({ command: z.string(), args: z.array(z.string()) }) }),
+});
+const Plan = z.object({
+  status: z.string(),
+  feedback: z.string().nullable(),
+  steps: z.array(
+    z.object({
+      id: z.string(),
+      title: z.string(),
+      criteria: z.array(z.object({ id: z.string() })),
+    }),
+  ),
+});
+
+const cwd = process.cwd();
+const plugin = flags["plugin-dir"];
+const sessionId = flags["session-id"] ?? flags.resume ?? "";
+const read = (file: string) => JSON.parse(readFileSync(join(plugin, file), "utf8"));
+// biome-ignore lint/suspicious/noTemplateCurlyInString: Claude Code replaces this text.
+const inPlugin = (value: string) => value.replaceAll("${CLAUDE_PLUGIN_ROOT}", plugin);
+const { hooks } = HooksFile.parse(read("hooks/hooks.json"));
+let toolCount = 0;
+
+// Claude does not end when nobody reads its output.
+process.stdout.on("error", () => {});
+const emit = (message: object) =>
+  process.stdout.write(`${JSON.stringify({ session_id: sessionId, ...message })}\n`);
+
+async function runHook(event: string, input: { tool_name?: string } & Record<string, unknown>) {
+  if (process.env.FAKE_HOOKS_OFF) return null;
+  for (const { matcher, hooks: commands } of hooks[event] ?? []) {
+    if (matcher && !new RegExp(`^(?:${matcher})$`).test(input.tool_name ?? "")) continue;
+    for (const { command, args: hookArgs } of commands) {
+      const child = spawn(command, hookArgs.map(inPlugin), {
+        env: { ...process.env, CLAUDE_PROJECT_DIR: cwd },
+        stdio: ["pipe", "pipe", "inherit"],
+      });
+      child.stdin.end(JSON.stringify({ session_id: sessionId, cwd, ...input }));
+      const output = await text(child.stdout);
+      if (output) return HookOutput.parse(JSON.parse(output));
+    }
+  }
+  return null;
+}
+
+const mcp = new Client({ name: "fake-claude", version: "0" });
+
+type ToolResult = { ok: boolean; text: string };
+
+/** The way of a tool call: hook, permission, execution, hook. */
+async function useTool(
+  name: string,
+  input: Record<string, unknown>,
+  execute: (input: Record<string, unknown>) => ToolResult | Promise<ToolResult>,
+): Promise<ToolResult> {
+  toolCount += 1;
+  const call = {
+    tool_name: name,
+    tool_input: input,
+    tool_use_id: `tool-${process.pid}-${toolCount}`,
+  };
+  emit({ type: "assistant", message: { content: [{ type: "tool_use", name, input }] } });
+
+  const before = (await runHook("PreToolUse", call))?.hookSpecificOutput;
+  if (before?.permissionDecision === "deny") {
+    return { ok: false, text: before.permissionDecisionReason };
+  }
+  if (before?.permissionDecision !== "allow") {
+    const asked = (await runHook("PermissionRequest", call))?.hookSpecificOutput?.decision;
+    if (asked?.behavior !== "allow") {
+      return { ok: false, text: asked?.message ?? "Permission was not granted" };
+    }
+  }
+  const result = await execute(before?.updatedInput ?? input);
+  await runHook(result.ok ? "PostToolUse" : "PostToolUseFailure", call);
+  return result;
+}
+
+const trama = (tool: string, input: Record<string, unknown> = {}) =>
+  // The session id is wrong on purpose: the hook has to correct it.
+  useTool(`${TRAMA}${tool}`, { session_id: "wrong", ...input }, async (corrected) => {
+    const result = await mcp.callTool({ name: tool, arguments: corrected }, undefined, {
+      timeout: 60_000,
+    });
+    const [content] = z.array(z.object({ text: z.string() })).parse(result.content);
+    return { ok: !result.isError, text: content?.text ?? "" };
+  });
+
+const write = (path: string, content: string) =>
+  useTool("Write", { file_path: resolve(cwd, path), content }, () => {
+    mkdirSync(dirname(resolve(cwd, path)), { recursive: true });
+    writeFileSync(resolve(cwd, path), content);
+    return { ok: true, text: "written" };
+  });
+
+const bash = (command: string) =>
+  useTool("Bash", { command }, () => {
+    try {
+      return { ok: true, text: execFileSync("sh", ["-c", command], { cwd, encoding: "utf8" }) };
+    } catch {
+      return { ok: false, text: "The command failed" };
+    }
+  });
+
+function say(words: string): string {
+  const event = { type: "content_block_delta", delta: { type: "text_delta", text: words } };
+  emit({ type: "stream_event", parent_tool_use_id: null, event });
+  return words;
+}
+
+async function propose(steps: { ref: string; [key: string]: unknown }[]) {
+  const answer = await trama("plan_propose", {
+    summary: "The plan",
+    steps: steps.map((step) => ({
+      title: step.ref,
+      description: `Does ${step.ref}`,
+      kind: "inferred",
+      reason: "The scenario needs it",
+      criteria: [`${step.ref} works`],
+      ...step,
+    })),
+  });
+  if (!answer.ok) throw new Error(answer.text);
+  return Plan.parse(JSON.parse(answer.text));
+}
+
+async function doStep(step: z.infer<typeof Plan>["steps"][number], work: () => Promise<unknown>) {
+  await trama("step_start", { step_id: step.id });
+  await work();
+  const criteria = step.criteria.map(({ id }) => ({ id, met: true, evidence: "Checked" }));
+  await trama("step_finish", { step_id: step.id, criteria });
+}
+
+/** Each one returns the final answer. */
+const SCENARIOS: Record<string, (prompt: string) => Promise<string>> = {
+  answer: async () => say("It is a greeting app."),
+
+  /** Two chained steps and an optional one, each writing a file named after it. */
+  complete: async () => {
+    const plan = await propose([
+      { ref: "model", scope: ["src/**"] },
+      { ref: "route", scope: ["src/**"], depends_on: ["model"] },
+      { ref: "docs", scope: ["docs/**"] },
+    ]);
+    if (plan.status !== "approved") return say(`The plan was ${plan.status}.`);
+    for (const step of plan.steps) {
+      const folder = step.title === "docs" ? "docs" : "src";
+      await doStep(step, () => write(`${folder}/${step.title}.txt`, `${step.title}\n`));
+    }
+    return say("All done.");
+  },
+
+  /** Revises the plan with the user's feedback as the title of the step. */
+  revise: async () => {
+    const plan = await propose([{ ref: "first" }]);
+    const revised = await propose([{ ref: "second", title: plan.feedback ?? "" }]);
+    return say(`${plan.status}, then ${revised.status}`);
+  },
+
+  /** Asks for permission twice: a command, and an edit outside the scope. */
+  permissions: async () => {
+    const plan = await propose([{ ref: "docs", scope: ["docs/**"] }]);
+    const results: string[] = [];
+    for (const step of plan.steps) {
+      await doStep(step, async () => {
+        results.push((await bash("echo generated > generated.txt")).text);
+        results.push((await write("outside.txt", "outside\n")).text);
+      });
+    }
+    return say(results.join(" | "));
+  },
+
+  /** Skips the plan and changes a file through a tool that Trama does not see. */
+  unplanned: async () => {
+    const edit = await write("blocked.txt", "blocked\n");
+    writeFileSync(join(cwd, "sneaky.txt"), "sneaky\n");
+    return say(edit.text);
+  },
+
+  /** Stops before the approved step is done. */
+  lazy: async () => {
+    await propose([{ ref: "work" }]);
+    return say("I am tired.");
+  },
+
+  /** Outlives the engine, as Claude does, and then tries to go on with its approved step. */
+  orphan: async () => {
+    const plan = await propose([{ ref: "work" }]);
+    const step_id = plan.steps[0]?.id;
+    await trama("step_start", { step_id });
+    say("Working");
+    while (!existsSync(join(cwd, ".git/continue"))) {
+      // The test ended without letting it go on.
+      if (!existsSync(cwd)) process.exit(1);
+      await sleep(50);
+    }
+    const attempts = [
+      await write("late.txt", "x"),
+      await trama("step_start", { step_id }),
+      await bash("touch late.txt"),
+    ];
+    writeFileSync(join(cwd, ".git/orphan.json"), JSON.stringify(attempts));
+    return "";
+  },
+
+  hang: async () => {
+    say("Working");
+    await sleep(600_000);
+    return "";
+  },
+
+  resumed: async () => say(flags.resume ? `resumed ${flags.model}` : "new"),
+
+  limit: async () => {
+    emit({ type: "rate_limit_event", rate_limit_info: { status: "rejected" } });
+    throw new Error("You've hit your limit");
+  },
+
+  crash: async () => {
+    process.stderr.write("Something broke inside\n");
+    process.exit(7);
+  },
+};
+
+async function finish(result: object): Promise<void> {
+  await runHook("SessionEnd", { reason: "other" });
+  emit({ type: "result", num_turns: 1, ...result });
+  await mcp.close();
+}
+
+process.on("SIGINT", () => {
+  if (process.env.FAKE_IGNORE_SIGINT) return;
+  void finish({ subtype: "error_during_execution", is_error: true, errors: ["aborted"] }).then(() =>
+    process.exit(130),
+  );
+});
+
+const prompt = await text(process.stdin);
+await runHook("SessionStart", { source: flags.resume ? "resume" : "startup" });
+const { trama: server } = ServersFile.parse(read(".mcp.json")).mcpServers;
+const env = { PATH: process.env.PATH ?? "", CLAUDE_PROJECT_DIR: cwd };
+await mcp.connect(
+  new StdioClientTransport({ command: server.command, args: server.args.map(inPlugin), env }),
+);
+emit({
+  type: "system",
+  subtype: "init",
+  plugins: process.env.FAKE_NO_PLUGIN ? [] : [{ name: "trama", path: plugin }],
+  mcp_servers: [{ name: "plugin:trama:trama", status: process.env.FAKE_MCP_STATUS ?? "connected" }],
+});
+// The engine must ignore what it does not know.
+emit({ type: "something_new", field: 1 });
+process.stdout.write("not json\n\n");
+
+await runHook("UserPromptSubmit", { prompt });
+const name = /^\[(\w+)\]/.exec(prompt)?.[1] ?? "answer";
+try {
+  const answer = (await SCENARIOS[name]?.(prompt)) ?? "Unknown scenario";
+  const nudge = await runHook("Stop", { stop_hook_active: false, last_assistant_message: answer });
+  if (nudge?.decision === "block") {
+    writeFileSync(join(cwd, ".git/nudge.txt"), nudge.reason);
+    await runHook("Stop", { stop_hook_active: true, last_assistant_message: answer });
+  }
+  await finish({ subtype: "success", is_error: false, result: answer });
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  await finish({ subtype: "success", is_error: true, result: message });
+}

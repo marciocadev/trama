@@ -9,11 +9,11 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "pnpm --filter @trama/plugin-src build",
+    "build": "pnpm -r build",
     "check": "pnpm typecheck && pnpm lint && pnpm check:dist && pnpm test",
     "check:dist": "pnpm --filter @trama/plugin-src check:dist",
     "format": "biome check --write .",
-    "lint": "biome check .",
+    "lint": "biome check --error-on-warnings .",
     "simulate": "node scripts/simulate-app.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json"
@@ -22,6 +22,7 @@
     "@biomejs/biome": "^2.6.11",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@trama/core": "workspace:*",
+    "@trama/engine": "workspace:*",
     "@types/node": "^22.13.0",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2",

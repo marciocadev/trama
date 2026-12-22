@@ -1,0 +1,232 @@
+/**
+ * Messages between the app and the engine: one JSON object per line over stdin and stdout.
+ * Described in docs/protocol.md. No Node imports: the interface uses it too.
+ */
+import { z } from "zod";
+import {
+  Decision,
+  Failure,
+  Operation,
+  PlanStatus,
+  PromptStatus,
+  SkippedReason,
+  StepKind,
+  StepStatus,
+} from "./model.ts";
+
+const id = z.number().int();
+
+export const Request = z.discriminatedUnion("op", [
+  z.object({ id, op: z.literal("project.open") }),
+  z.object({ id, op: z.literal("project.enable"), history: z.boolean() }),
+  z.object({
+    id,
+    op: z.literal("prompt.submit"),
+    text: z.string().refine((text) => text.trim() !== "", "The prompt is empty"),
+    model: z
+      .string()
+      // It becomes a command line argument and must not be read as another flag.
+      .regex(/^[a-z0-9][\w.:[\]-]*$/i)
+      .optional(),
+    resume: z.uuid().optional(),
+  }),
+  z.object({ id, op: z.literal("prompt.cancel"), promptId: z.string() }),
+  z.object({ id, op: z.literal("prompt.list"), cursor: z.string().optional() }),
+  z.object({ id, op: z.literal("graph.get"), promptId: z.string().nullable() }),
+  z.object({ id, op: z.literal("plan.decide"), planId: z.string(), decision: Decision }),
+  z.object({
+    id,
+    op: z.literal("permission.decide"),
+    requestId: z.string(),
+    allow: z.boolean(),
+    message: z.string().optional(),
+  }),
+  z.object({ id, op: z.literal("change.content"), changeId: z.string() }),
+  z.object({
+    id,
+    op: z.literal("change.review"),
+    changeIds: z.array(z.string()),
+    reviewed: z.boolean(),
+  }),
+  z.object({
+    id,
+    op: z.literal("change.assign"),
+    changeId: z.string(),
+    stepId: z.string(),
+  }),
+  z.object({ id, op: z.literal("files.search"), query: z.string() }),
+]);
+export type Request = z.infer<typeof Request>;
+export type Op = Request["op"];
+
+export const ProjectView = z.object({
+  root: z.string(),
+  name: z.string(),
+  /** False until `project.enable` creates `.trama/`. */
+  enabled: z.boolean(),
+  /** Whether finished prompts are written to `.trama/history/`. */
+  history: z.boolean(),
+  claude: z.object({
+    status: z.enum(["ready", "missing", "logged_out"]),
+    version: z.string().nullable(),
+  }),
+});
+export type ProjectView = z.infer<typeof ProjectView>;
+
+export const PromptSummary = z.object({
+  id: z.string(),
+  number: z.number(),
+  text: z.string(),
+  status: PromptStatus,
+  source: z.enum(["app", "terminal"]),
+  createdAt: z.number(),
+});
+export type PromptSummary = z.infer<typeof PromptSummary>;
+
+export const PlanView = z.object({
+  id: z.string(),
+  revision: z.number(),
+  summary: z.string(),
+  status: PlanStatus,
+  feedback: z.string().nullable(),
+});
+
+export const StepView = z.object({
+  id: z.string(),
+  planId: z.string(),
+  ordinal: z.number(),
+  title: z.string(),
+  description: z.string(),
+  kind: StepKind,
+  reason: z.string().nullable(),
+  /** Position in the prompt text. Null when the quote was not found there. */
+  quote: z.object({ start: z.number(), end: z.number() }).nullable(),
+  scope: z.array(z.string()),
+  status: StepStatus,
+  dependsOn: z.array(z.string()),
+  criteria: z.array(
+    z.object({
+      id: z.string(),
+      text: z.string(),
+      /** Null until Claude reports on it. */
+      met: z.boolean().nullable(),
+      evidence: z.string().nullable(),
+    }),
+  ),
+  startedAt: z.number().nullable(),
+  finishedAt: z.number().nullable(),
+});
+export type StepView = z.infer<typeof StepView>;
+
+export const ChangeView = z.object({
+  id: z.string(),
+  /** Null when no step accounts for the change. */
+  stepId: z.string().nullable(),
+  file: z.string(),
+  operation: Operation,
+  /** Null when the text was not stored or is too different to compare. */
+  added: z.number().nullable(),
+  removed: z.number().nullable(),
+  outOfScope: z.boolean(),
+  reviewed: z.boolean(),
+  skippedReason: SkippedReason.nullable(),
+  createdAt: z.number(),
+});
+export type ChangeView = z.infer<typeof ChangeView>;
+
+export const PermissionView = z.object({
+  id: z.string(),
+  toolName: z.string(),
+  input: z.record(z.string(), z.unknown()),
+  createdAt: z.number(),
+});
+export type PermissionView = z.infer<typeof PermissionView>;
+
+export const PromptGraph = PromptSummary.extend({
+  /** Send it as `resume` to continue the conversation. */
+  sessionId: z.string(),
+  answer: z.string().nullable(),
+  failure: Failure.nullable(),
+  finishedAt: z.number().nullable(),
+  /** Approved plans and the last one, oldest first. */
+  plans: z.array(PlanView),
+  steps: z.array(StepView),
+  changes: z.array(ChangeView),
+  /** Only the ones that wait for an answer. */
+  permissions: z.array(PermissionView),
+});
+export type PromptGraph = z.infer<typeof PromptGraph>;
+
+export const Graph = z.object({
+  prompts: z.array(PromptGraph),
+  /** Steps of other prompts that these ones depend on. */
+  externalSteps: z.array(
+    z.object({
+      id: z.string(),
+      promptId: z.string(),
+      promptNumber: z.number(),
+      ordinal: z.number(),
+      title: z.string(),
+      status: StepStatus,
+    }),
+  ),
+});
+export type Graph = z.infer<typeof Graph>;
+
+export const ChangeContent = z.object({
+  patch: z.string().nullable(),
+  before: z.string().nullable(),
+  after: z.string().nullable(),
+  skippedReason: SkippedReason.nullable(),
+});
+export type ChangeContent = z.infer<typeof ChangeContent>;
+
+const Done = z.object({});
+
+/** What `data` holds in a successful response to each operation. */
+export const RESPONSE_DATA = {
+  "project.open": ProjectView,
+  "project.enable": ProjectView,
+  "prompt.submit": z.object({ promptId: z.string() }),
+  "prompt.cancel": Done,
+  "prompt.list": z.object({ prompts: z.array(PromptSummary), nextCursor: z.string().nullable() }),
+  "graph.get": Graph,
+  "plan.decide": Done,
+  "permission.decide": Done,
+  "change.content": ChangeContent,
+  "change.review": Done,
+  "change.assign": Done,
+  "files.search": z.object({ files: z.array(z.string()) }),
+} as const satisfies Record<Op, z.ZodType>;
+export type ResponseData<O extends Op> = z.infer<(typeof RESPONSE_DATA)[O]>;
+
+export const ErrorCode = z.enum([
+  /** The message is not in the protocol. */
+  "bad_request",
+  /** The project has no `.trama/` yet. */
+  "not_enabled",
+  /** Another engine has the project open. */
+  "already_open",
+  /** A rule of Trama refused the operation. The message can be shown to the user. */
+  "rule",
+  "internal",
+]);
+export type ErrorCode = z.infer<typeof ErrorCode>;
+
+export const Response = z.discriminatedUnion("ok", [
+  z.object({ id, ok: z.literal(true), data: z.unknown() }),
+  z.object({
+    id,
+    ok: z.literal(false),
+    error: z.object({ code: ErrorCode, message: z.string() }),
+  }),
+]);
+export type Response = z.infer<typeof Response>;
+
+export const Event = z.discriminatedUnion("event", [
+  z.object({ event: z.literal("graph.changed"), promptId: z.string() }),
+  z.object({ event: z.literal("run.text"), promptId: z.string(), delta: z.string() }),
+  z.object({ event: z.literal("run.activity"), promptId: z.string(), label: z.string() }),
+  z.object({ event: z.literal("run.state"), promptId: z.string(), status: PromptStatus }),
+]);
+export type Event = z.infer<typeof Event>;

@@ -11,7 +11,7 @@ const manifest = z
   .object({ version: z.string() })
   .parse(JSON.parse(readFileSync(join(root, "plugin/.claude-plugin/plugin.json"), "utf8")));
 
-const { outputFiles } = await build({
+const { outputFiles = [], metafile } = await build({
   absWorkingDir: import.meta.dirname,
   entryPoints: ["src/mcp.ts", "src/hook.ts"],
   outdir,
@@ -29,8 +29,14 @@ const { outputFiles } = await build({
     js: 'import{createRequire as __createRequire}from"node:module";const require=__createRequire(import.meta.url);',
   },
   write: !checkOnly,
-  metafile: false,
-}).then((result) => ({ outputFiles: result.outputFiles ?? [] }));
+  metafile: true,
+});
+
+// Only the user approves. The plugin runs on Claude's side, so it must not contain the decisions.
+if (Object.keys(metafile.inputs).some((path) => path.endsWith("core/src/decisions.ts"))) {
+  console.error("The plugin must not import @trama/core/decisions.");
+  process.exit(1);
+}
 
 const stale = outputFiles.filter((file) => {
   try {
