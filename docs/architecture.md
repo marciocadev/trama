@@ -46,7 +46,7 @@ The last test used a separate `CLAUDE_CONFIG_DIR` and a local fake of the Messag
 - **Background results arrive as prompts.** In the interactive terminal, `plan_propose` moves to the background after two minutes. When it ends, Claude Code fires `UserPromptSubmit` with a text that starts with `<task-notification>`. The input has no other field to tell it apart, so the hook skips that prefix. In `-p` the call stays in the foreground.
 - **The stream has `tool_progress` heartbeats** every 30 s while a tool waits, useful to show that a run is alive.
 
-### Open: a hook that cannot run does not block
+### Known limit: a hook that cannot run does not block
 
 `PreToolUse` denies an edit when Trama fails inside the hook, for example with a damaged database. It cannot do that when the process does not run at all, for example when `node` is not on the `PATH`. Measured with a missing script:
 
@@ -56,7 +56,7 @@ The last test used a separate `CLAUDE_CONFIG_DIR` and a local fake of the Messag
 | `acceptEdits`   | not set     | **Goes through**                     |
 | `acceptEdits`   | `"block"`   | Blocked                              |
 
-`onFailure: "block"` needs Claude Code 2.1.295 or later. It would also block edits in projects that do not use Trama when `node` is missing, because the hook is what checks for `.trama/`. `hooks.json` does not use it until the user decides.
+**Decision (2026-12-22):** `hooks.json` does not set `onFailure`. With `"block"`, a missing `node` would also stop edits in projects that do not use Trama, because the hook is what checks for `.trama/`, and the plugin must not interfere there. It would also need Claude Code 2.1.295 or later. The app runs in `manual` mode, so the gap only affects terminal users in `acceptEdits` mode. The plugin's README says so.
 
 ### Left for phase 1
 
