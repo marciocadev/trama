@@ -8,12 +8,12 @@ import { parseArgs } from "node:util";
 import { Engine } from "./engine.ts";
 
 const { values } = parseArgs({
-  options: { plugin: { type: "string" }, claude: { type: "string", default: "claude" } },
+  options: { plugin: { type: "string" }, claude: { type: "string" } },
 });
 if (!values.plugin) throw new Error("Missing --plugin <folder>");
 
 const engine = new Engine(
-  { cwd: process.cwd(), plugin: values.plugin, claude: values.claude },
+  { cwd: process.cwd(), plugin: values.plugin, claude: values.claude ?? null },
   (line) => process.stdout.write(`${line}\n`),
 );
 

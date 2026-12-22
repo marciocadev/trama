@@ -67,6 +67,7 @@ export class DemoProject {
       name: this.#root.split("/").at(-1) ?? this.#root,
       enabled: this.#enabled,
       history: this.#history,
+      platform: "linux",
       claude: { status: this.claude, version: this.claude === "missing" ? null : "2.1.356" },
     };
   }
@@ -78,10 +79,9 @@ export class DemoProject {
   }
 
   list(cursor?: string) {
-    const before = cursor ? Number(cursor) : Number.POSITIVE_INFINITY;
-    const older = this.#prompts.filter(({ number }) => number < before).reverse();
+    const older = this.#prompts.filter(({ id }) => cursor === undefined || id < cursor).reverse();
     const page = older.slice(0, PAGE);
-    return { prompts: page, nextCursor: older.length > PAGE ? String(page.at(-1)?.number) : null };
+    return { prompts: page, nextCursor: older.length > PAGE ? (page.at(-1)?.id ?? null) : null };
   }
 
   graph(promptId: string | null): Graph {
@@ -166,7 +166,7 @@ export class DemoProject {
   #add(text: string, more: Partial<PromptGraph> = {}): PromptGraph {
     const number = (this.#prompts.at(-1)?.number ?? 0) + 1;
     const prompt: PromptGraph = {
-      id: `prompt-${number}`,
+      id: promptIdOf(number),
       number,
       text,
       status: "queued",
@@ -174,6 +174,7 @@ export class DemoProject {
       createdAt: Date.now(),
       sessionId: crypto.randomUUID(),
       resumable: true,
+      imported: false,
       answer: null,
       failure: null,
       finishedAt: null,
@@ -211,6 +212,13 @@ export class DemoProject {
     this.#propose(prompt.id, plan, past.status === "rejected" ? "rejected" : "approved");
     const status = past.status === "done" ? "done" : "approved";
     this.#setSteps(prompt.id, () => (past.status === "rejected" ? {} : { status }));
+    if (past.imported) {
+      // The history of the repository keeps the files, and not the code.
+      this.#record(prompt.id, this.#get(prompt.id).steps[0]?.id ?? null, [
+        { file: "src/schemas.ts", operation: "created", patch: null, skippedReason: "imported" },
+      ]);
+      this.#change(prompt.id, { resumable: false });
+    }
   }
 
   /** Puts the last prompt in the middle of something. */
@@ -468,9 +476,12 @@ export class DemoProject {
 const planIdOf = (promptId: string, revision: number) => `${promptId}-plan-${revision}`;
 
 /** Past prompts have two steps, or one. */
+/** The order of the ids is the order of the prompts, as with the real ones. */
+const promptIdOf = (number: number) => `prompt-${String(number).padStart(4, "0")}`;
+
 function lastStepOf(number: number): string {
   const count = PAST_PROMPTS[number - 1]?.steps?.length ?? 1;
-  return `${planIdOf(`prompt-${number}`, 1)}-step-${count}`;
+  return `${planIdOf(promptIdOf(number), 1)}-step-${count}`;
 }
 
 const LONG_COMMAND = `docker compose up --detach --wait database && \\

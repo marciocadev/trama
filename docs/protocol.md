@@ -6,6 +6,8 @@ The app starts one engine per project, in the project's folder and in the same s
 node engine.mjs --plugin <folder of the plugin> [--claude <executable>]
 ```
 
+Without `--claude`, the engine looks for the installed one each time it needs it.
+
 They exchange one JSON object per line: requests on stdin, responses and events on stdout. Logs go to stderr only. Closing stdin stops the engine, and the engine stops Claude first.
 
 The schemas in `packages/core/src/protocol.ts` are the source of truth, and the engine checks every message in both directions with them. The file has no Node imports, so the interface can use it too.
@@ -29,6 +31,10 @@ Each request has an `id`, an integer chosen by the app, and an `op`. The respons
 | `change.assign`     | `changeId`, `stepId`               | `{}`. Only from no step to a step of the same prompt      |
 | `files.search`      | `query`                            | `{ files }`, best match first, up to 50                  |
 
+- `ProjectView` has the `platform` of the engine: `windows`, `macos` or `linux`. For a project in WSL it is `linux`, also when the app is on Windows.
+- `project.open` also reads what is new in `.trama/history/`. Send it again after a pull.
+- A prompt with `imported: true` came from there. It has no answer, evidence or text of its changes, and cannot be continued.
+- `cursor` is the `nextCursor` of the page before.
 - Send `project.open` first. Until the project is enabled, only `project.open`, `project.enable` and `files.search` work.
 - `resume` is the `sessionId` of an earlier prompt and continues that conversation. `model` is an alias or name that `claude --model` accepts; leave it out to use the user's default.
 - A prompt that is over can be continued when its `resumable` is true. It is false when Claude never started, so there is no conversation to go on with.

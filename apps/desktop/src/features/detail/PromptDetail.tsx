@@ -22,7 +22,7 @@ export function PromptDetail({ prompt }: { prompt: PromptGraph }) {
           <Answer text={answer} />
         </Section>
       )}
-      {plan && (
+      {plan?.summary && (
         <Section title="Plan">
           <p className="break-words text-ink-2 select-text">{plan.summary}</p>
         </Section>
@@ -35,6 +35,11 @@ export function PromptDetail({ prompt }: { prompt: PromptGraph }) {
       <p className="text-small text-ink-3">
         Sent from {source === "app" ? "Trama" : "the terminal"}, {timeAgo(prompt.createdAt)}
       </p>
+      {prompt.imported && (
+        <p className="text-small text-ink-3">
+          From the history of the repository, which has no answers, evidence or code.
+        </p>
+      )}
     </Panel>
   );
 }

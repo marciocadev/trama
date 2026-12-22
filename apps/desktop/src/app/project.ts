@@ -9,6 +9,7 @@ import type {
   PromptSummary,
 } from "@trama/core/protocol";
 import { type Backend, BackendError, type EngineOutput } from "../lib/backend.ts";
+import { newestFirst } from "../lib/order.ts";
 import { Store } from "../lib/store.ts";
 
 export type Problem = { code: string; message: string };
@@ -63,6 +64,8 @@ export class Project {
   readonly #reading = new Map<string, Reading>();
   #client: ProtocolClient | null = null;
   #connecting: Promise<void> | null = null;
+  /** The last line from the engine that was not a message. */
+  #stray = "";
 
   constructor(
     backend: Backend,
@@ -93,6 +96,7 @@ export class Project {
       (event) => this.#receive(event),
     );
     this.#client = client;
+    this.#stray = "";
     try {
       await this.#backend.startEngine(this.root, (output) => this.#output(client, output));
       await this.refresh();
@@ -199,11 +203,17 @@ export class Project {
 
   #output(client: ProtocolClient, output: EngineOutput): void {
     if (output.type === "line") {
-      client.receive(output.line);
+      try {
+        client.receive(output.line);
+      } catch (error) {
+        // WSL writes its own errors where the engine writes its messages.
+        this.#stray = output.line;
+        reportError(error);
+      }
       return;
     }
-    const reason = output.stderr.trim().split("\n").at(-1) ?? "";
-    this.#goOffline(client, { code: "stopped", message: reason });
+    const reason = output.stderr.trim().split("\n").at(-1) || this.#stray;
+    this.#goOffline(client, output.problem ?? { code: "stopped", message: reason });
   }
 
   #goOffline(client: ProtocolClient, problem: Problem): void {
@@ -295,7 +305,7 @@ export class Project {
     // The final answer replaces what was streamed.
     const over = new Set(read.filter(({ finishedAt }) => finishedAt !== null).map(({ id }) => id));
     // Older prompts than the ones listed so far wait for `loadMore`, or the list would have gaps.
-    const oldest = nextCursor === null ? 0 : (prompts.at(-1)?.number ?? 0);
+    const oldest = nextCursor === null ? "" : (prompts.at(-1)?.id ?? "");
     this.store.update({
       graphs: { ...graphs, ...Object.fromEntries(read.map((prompt) => [prompt.id, prompt])) },
       externals: {
@@ -304,7 +314,7 @@ export class Project {
       },
       prompts: merge(
         prompts,
-        read.filter(({ number }) => number >= oldest),
+        read.filter(({ id }) => id >= oldest),
       ),
       live: Object.fromEntries(Object.entries(live).filter(([id]) => !over.has(id))),
     });
@@ -317,11 +327,16 @@ function merge(
   changed: readonly PromptSummary[],
 ): PromptSummary[] {
   const byId = new Map([...prompts, ...changed].map((prompt) => [prompt.id, prompt]));
-  return [...byId.values()].sort((a, b) => b.number - a.number);
+  return newestFirst([...byId.values()]);
 }
 
 export function folderName(root: string): string {
   return root.split(/[\\/]/).filter(Boolean).at(-1) ?? root;
+}
+
+/** The WSL distribution that has the folder, when the app is on Windows. */
+export function distroOf(root: string): string | null {
+  return /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)/i.exec(root)?.[1] ?? null;
 }
 
 export function problemOf(error: unknown): Problem {

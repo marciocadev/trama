@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
 import "./setup.ts";
-import { createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { App } from "../src/app/App.tsx";
@@ -127,8 +135,8 @@ describe("layout", () => {
     await user.click(button("Approve"));
     await screen.findByText(/Everything you approved is done/, undefined, { timeout: 3_000 });
     expect([place(/^S1/), place(/^S2/)]).toEqual([moved, second]);
-    expect(new Controller(backend, storage).layoutOf("prompt-12")).toMatchObject({
-      "prompt-12-plan-1-step-1": { x: expect.any(Number), y: expect.any(Number) },
+    expect(new Controller(backend, storage).layoutOf("prompt-0012")).toMatchObject({
+      "prompt-0012-plan-1-step-1": { x: expect.any(Number), y: expect.any(Number) },
     });
 
     await user.keyboard("{Control>}1{/Control}{Control>}2{/Control}");
@@ -149,17 +157,17 @@ describe("review", () => {
     await user.click(button("Approve 1"));
     expect(requests("plan.decide")).toMatchObject([
       {
-        planId: "prompt-12-plan-1",
+        planId: "prompt-0012-plan-1",
         decision: {
           kind: "approve",
-          stepIds: ["prompt-12-plan-1-step-1"],
-          droppedCriteria: ["prompt-12-plan-1-step-1-criterion-2"],
+          stepIds: ["prompt-0012-plan-1-step-1"],
+          droppedCriteria: ["prompt-0012-plan-1-step-1-criterion-2"],
         },
       },
     ]);
     await waitFor(() => expect(within(node(/^S1/)).getByText("Done")).toBeTruthy());
     expect(within(node(/^S3/)).getByText("Left out")).toBeTruthy();
-    expect(within(node(/^S1/)).getByText(/1 of 1 criteria/)).toBeTruthy();
+    expect(within(node(/^S1/)).getByText(/1 of 1 criterion/)).toBeTruthy();
   });
 
   test("nothing to do cannot be approved, also not with the keyboard", async () => {
@@ -239,8 +247,8 @@ describe("while Claude works", () => {
     await user.click(edit.getByRole("button", { name: "Allow once" }));
     await waitFor(() => expect(screen.queryByRole("region", { name: /Permission/ })).toBeNull());
     expect(requests("permission.decide")).toMatchObject([
-      { requestId: "prompt-12-permission-1", allow: false },
-      { requestId: "prompt-12-permission-2", allow: true },
+      { requestId: "prompt-0012-permission-1", allow: false },
+      { requestId: "prompt-0012-permission-2", allow: true },
     ]);
   });
 
@@ -330,6 +338,21 @@ describe("other prompts", () => {
     await waitFor(() =>
       expect(detail().getByRole("heading", { level: 2 }).textContent).toBe("Module for the mailer"),
     );
+  });
+
+  test("a prompt from the history of the repository says what it does not have", async () => {
+    const { user, controller } = await open();
+    await act(() => controller.loadMore());
+    const imported = controller.store
+      .get()
+      .project?.store.get()
+      .prompts.find(({ text }) => text.startsWith("Validate the body"));
+    act(() => controller.showPrompt(imported?.id ?? ""));
+    await waitFor(() => expect(detail().getByText(/no answers, evidence or code/)).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Continue this conversation" })).toBeNull();
+    fireEvent.click(node(/^S1/));
+    await user.click(await detail().findByRole("button", { name: /schemas\.ts/ }));
+    expect(await screen.findByText(/on the computer that made it/)).toBeTruthy();
   });
 
   test("all prompts are together, and one of them opens", async () => {

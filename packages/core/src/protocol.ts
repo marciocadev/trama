@@ -66,6 +66,8 @@ export const ProjectView = z.object({
   enabled: z.boolean(),
   /** Whether finished prompts are written to `.trama/history/`. */
   history: z.boolean(),
+  /** Where the engine runs: in WSL it is "linux", also when the app is on Windows. */
+  platform: z.enum(["windows", "macos", "linux"]),
   claude: z.object({
     status: z.enum(["ready", "missing", "logged_out"]),
     version: z.string().nullable(),
@@ -159,6 +161,8 @@ export const PromptGraph = PromptSummary.extend({
   sessionId: z.string(),
   /** Whether Claude Code knows the session. It does not if Claude never started. */
   resumable: z.boolean(),
+  /** Whether it came from `.trama/history/`, which has no code, answers or evidence. */
+  imported: z.boolean(),
   answer: z.string().nullable(),
   failure: Failure.nullable(),
   finishedAt: z.number().nullable(),

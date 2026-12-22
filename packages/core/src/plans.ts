@@ -178,7 +178,8 @@ function earlierStep(db: Db, ref: string, id: string): string {
       `Step "${ref}" depends on "${id}", which is neither a ref in this plan nor the id of an earlier step. Fix depends_on and call plan_propose again.`,
     );
   }
-  if (!["approved", "running", "done"].includes(step.status)) {
+  const isImported = getPrompt(db, step.prompt_id)?.imported;
+  if (!(isImported ? ["done"] : ["approved", "running", "done"]).includes(step.status)) {
     throw new RuleError(
       `Step "${ref}" depends on "${step.title}", which is ${step.status} and will not be completed. Remove it from depends_on, or include that work in this plan.`,
     );
@@ -282,10 +283,11 @@ export function relatedSteps(db: Db, sessionId: string): RelatedStep[] {
       `SELECT steps.id, prompts.number AS prompt, steps.title, steps.description, steps.status,
          (SELECT group_concat(DISTINCT file) FROM changes WHERE step_id = steps.id) AS files
        FROM steps JOIN prompts ON prompts.id = steps.prompt_id
-       WHERE prompts.number < ? AND steps.status IN ('approved', 'running', 'done')
-       ORDER BY steps.rowid DESC LIMIT 200`,
+       WHERE prompts.id < ?
+         AND (steps.status = 'done' OR (steps.status IN ('approved', 'running') AND NOT imported))
+       ORDER BY prompts.id DESC, steps.rowid DESC LIMIT 200`,
     )
-    .all(prompt.number);
+    .all(prompt.id);
   return z
     .array(RelatedRow)
     .parse(rows)
@@ -464,9 +466,15 @@ export function isRunClosed(db: Db, sessionId: string): boolean {
   return prompt?.source === "app" && prompt.finished_at !== null;
 }
 
+/** A step to work on. The files of the history may say "approved", but the user did not say it here. */
 function requireStep(db: Db, stepId: string): Step {
   const step = findStep(db, stepId);
   if (!step) throw new RuleError(`There is no step "${stepId}". Call plan_get to see the ids.`);
+  if (getPrompt(db, step.prompt_id)?.imported) {
+    throw new RuleError(
+      `Step "${step.title}" comes from the history of the repository, and the user did not approve it here. Call plan_propose for this work.`,
+    );
+  }
   return step;
 }
 
@@ -493,7 +501,7 @@ function checkProposal(proposal: PlanProposal): void {
     throw new RuleError("The plan has only constraints. Add the steps that do the work.");
   }
 
-  const cycle = findCycle(steps);
+  const cycle = findCycle(new Map([...steps].map(([ref, step]) => [ref, step.depends_on ?? []])));
   if (cycle) {
     throw new RuleError(
       `These steps depend on each other in a circle: ${cycle.join(" -> ")}. Remove one of the dependencies.`,
@@ -501,14 +509,14 @@ function checkProposal(proposal: PlanProposal): void {
   }
 }
 
-/** Refs of a dependency cycle, starting and ending with the same one, or null. */
-function findCycle(steps: ReadonlyMap<string, { depends_on?: string[] | undefined }>) {
+/** Keys of a dependency cycle, starting and ending with the same one, or null. */
+export function findCycle(steps: ReadonlyMap<string, readonly string[]>): string[] | null {
   const finished = new Set<string>();
   const visit = (ref: string, trail: string[]): string[] | null => {
     const start = trail.indexOf(ref);
     if (start !== -1) return [...trail.slice(start), ref];
     if (finished.has(ref)) return null;
-    for (const dependency of steps.get(ref)?.depends_on ?? []) {
+    for (const dependency of steps.get(ref) ?? []) {
       const cycle = visit(dependency, [...trail, ref]);
       if (cycle) return cycle;
     }

@@ -62,6 +62,20 @@ export function toState(path: string, content: Buffer | null, stamp: string): Fi
   return { kind: "text", text: content.toString("utf8") };
 }
 
+/**
+ * `committed` with the line endings of the file on disk. With `core.autocrlf`, the default of Git
+ * for Windows, git checks a file out with CRLF but accepts one that has LF, as Claude writes them.
+ * Every line would look different. A command that only changed the line endings is left as it is.
+ */
+export function withLineEndingsOf(disk: FileState, committed: FileState): FileState {
+  if (disk.kind !== "text" || committed.kind !== "text") return committed;
+  const hasCrlf = disk.text.includes("\r\n");
+  if (hasCrlf === committed.text.includes("\r\n")) return committed;
+  const unix = committed.text.replaceAll("\r\n", "\n");
+  const text = hasCrlf ? unix.replaceAll("\n", "\r\n") : unix;
+  return text === disk.text ? committed : { kind: "text", text };
+}
+
 export function isSameState(a: FileState, b: FileState): boolean {
   if (a.kind === "text" && b.kind === "text") return a.text === b.text;
   if (a.kind === "skipped" && b.kind === "skipped") return a.stamp === b.stamp;

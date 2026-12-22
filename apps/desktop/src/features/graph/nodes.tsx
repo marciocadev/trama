@@ -134,12 +134,10 @@ const StepNode = memo(({ id, data }: NodeProps<Node<StepData>>) => {
 });
 
 function Facts({ state, criteria, met, files, lines }: StepData) {
+  const noun = criteria === 1 ? "criterion" : "criteria";
   const judged = state === "done" || state === "failed";
   const facts = [
-    criteria > 0 &&
-      (judged
-        ? `${met} of ${criteria} criteria`
-        : `${criteria} ${criteria === 1 ? "criterion" : "criteria"}`),
+    criteria > 0 && (judged ? `${met} of ${criteria} ${noun}` : `${criteria} ${noun}`),
     files > 0 && `${files} ${files === 1 ? "file" : "files"}`,
   ].filter(Boolean);
   return (

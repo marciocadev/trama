@@ -139,6 +139,7 @@ function toPromptGraph(db: Db, root: string, prompt: Prompt): PromptGraph {
     ...toSummary(prompt),
     sessionId: prompt.session_id,
     resumable: getSession(db, prompt.session_id)?.hooks_seen_at != null,
+    imported: prompt.imported,
     answer: prompt.answer,
     failure: prompt.status === "failed" ? readFailure(db, prompt.id) : null,
     finishedAt: prompt.finished_at,

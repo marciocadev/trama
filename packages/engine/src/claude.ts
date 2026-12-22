@@ -5,6 +5,8 @@ import { promisify } from "node:util";
 import { type Failure, getSession, openProjectDb } from "@trama/core";
 import type { ProjectView } from "@trama/core/protocol";
 import { z } from "zod";
+import { findClaude } from "./find.ts";
+import { copyPlugin, deletePlugin } from "./plugin.ts";
 import { type Message, parseMessage } from "./stream.ts";
 
 const run = promisify(execFile);
@@ -14,7 +16,12 @@ const KILL_AFTER_MS = 5_000;
 const HOOKS_WAIT_MS = 3_000;
 const STDERR_KEPT = 4_000;
 
-export type ClaudeOptions = { claude: string; plugin: string; root: string };
+export type ClaudeOptions = {
+  /** Null looks for the installed one. */
+  claude: string | null;
+  plugin: string;
+  root: string;
+};
 
 export type RunResult =
   | { kind: "completed"; answer: string | null }
@@ -22,15 +29,17 @@ export type RunResult =
   | { kind: "failed"; failure: Failure };
 
 /** A script is started with the current Node: it is how the tests replace Claude. */
-function command({ claude }: ClaudeOptions, args: readonly string[]): [string, string[]] {
+function command(claude: string, args: readonly string[]): [string, string[]] {
   return [".mjs", ".js", ".ts"].includes(extname(claude))
     ? [process.execPath, [claude, ...args]]
     : [claude, [...args]];
 }
 
 export async function checkClaude(options: ClaudeOptions): Promise<ProjectView["claude"]> {
+  const claude = options.claude ?? findClaude();
+  if (claude === null) return { status: "missing", version: null };
   const call = async (...args: string[]) => {
-    const [file, all] = command(options, args);
+    const [file, all] = command(claude, args);
     return (await run(file, all, { cwd: options.root, timeout: 15_000, windowsHide: true })).stdout;
   };
   let version: string;
@@ -55,6 +64,7 @@ export async function checkClaude(options: ClaudeOptions): Promise<ProjectView["
 export class ClaudeRun {
   readonly finished: Promise<RunResult>;
   readonly #child: ChildProcess;
+  readonly #plugin: string;
   readonly #options: ClaudeOptions;
   readonly #sessionId: string;
   readonly #startedAt = Date.now();
@@ -75,10 +85,12 @@ export class ClaudeRun {
     this.#options = options;
     this.#sessionId = turn.sessionId;
     this.#onMessage = onMessage;
-    const [file, args] = command(options, [
+    this.#plugin = copyPlugin(options.plugin);
+    // A name that does not exist fails with ENOENT, which `#conclude` explains.
+    const [file, args] = command(options.claude ?? findClaude() ?? "claude", [
       "-p",
       ...["--output-format", "stream-json", "--verbose", "--include-partial-messages"],
-      ...["--plugin-dir", options.plugin],
+      ...["--plugin-dir", this.#plugin],
       ...[turn.resume ? "--resume" : "--session-id", turn.sessionId],
       ...["--permission-mode", "manual"],
       ...["--disallowedTools", "AskUserQuestion"],
@@ -92,7 +104,7 @@ export class ClaudeRun {
       detached: process.platform !== "win32",
       windowsHide: true,
     });
-    this.finished = this.#follow(turn.prompt);
+    this.finished = this.#follow(turn.prompt).finally(() => deletePlugin(this.#plugin));
   }
 
   cancel(): void {

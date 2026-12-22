@@ -1,5 +1,5 @@
 /** Reads the `stream-json` output of Claude Code. Unknown messages and fields are ignored. */
-import { relative } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
 
 const Message = z.discriminatedUnion("type", [
@@ -73,7 +73,9 @@ export function describeTool(
   const text = (key: string) => (typeof input[key] === "string" ? input[key] : "");
   const file = () => {
     const path = relative(root, text("file_path") || text("notebook_path"));
-    return path.startsWith("..") ? text("file_path") || text("notebook_path") : path;
+    if (path.startsWith("..") || isAbsolute(path))
+      return text("file_path") || text("notebook_path");
+    return path.replaceAll(sep, "/");
   };
   switch (name) {
     case "Read":
@@ -86,6 +88,7 @@ export function describeTool(
     case "Glob":
       return `Searching for ${text("pattern")}`;
     case "Bash":
+    case "PowerShell":
       return `Running ${text("command")}`;
     case "WebFetch":
       return `Reading ${text("url")}`;

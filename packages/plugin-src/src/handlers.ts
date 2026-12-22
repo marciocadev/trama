@@ -14,6 +14,7 @@ import {
   markDelivered,
   projectPath,
   readPermission,
+  recordCutOffTools,
   recordPendingTools,
   recordPrompt,
   recordToolChanges,
@@ -33,6 +34,8 @@ import { RULES } from "./rules.ts";
 import { pollUntil } from "./wait.ts";
 
 export const TRAMA_TOOL = "mcp__plugin_trama_trama__";
+/** On Windows, Claude Code also has PowerShell, or only PowerShell. */
+export const isShell = (toolName: string) => ["Bash", "PowerShell"].includes(toolName);
 export const ENABLE_COMMAND = /^\/trama:on(?:\s+|$)/;
 /** Claude Code submits this itself when a call it moved to the background ends. */
 const BACKGROUND_RESULT = "<task-notification>";
@@ -110,7 +113,7 @@ function preToolUse({ db, root, input }: Context): Output {
     });
   }
 
-  if (input.tool_name === "Bash") {
+  if (isShell(input.tool_name)) {
     if (/\.trama\b/i.test(String(input.tool_input.command ?? ""))) {
       return decide("deny", "The .trama folder belongs to Trama. Use the Trama tools instead.");
     }
@@ -200,7 +203,8 @@ function stop({ db, root, input, runId }: Context): Output {
   return null;
 }
 
-function sessionEnd({ db, input, runId }: Context): Output {
+function sessionEnd({ db, root, input, runId }: Context): Output {
+  recordCutOffTools(db, { root, sessionId: input.session_id });
   releaseStep(db, input.session_id);
   if (runId === null) interruptUnfinished(db, input.session_id);
   closeSession(db, input.session_id);

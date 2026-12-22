@@ -1,6 +1,7 @@
 import type { ExternalStep, PromptGraph, StepView } from "@trama/core/protocol";
 import type { Edge, Node } from "@xyflow/react";
 import { OUTSIDE_NODE, PROMPT_NODE } from "../../app/view.ts";
+import { newestFirst } from "../../lib/order.ts";
 import { countLines, type LineCount } from "../detail/files.ts";
 import { leftOut, stepsToReview } from "../plan/review.ts";
 import type { Shape } from "./layout.ts";
@@ -164,7 +165,7 @@ export function promptFlow(
  * and a dashed one that it continues the same conversation.
  */
 export function projectFlow(prompts: readonly PromptGraph[]): Flow {
-  const ordered = [...prompts].sort((a, b) => b.number - a.number);
+  const ordered = newestFirst(prompts);
   const owner = new Map(ordered.flatMap(({ id, steps }) => steps.map((step) => [step.id, id])));
   const links = ordered.flatMap((prompt) => {
     const sources = new Set(
@@ -174,7 +175,7 @@ export function projectFlow(prompts: readonly PromptGraph[]): Flow {
         .filter((id) => id !== prompt.id),
     );
     const before = ordered.find(
-      ({ sessionId, number }) => sessionId === prompt.sessionId && number < prompt.number,
+      ({ sessionId, id }) => sessionId === prompt.sessionId && id < prompt.id,
     );
     return [
       ...[...sources].map((from) => ({ from, to: prompt.id })),

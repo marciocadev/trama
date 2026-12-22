@@ -175,11 +175,39 @@ describe("opening a project", () => {
 
   test.each([
     ["already_open", "This project is open in another window"],
-    ["no_node", "Node is missing or too old"],
     ["loading", /Opening my-api/],
   ])("%s: says what is wrong", async (situation, text) => {
     await open(situation);
     expect(await screen.findByText(text)).toBeTruthy();
+  });
+
+  test("a project in WSL without Node: says the command, and where to run it", async () => {
+    await open("no_node");
+    await screen.findByRole("heading", { name: "Node is missing or too old" });
+    expect(screen.getByText(/did not find Node.* from a terminal of Ubuntu/s)).toBeTruthy();
+    expect(screen.getByText(/nvm.*NODE_VERSION=24 bash$/)).toBeTruthy();
+  });
+
+  test("a project in WSL uses the Claude Code of the distribution, also on Windows", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows NT 10.0");
+    const { controller } = await open("missing");
+    void controller.openProject(String.raw`\\wsl$\Debian\srv\api`);
+    controller.answerTrust(true);
+    await screen.findByText(/Claude Code of Debian. Install it from a terminal of Debian/);
+    expect(screen.getByText("curl -fsSL https://claude.ai/install.sh | bash")).toBeTruthy();
+  });
+
+  test("what WSL prints when it cannot start is shown, and is not taken for an answer", async () => {
+    const { controller, backend } = await open();
+    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(backend, "startEngine").mockImplementation(async (_, output) => {
+      output({ type: "line", line: "There is no distribution with the supplied name." });
+      output({ type: "exited", stderr: "", problem: null });
+    });
+    void controller.openProject(String.raw`\\wsl.localhost\Gone\srv`);
+    controller.answerTrust(true);
+    await screen.findByText("There is no distribution with the supplied name.");
+    report.mockRestore();
   });
 
   test("an engine that stopped can be started again", async () => {

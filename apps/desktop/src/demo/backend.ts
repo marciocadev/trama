@@ -9,18 +9,19 @@
  *   logged_out    Claude Code is not signed in
  *   already_open  another window has the project
  *   stopped       the engine ended by itself
- *   no_node       there is no Node to run the engine
+ *   no_node       a project in WSL, which has no Node to run the engine
  *   running       the plan is approved, and the steps go one after the other
  *   permission    the same, and Claude asks for permission
  *   done          finished, with changes to review and some outside the plan
  *   large         a plan of 60 steps, approved
  */
 import type { Event, Op, Request, ResponseData } from "@trama/core/protocol";
-import { type Backend, BackendError, type EngineOutput, type Platform } from "../lib/backend.ts";
+import type { Backend, EngineOutput, Platform } from "../lib/backend.ts";
 import type { Settings, SettingsStorage } from "../lib/settings.ts";
 import { DemoProject, type Scene } from "./project.ts";
 
 const PROJECTS = ["/home/ana/code/my-api", "/home/ana/code/storefront", "/home/ana/code/tools"];
+const WSL_PROJECT = String.raw`\\wsl.localhost\Ubuntu\home\ana\code\my-api`;
 
 const SCENES: readonly string[] = ["running", "permission", "done", "large"] satisfies Scene[];
 const isScene = (situation: string | null): situation is Scene => SCENES.includes(situation ?? "");
@@ -30,7 +31,8 @@ export function createDemo(
   situation: string | null,
   pace = 1,
 ): { backend: Backend; storage: SettingsStorage } {
-  const settings: Partial<Settings> = situation === "empty" ? {} : { projects: PROJECTS };
+  const projects = situation === "no_node" ? [WSL_PROJECT] : PROJECTS;
+  const settings: Partial<Settings> = situation === "empty" ? {} : { projects };
   return { backend: createDemoBackend(situation, pace), storage: memory(settings) };
 }
 
@@ -66,10 +68,12 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
 
     startEngine: async (root, output) => {
       if (situation === "no_node") {
-        throw new BackendError(
-          "node_missing",
-          "Trama needs Node 22.13 or later, and did not find Node.",
-        );
+        const problem = {
+          code: "node_missing",
+          message: "Trama needs Node 22.13 or later, and did not find Node.",
+        };
+        setTimeout(() => output({ type: "exited", stderr: "", problem }), 50);
+        return;
       }
       const emit = (event: Event) =>
         engines.get(root)?.output({ type: "line", line: JSON.stringify(event) });
@@ -80,7 +84,12 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
       engines.set(root, { project, output });
       if (situation === "stopped") {
         setTimeout(
-          () => output({ type: "exited", stderr: "Error: database disk image is malformed" }),
+          () =>
+            output({
+              type: "exited",
+              stderr: "Error: database disk image is malformed",
+              problem: null,
+            }),
           300,
         );
         situation = null;

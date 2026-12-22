@@ -6,8 +6,8 @@
 use std::{
     collections::HashMap,
     io::{self, BufRead, BufReader, Read, Write},
-    path::Path,
-    process::{ChildStdin, Command, Stdio},
+    path::{Path, PathBuf},
+    process::{ChildStdin, Command, ExitStatus, Stdio},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
 };
@@ -15,6 +15,8 @@ use std::{
 use serde::{Serialize, Serializer, ser::SerializeStruct};
 use serde_json::Value;
 use tauri::{AppHandle, Manager, ipc::Channel, path::BaseDirectory};
+
+use crate::wsl::WslFolder;
 
 /// The operations of docs/protocol.md. A test in `apps/desktop/test` compares both lists.
 const OPERATIONS: [&str; 12] = [
@@ -31,8 +33,9 @@ const OPERATIONS: [&str; 12] = [
     "change.assign",
     "files.search",
 ];
-/// The engine uses `node:sqlite`, which needs no flag from this version on.
-const MIN_NODE: (u32, u32) = (22, 13);
+/// Exit codes of wsl.sh.
+const NODE_MISSING: i32 = 41;
+const NODE_OUTDATED: i32 = 42;
 const STDERR_KEPT: usize = 4_000;
 
 #[derive(Debug, thiserror::Error)]
@@ -78,7 +81,7 @@ impl Serialize for Error {
     }
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Output {
     Line {
@@ -87,6 +90,7 @@ pub enum Output {
     /// The last message. `stderr` is the end of what the engine logged.
     Exited {
         stderr: String,
+        problem: Option<Error>,
     },
 }
 
@@ -109,14 +113,10 @@ impl Engines {
         if !Path::new(root).is_absolute() || !Path::new(root).is_dir() {
             return Err(Error::NotAFolder);
         }
-        check_node()?;
 
         let resource = |name: &str| app.path().resolve(name, BaseDirectory::Resource);
-        let mut child = node()
-            .arg(resource("engine.mjs")?)
-            .arg("--plugin")
-            .arg(resource("plugin")?)
-            .current_dir(root)
+        let (engine, plugin) = (resource("engine.mjs")?, resource("plugin")?);
+        let mut child = engine_command(root, &engine, &plugin)?
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -140,15 +140,18 @@ impl Engines {
         let root = root.to_owned();
         let log = thread::spawn(move || read_log(stderr));
         thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            // WSL may print here too, in any encoding.
+            for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
+                let line = String::from_utf8_lossy(&line).into_owned();
                 // Fails only when the page is gone, and then nobody needs the message.
                 let _ = lock(&output).send(Output::Line { line });
             }
-            let _ = child.wait();
+            let status = child.wait();
             let stderr = log.join().unwrap_or_default();
+            let problem = status.ok().and_then(|status| explain(status, &stderr));
             // Removed first, so that the page can start another one as soon as it hears of this.
             lock(&engines).remove(&root);
-            let _ = lock(&output).send(Output::Exited { stderr });
+            let _ = lock(&output).send(Output::Exited { stderr, problem });
         });
         Ok(())
     }
@@ -172,37 +175,96 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn node() -> Command {
+/// The engine runs where the project is: in WSL, or here with the Node that comes with the app.
+fn engine_command(root: &str, engine: &Path, plugin: &Path) -> io::Result<Command> {
     #[allow(unused_mut)]
-    let mut command = Command::new("node");
+    let mut command = match WslFolder::parse(root) {
+        Some(folder) if cfg!(windows) => folder.engine(engine, plugin),
+        _ => {
+            let mut command = with_login(&own_node()?);
+            command
+                .arg(engine)
+                .arg("--plugin")
+                .arg(plugin)
+                .current_dir(root);
+            command
+        }
+    };
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
+    Ok(command)
+}
+
+/// `scripts/prepare-sidecar.mjs` downloads it, and the bundle puts it next to the app.
+fn own_node() -> io::Result<PathBuf> {
+    let app = std::env::current_exe()?;
+    Ok(app.with_file_name(format!("trama-node{}", std::env::consts::EXE_SUFFIX)))
+}
+
+/// Windows gives every program the same environment.
+#[cfg(windows)]
+fn with_login(program: &Path) -> Command {
+    Command::new(program)
+}
+
+/// An app that starts from an icon does not have the PATH of a terminal, where Claude Code may be.
+#[cfg(unix)]
+fn with_login(program: &Path) -> Command {
+    const SCRIPT: &str = concat!(include_str!("login.sh"), "exec \"$@\"\n");
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", SCRIPT, "sh"]).arg(program);
+    if let Ok(folder) = std::env::var("APPDIR") {
+        for (name, value) in without_app_image(&folder, std::env::vars_os()) {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+    }
     command
 }
 
-fn check_node() -> Result<(), Error> {
-    let output = node().arg("--version").output().map_err(|error| {
-        if error.kind() == io::ErrorKind::NotFound {
-            Error::NodeMissing
-        } else {
-            error.into()
-        }
-    })?;
-    let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    match parse_version(&version) {
-        Some(found) if found >= MIN_NODE => Ok(()),
-        _ => Err(Error::NodeOutdated(version)),
-    }
+/// The variables that an AppImage sets for itself, as they were before. Claude passes them on to
+/// what it runs, and Python, for one, does not start with the `PYTHONHOME` of another system.
+#[cfg(unix)]
+fn without_app_image<Text: AsRef<std::ffi::OsStr>>(
+    folder: &str,
+    variables: impl Iterator<Item = (Text, Text)>,
+) -> Vec<(Text, Option<String>)> {
+    const OWN: [&str; 4] = ["APPIMAGE", "ARGV0", "OWD", "PYTHONDONTWRITEBYTECODE"];
+    variables
+        .filter_map(|(name, value)| {
+            if OWN.iter().any(|own| name.as_ref() == *own) {
+                return Some((name, None));
+            }
+            // It puts its own folders before the ones that were there.
+            let value = value
+                .as_ref()
+                .to_str()
+                .filter(|value| value.contains(folder))?;
+            let kept: Vec<_> = value
+                .split(':')
+                .filter(|part| !part.is_empty() && !part.starts_with(folder))
+                .collect();
+            Some((name, Some(kept.join(":")).filter(|kept| !kept.is_empty())))
+        })
+        .collect()
 }
 
-/// Major and minor of a version such as `v22.13.0`.
-fn parse_version(text: &str) -> Option<(u32, u32)> {
-    let mut parts = text.strip_prefix('v')?.split('.');
-    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+/// What the page can explain better than the log.
+fn explain(status: ExitStatus, stderr: &str) -> Option<Error> {
+    match status.code()? {
+        NODE_MISSING => Some(Error::NodeMissing),
+        NODE_OUTDATED => {
+            let version = stderr.lines().last().unwrap_or_default();
+            Some(Error::NodeOutdated(version.trim().to_owned()))
+        }
+        _ => None,
+    }
 }
 
 /// Copies the log to our own stderr and returns its end.
@@ -224,11 +286,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn versions_of_node() {
-        assert_eq!(parse_version("v22.13.0"), Some((22, 13)));
-        assert!(parse_version("v24.0.0") >= Some(MIN_NODE));
-        assert!(parse_version("v22.12.9") < Some(MIN_NODE));
-        assert_eq!(parse_version("not found"), None);
+    #[cfg(unix)]
+    fn an_app_image_keeps_its_variables_to_itself() {
+        let before = [
+            ("APPDIR", "/tmp/.mount_x"),
+            ("ARGV0", "Trama.AppImage"),
+            ("PYTHONHOME", "/tmp/.mount_x/usr/"),
+            (
+                "PATH",
+                "/tmp/.mount_x/usr/bin/:/tmp/.mount_x/bin/:/usr/bin:/bin",
+            ),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_x/usr/lib/::/opt/mine"),
+            ("HOME", "/home/ana"),
+        ];
+        let changed = without_app_image("/tmp/.mount_x", before.into_iter());
+        let changed: Vec<_> = changed
+            .iter()
+            .map(|(name, value)| (*name, value.as_deref()))
+            .collect();
+        assert_eq!(
+            changed,
+            [
+                ("APPDIR", None),
+                ("ARGV0", None),
+                ("PYTHONHOME", None),
+                ("PATH", Some("/usr/bin:/bin")),
+                ("LD_LIBRARY_PATH", Some("/opt/mine")),
+            ]
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn problems_of_node_in_wsl() {
+        use std::os::unix::process::ExitStatusExt;
+        let code = |code: i32| {
+            explain(ExitStatus::from_raw(code << 8), "noise\nv18.1.0\n").map(|e| e.to_string())
+        };
+        assert!(code(NODE_MISSING).unwrap().contains("did not find Node"));
+        assert!(code(NODE_OUTDATED).unwrap().ends_with("found v18.1.0."));
+        assert_eq!(code(1), None);
     }
 
     #[test]

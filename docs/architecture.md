@@ -30,7 +30,7 @@ Hooks and server are other processes. Triggers in the database give each prompt 
 ### Where a change comes from
 
 - **Edit, Write:** `PreToolUse` keeps the file as it was in `snapshots`, and `PostToolUse` compares.
-- **Bash:** the same with the files that `git status` lists and the current commit. A commit is not a change; a checkout is. Without git, changes made by shell commands go unnoticed.
+- **Bash, and PowerShell on Windows:** the same with the files that `git status` lists and the current commit. A commit is not a change; a checkout is. Without git, changes made by shell commands go unnoticed. A file that git would check out with other line endings than it has on disk is compared as if it had the same.
 - **A Bash command that fails** has no `PostToolUse`. Its snapshot stays, and the next `Bash` or `Stop` records its changes under the step that was active at the time.
 - **Anything else** shows up when `Stop` compares git with the start of the prompt. It is recorded without a step, and the user can assign it to one.
 
@@ -84,7 +84,37 @@ PromptGraph  ──flow.ts──►  nodes and lines  ──layout.ts──►  
 - **The choice of steps is a rule of the page** (`features/plan/review.ts`), because the user has to see what leaves with what. The core checks the result again.
 - **Nothing from Claude or from the project is HTML.** Answers go through a Markdown parser without HTML, and links do not lead anywhere. Diffs and commands show the characters that would hide or reorder text.
 
-The app needs `node` and `claude` on the `PATH` it was started with. On macOS and Linux, an app started from an icon may have a shorter `PATH` than a terminal. Phase 4 ships its own Node and has to solve this for `claude`.
+## Where the engine runs
+
+The engine always runs in the same system as the project, and so do Claude and the database.
+
+| Project                            | Node                                    | How Rust starts the engine                              |
+| ---------------------------------- | --------------------------------------- | ------------------------------------------------------- |
+| On this computer                   | `trama-node`, which comes with the app  | Directly on Windows, and through `login.sh` elsewhere   |
+| `\\wsl.localhost\…` or `\\wsl$\…` | The one in the distribution, 22.13+     | `wsl.exe --exec /bin/sh`, with `login.sh` and `wsl.sh`  |
+
+- **`login.sh` loads the environment of a terminal.** An app that starts from an icon has a short `PATH`, and so has a command that starts through `wsl.exe`. The script asks the user's own shell for its variables, and only believes what is between two marks, because startup files may print anything. The shell is interactive, because nvm is set up in files that only an interactive shell reads. If it does not answer in 10 s, the environment stays as it was.
+- **Paths are arguments, never part of a script.** A folder called `$(touch x)` is just a folder.
+- **Exit codes 41 and 42** of `wsl.sh` mean that Node is missing or too old. Rust passes them on as `problem`, and the page shows the command that installs it.
+- **Closing the app closes stdin**, also through `wsl.exe`, so the engine in the distribution stops Claude as usual.
+- **`scripts/prepare-sidecar.mjs`** downloads the official Node of a fixed version and checks its hash. Tauri runs it before each build. The license of Node goes with it.
+
+**Each run uses its own copy of the plugin**, in the temporary folder, in which `node` is replaced by the Node of the engine. Without that, hooks could not start on a computer without Node, and nothing would block an edit. It is also faster in WSL, because the original is on a Windows disk. The copy goes away with the run. The published plugin still calls `node`, so in the terminal it needs one.
+
+**`findClaude`** (`packages/engine/src/find.ts`) looks in the `PATH` and in the folder of the official installer. On Windows, npm only puts a script in the `PATH`, so it looks for the program that the script starts. In WSL it ignores the Windows folders in the `PATH`: that Claude Code would see another file system.
+
+**On Windows there is no SIGINT.** Cancelling ends Claude by force, with everything it started. No hook runs then, so the engine records what a tool had changed when it was cut off. Elsewhere `SessionEnd` does it.
+
+## The history in the repository
+
+`packages/core/src/history.ts` writes one `.trama/history/<id>.json` for each prompt that ended, and reads the ones that are not in the database when a project opens. Engine and hooks both write, so prompts from the terminal are there too.
+
+- **In the file:** the text of the prompt, its plans with steps, dependencies, scopes, criteria and states, and for each step the files with lines added and removed.
+- **Not in the file:** code, patches, answers, command output, the evidence of the criteria, the summary of a plan and what the user asked to change. The descriptions of the steps are there, and Claude writes them.
+- **Turning it off** applies to new prompts, and the ones that ended while it was off do not go in later. A `config.json` that cannot be read counts as off.
+- **Nothing in a file authorises an edit.** Anyone who can commit could write "approved" in one. Steps that were imported cannot start, whatever they say, and new plans can only depend on the ones that are done.
+- **A file that cannot be read is skipped**, and the engine logs why. The rest is imported.
+- **Prompts are in the order of their ids**, which begin with the time. Two clones may both have a P7: the one that arrives keeps its number when it is free, and gets the next one otherwise.
 
 ## Phase 0 results
 
@@ -195,6 +225,29 @@ The browser hides some defects. These two passed every test and would have reach
 - The app opened empty, because of the frozen prototype described above.
 - `line-clamp` does not count lines in WebKit when there are buttons inside the text.
 
-### Left for later phases
+## Phase 4 results
 
-Writing and importing `.trama/history/` (phase 4; the `history` setting is already stored), and starting the engine through `wsl.exe` (phase 4).
+Measured on 2026-12-22 on Windows 11 with WSL2 (Ubuntu 26.04) and in containers. On Windows, the real window was driven through the debugging port of WebView2. None of these tools are part of the repository.
+
+| Question                                                             | Result                                          |
+| -------------------------------------------------------------------- | ----------------------------------------------- |
+| Does the Windows app complete a prompt in `\\wsl.localhost\Ubuntu-26.04\…`? | Yes, with the real Claude (`haiku`): plan, approval, permission and diff, in a folder with a space in its name |
+| Does closing the app end the engine and Claude inside WSL?           | Yes, in 1.5 s, while a plan waited for approval |
+| Does it say what to do when WSL has no Node?                         | Yes. The command it shows was run in a clean Ubuntu: before it the start fails with 41, after it the engine starts, and with Node 20 it fails with 42 |
+| Does a project on the Windows disk work without Node?                | Yes, with the real `claude.exe` 2.1.356 and a local fake of the Messages API. The hooks ran, and changes from an edit and from a command were recorded |
+| Do the Linux packages work without Node?                             | Yes: a whole prompt with the `.deb` and with the AppImage in an Ubuntu container without Node, with the fake Claude. The `.rpm` installs and opens on Fedora 45, and its engine completes the prompt; its window was not driven |
+| Does the history reach another clone?                                | Yes, in the real window, with a repository that was cloned with git |
+| Do the tests pass on native Windows?                                 | Yes, on Node 24. Two of them do not apply there |
+
+Captures from Windows: [the history in another clone](design/phase-4/history-in-another-clone.png) and [WSL without Node](design/phase-4/wsl-without-node.png).
+
+The Windows installers were built and their contents tested, but not installed: the `.msi` was unpacked with `msiexec /a`. Not tested yet: macOS, and Windows and Linux on ARM.
+
+### What the other systems showed
+
+- **An AppImage changes the environment of everything it starts.** `PYTHONHOME` and `LD_LIBRARY_PATH` reached Claude, and Python would not start in the project. Rust takes them out before it starts the engine.
+- **Git for Windows checks files out with CRLF, and Claude writes LF.** A command that changed one line of such a file showed every line as changed.
+- **On Windows, Claude Code offers PowerShell next to Bash.** The hooks match both. Otherwise changes made with PowerShell would only show up outside the plan.
+- **A command that was cut off lost its changes**, on every system, because `SessionEnd` closed the session without looking at them.
+- **`wsl.exe` prints its own errors on stdout**, translated, where the engine writes its messages. It also only warns when the folder does not exist, and goes on in `/`.
+- **Windows has no SIGINT, but ends the children of a Node process with it.** The engine cannot leave a Claude behind when it crashes there.

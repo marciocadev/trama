@@ -1,7 +1,7 @@
 import { CircleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { useApp, useController, useProject } from "../../app/controller.ts";
-import type { Problem } from "../../app/project.ts";
+import { distroOf, type Problem } from "../../app/project.ts";
 import type { Platform } from "../../lib/backend.ts";
 import { Pill } from "../../ui/Button.tsx";
 import { Command } from "../../ui/Command.tsx";
@@ -13,10 +13,12 @@ const INSTALL: Record<Platform, string> = {
   linux: "curl -fsSL https://claude.ai/install.sh | bash",
 };
 const SIGN_IN = "claude auth login";
+/** From https://github.com/nvm-sh/nvm. With NODE_VERSION, its installer also installs Node. */
+const INSTALL_NODE =
+  "curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | NODE_VERSION=24 bash";
 
 /** What stops the user from sending a prompt, or what they must know before the first one. */
 export function ProjectNotice() {
-  const { backend } = useController();
   const { project } = useApp();
   const { connection, problem, view } = useProject();
   if (!project) return null;
@@ -28,18 +30,23 @@ export function ProjectNotice() {
     );
   }
   if (connection === "offline") return <OfflineNotice problem={problem} />;
+  const distro = distroOf(project.root);
+  const terminal = distro ? `a terminal of ${distro}` : "a terminal";
   if (view?.claude.status === "missing") {
     return (
       <Notice title="Claude Code is not installed" action="Check again">
-        <p>Trama runs the Claude Code on this computer. Install it from a terminal:</p>
-        <Command text={INSTALL[backend.platform]} />
+        <p>
+          Trama runs the Claude Code {distro ? `of ${distro}` : "on this computer"}. Install it from{" "}
+          {terminal}:
+        </p>
+        <Command text={INSTALL[view.platform]} />
       </Notice>
     );
   }
   if (view?.claude.status === "logged_out") {
     return (
       <Notice title="Claude Code is not signed in" action="Check again">
-        <p>Sign in from a terminal. Trama never sees your account.</p>
+        <p>Sign in from {terminal}. Trama never sees your account.</p>
         <Command text={SIGN_IN} />
       </Notice>
     );
@@ -48,6 +55,7 @@ export function ProjectNotice() {
 }
 
 export function OfflineNotice({ problem }: { problem: Problem | null }) {
+  const distro = useApp(({ project }) => project && distroOf(project.root));
   switch (problem?.code) {
     case "already_open":
       return (
@@ -59,7 +67,11 @@ export function OfflineNotice({ problem }: { problem: Problem | null }) {
     case "node_outdated":
       return (
         <Notice title="Node is missing or too old" action="Try again">
-          <p>{problem.message} Install a current version from nodejs.org.</p>
+          <p>
+            {problem.message} Projects in WSL use the one of their distribution. Install it from a
+            terminal{distro && ` of ${distro}`}, unless you already have a way to update it:
+          </p>
+          <Command text={INSTALL_NODE} />
         </Notice>
       );
     case "not_a_folder":

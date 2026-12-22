@@ -3,7 +3,7 @@
  * receives, as Claude Code does, and follows the scenario named at the start of the prompt:
  * "[complete] Add a greeting".
  */
-import { execFileSync, spawn } from "node:child_process";
+import { execSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { text } from "node:stream/consumers";
@@ -165,7 +165,8 @@ const write = (path: string, content: string) =>
 const bash = (command: string) =>
   useTool("Bash", { command }, () => {
     try {
-      return { ok: true, text: execFileSync("sh", ["-c", command], { cwd, encoding: "utf8" }) };
+      // `sh`, or `cmd` on Windows. The commands here mean the same in both.
+      return { ok: true, text: execSync(command, { cwd, encoding: "utf8" }) };
     } catch {
       return { ok: false, text: "The command failed" };
     }
@@ -198,6 +199,13 @@ async function doStep(step: z.infer<typeof Plan>["steps"][number], work: () => P
   await work();
   const criteria = step.criteria.map(({ id }) => ({ id, met: true, evidence: "Checked" }));
   await trama("step_finish", { step_id: step.id, criteria });
+}
+
+async function hang(): Promise<never> {
+  say("Working");
+  // Ends with the test, even when nobody is left to stop it.
+  while (existsSync(cwd)) await sleep(200);
+  process.exit(1);
 }
 
 /** Each one returns the final answer. */
@@ -290,11 +298,17 @@ const SCENARIOS: Record<string, (prompt: string) => Promise<string>> = {
     return "";
   },
 
-  hang: async () => {
-    say("Working");
-    // Ends with the test, even when nobody is left to stop it.
-    while (existsSync(cwd)) await sleep(200);
-    process.exit(1);
+  hang,
+
+  /** A command that never ends, and already changed a file. */
+  slow: async () => {
+    const plan = await propose([{ ref: "work" }]);
+    await trama("step_start", { step_id: plan.steps[0]?.id });
+    await useTool("Bash", { command: "make" }, () => {
+      writeFileSync(join(cwd, "half.txt"), "half\n");
+      return hang();
+    });
+    return "";
   },
 
   resumed: async () => say(flags.resume ? `resumed ${flags.model}` : "new"),

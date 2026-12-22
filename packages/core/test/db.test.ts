@@ -51,7 +51,7 @@ test("a failed transaction leaves nothing behind, inner ones included", () => {
 test("processes that start together create the database once and number prompts in order", async () => {
   const root = createFolder();
   enableProject(root, { history: true });
-  const source = join(import.meta.dirname, "../src/index.ts");
+  const source = new URL("../src/index.ts", import.meta.url).href;
   const script = `
     const { openProjectDb, recordPrompt } = await import(${JSON.stringify(source)});
     const db = openProjectDb(${JSON.stringify(root)});
@@ -98,6 +98,9 @@ test("a broken config falls back to the defaults", () => {
   const root = createFolder();
   enableProject(root, { history: false });
   expect(readConfig(root)).toEqual({ history: false, ignore: [] });
-  writeFile(root, ".trama/config.json", "{ not json");
+  writeFile(root, ".trama/config.json", "{}");
   expect(readConfig(root)).toEqual({ history: true, ignore: [] });
+  // What the user may have turned off must not be published.
+  writeFile(root, ".trama/config.json", "{ not json");
+  expect(readConfig(root)).toEqual({ history: false, ignore: [] });
 });

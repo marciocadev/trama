@@ -36,14 +36,18 @@ export function enableProject(root: string, options: { history: boolean }): void
   writeIfMissing(join(folder, "config.json"), `${JSON.stringify(config, null, 2)}\n`);
 }
 
-/** The user edits this file by hand, so a broken one falls back to the defaults. */
+/** The user edits this file by hand. A broken one must not publish what they may have turned off. */
 export function readConfig(root: string): Config {
+  const path = join(root, FOLDER, "config.json");
   try {
-    return Config.parse(JSON.parse(readFileSync(join(root, FOLDER, "config.json"), "utf8")));
+    return Config.parse(existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {});
   } catch {
-    return Config.parse({});
+    return Config.parse({ history: false });
   }
 }
+
+/** Where the finished prompts are written, to be committed with the project. */
+export const historyFolder = (root: string) => join(root, FOLDER, "history");
 
 export function openProjectDb(root: string): Db {
   const local = join(root, FOLDER, "local");

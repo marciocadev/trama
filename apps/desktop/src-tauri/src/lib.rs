@@ -2,6 +2,7 @@
 //! Rules live in `packages/core`, never here.
 
 mod engine;
+mod wsl;
 
 use engine::{Engines, Error, Output};
 use serde_json::Value;

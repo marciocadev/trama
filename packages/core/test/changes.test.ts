@@ -211,6 +211,32 @@ test("a shell command is compared with the state of git before it", () => {
   ]);
 });
 
+test("other line endings than those of a checkout are not a change", () => {
+  const project = createProject({ git: true });
+  const { root } = project;
+  // As Git for Windows is installed.
+  git(root, "config", "core.autocrlf", "true");
+  writeFile(root, "unix.txt", "one\ntwo\n");
+  writeFile(root, "windows.txt", "one\r\ntwo\r\n");
+  commitAll(root);
+  git(root, "config", "core.autocrlf", "false");
+  writeFile(root, "converted.txt", "one\ntwo\n");
+  commitAll(root);
+  project.work();
+  git(root, "config", "core.autocrlf", "true");
+  shell(project, () => {
+    writeFile(root, "unix.txt", "one\ntwo\nthree\n");
+    writeFile(root, "windows.txt", "one\r\ntwo\r\nthree\r\n");
+  });
+  git(root, "config", "core.autocrlf", "false");
+  shell(project, () => writeFile(root, "converted.txt", "one\r\ntwo\r\n"));
+  expect(summary(project)).toEqual([
+    ["modified", "unix.txt", 1, 0],
+    ["modified", "windows.txt", 1, 0],
+    ["modified", "converted.txt", 2, 2],
+  ]);
+});
+
 test("a commit changes no file, and a checkout does", () => {
   const project = createProject({ git: true });
   const { root } = project;
@@ -364,8 +390,9 @@ test("scope globs", () => {
 
 test("links do not lead edits out of the project or into .trama", () => {
   const { root } = createProject();
-  symlinkSync(join(root, ".trama"), join(root, "innocent"));
-  symlinkSync(join(root, ".."), join(root, "up"));
+  // Windows asks for no permission to create a junction. Other systems ignore the word.
+  symlinkSync(join(root, ".trama"), join(root, "innocent"), "junction");
+  symlinkSync(join(root, ".."), join(root, "up"), "junction");
   expect(isTramaPath(projectPath(root, join(root, "innocent/config.json")) ?? "")).toBe(true);
   expect(projectPath(root, join(root, "up/other/file.txt"))).toBeNull();
   expect(projectPath(root, join(root, "new/folder/file.txt"))).toBe("new/folder/file.txt");

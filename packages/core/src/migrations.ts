@@ -142,6 +142,12 @@ export const MIGRATIONS: readonly string[] = [
   ) STRICT;
   ${touchTriggers()}
   `,
+  `
+  -- 1 when the prompt came from the history of the repository: nobody approved it here.
+  ALTER TABLE prompts ADD COLUMN imported INTEGER NOT NULL DEFAULT 0;
+  -- \`touched\` when the prompt was last written to the history. 0 keeps it out, NULL is undecided.
+  ALTER TABLE prompts ADD COLUMN exported INTEGER;
+  `,
 ];
 
 /** Any process may write; the triggers let the engine find out which prompts changed. */

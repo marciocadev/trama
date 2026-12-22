@@ -1,8 +1,11 @@
-import { ulid } from "ulid";
+import { monotonicFactory } from "ulid";
 import { z } from "zod";
 import { type Db, transaction } from "./db.ts";
 import { type Failure, PromptStatus, StepStatus } from "./model.ts";
 import { recordEvent } from "./sessions.ts";
+
+/** Ids give the order of the prompts, also of two in the same millisecond. */
+const nextId = monotonicFactory();
 
 const PromptRow = z.object({
   id: z.string(),
@@ -14,6 +17,7 @@ const PromptRow = z.object({
   answer: z.string().nullable(),
   created_at: z.number(),
   finished_at: z.number().nullable(),
+  imported: z.number().transform((imported) => imported === 1),
 });
 export type Prompt = z.infer<typeof PromptRow>;
 
@@ -62,15 +66,17 @@ export function currentPrompt(db: Db, sessionId: string): Prompt | null {
   return row ? PromptRow.parse(row) : null;
 }
 
-/** Newest first. `before` is the number of the last prompt of the previous page. */
-export function listPrompts(db: Db, options: { before?: number; limit: number }): Prompt[] {
-  return z
-    .array(PromptRow)
-    .parse(
-      db
-        .prepare("SELECT * FROM prompts WHERE number < ? ORDER BY number DESC LIMIT ?")
-        .all(options.before ?? Number.MAX_SAFE_INTEGER, options.limit),
-    );
+/**
+ * Newest first. `before` is the id of the last prompt of the previous page. The number would not do:
+ * an old prompt that is imported gets a new one if its own is taken.
+ */
+export function listPrompts(db: Db, options: { before?: string; limit: number }): Prompt[] {
+  return z.array(PromptRow).parse(
+    db
+      .prepare("SELECT * FROM prompts WHERE id < ? ORDER BY id DESC LIMIT ?")
+      // Greater than every ULID.
+      .all(options.before ?? "~", options.limit),
+  );
 }
 
 export function setPromptStatus(db: Db, promptId: string, status: PromptStatus): void {
@@ -147,7 +153,7 @@ function insertPrompt(
     status: PromptStatus;
   },
 ): string {
-  const id = ulid();
+  const id = nextId();
   db.prepare(
     `INSERT INTO prompts (id, number, text, session_id, source, status, created_at)
      VALUES (?, (SELECT coalesce(max(number), 0) + 1 FROM prompts), ?, ?, ?, ?, ?)`,

@@ -6,8 +6,9 @@
   "license": "MIT",
   "scripts": {
     "build": "vite build",
-    "check:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml --quiet",
+    "check:rust": "pnpm sidecar && cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml --quiet",
     "dev": "vite",
+    "sidecar": "node ../../scripts/prepare-sidecar.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

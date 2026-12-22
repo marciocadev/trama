@@ -1,6 +1,13 @@
 /** Real engine, hooks, MCP server and database. Only Claude is replaced, by fake-claude.ts. */
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+} from "node:fs";
+import { basename, delimiter, dirname, join } from "node:path";
 import { openProjectDb, recordPrompt } from "@trama/core";
 import type { PromptGraph } from "@trama/core/protocol";
 import { test as base, describe, expect } from "vitest";
@@ -10,7 +17,7 @@ import { EngineClient } from "./client.ts";
 const FAKE = join(import.meta.dirname, "fake-claude.ts");
 const PLUGIN = join(import.meta.dirname, "../../../plugin");
 
-type Start = (root: string, env?: NodeJS.ProcessEnv, claude?: string) => EngineClient;
+type Start = (root: string, env?: NodeJS.ProcessEnv, claude?: string | null) => EngineClient;
 
 const test = base.extend<{
   createRepository: () => string;
@@ -28,7 +35,7 @@ const test = base.extend<{
   start: async ({ task: _ }, use) => {
     const clients: EngineClient[] = [];
     await use((root, env = {}, claude = FAKE) => {
-      const args = ["--plugin", PLUGIN, "--claude", claude];
+      const args = ["--plugin", PLUGIN, ...(claude === null ? [] : ["--claude", claude])];
       const client = new EngineClient({ root, args, env: { ...process.env, ...env } });
       clients.push(client);
       return client;
@@ -45,6 +52,9 @@ const test = base.extend<{
   },
 });
 
+// Tests that use `expect.poll` take `expect` from their context: the global one cannot tell which of
+// the concurrent tests is calling.
+const isWindows = process.platform === "win32";
 const ended = ({ finishedAt }: PromptGraph) => finishedAt !== null;
 const pending = ({ status }: PromptGraph) => status === "awaiting_approval";
 const states = (app: EngineClient, promptId: string) =>
@@ -225,6 +235,19 @@ describe.concurrent("queue and cancellation", () => {
     );
   });
 
+  test("what a command changed before it was cut off belongs to its step", async ({ open }) => {
+    const { app } = await open();
+    const { promptId } = await app.request("prompt.submit", { text: "[slow]" });
+    await approve(app, await app.until(promptId, pending));
+    const { permissions } = await app.until(promptId, (prompt) => prompt.permissions.length > 0);
+    await app.request("permission.decide", { requestId: permissions[0]?.id ?? "", allow: true });
+    await app.event(({ event }) => event === "run.text");
+    await app.request("prompt.cancel", { promptId });
+    const { status, changes, steps } = await app.until(promptId, ended);
+    expect(status).toBe("interrupted");
+    expect(changes).toMatchObject([{ file: "half.txt", stepId: steps[0]?.id }]);
+  });
+
   test("Claude is ended by force when it does not stop", async ({ open }) => {
     const { app } = await open({ FAKE_IGNORE_SIGINT: "1" });
     const { promptId } = await app.request("prompt.submit", { text: "[hang]" });
@@ -232,7 +255,8 @@ describe.concurrent("queue and cancellation", () => {
     const startedAt = Date.now();
     await app.request("prompt.cancel", { promptId });
     expect((await app.until(promptId, ended)).status).toBe("interrupted");
-    expect(Date.now() - startedAt).toBeGreaterThan(4_500);
+    // Windows cannot ask another process to stop, so there it is always by force.
+    if (!isWindows) expect(Date.now() - startedAt).toBeGreaterThan(4_500);
   });
 
   test("closing the app interrupts the run", async ({ open, start }) => {
@@ -245,34 +269,38 @@ describe.concurrent("queue and cancellation", () => {
     expect((await next.prompt(promptId)).status).toBe("interrupted");
   });
 
-  test("a Claude that outlives a crash cannot go on after the app is back", async ({
-    open,
-    start,
-  }) => {
-    const { root, app } = await open();
-    const { promptId } = await app.request("prompt.submit", { text: "[orphan]" });
-    await approve(app, await app.until(promptId, pending));
-    await app.event(({ event }) => event === "run.text");
-    app.process.kill("SIGKILL");
-    await new Promise((resolve) => app.process.on("close", resolve));
+  // On Windows, the processes that Node starts end with it.
+  test.skipIf(isWindows)(
+    "a Claude that outlives a crash cannot go on after the app is back",
+    async ({ createRepository, start, expect }) => {
+      const root = createRepository();
+      // A crash leaves the copy of the plugin behind. Here it goes away with the project.
+      const app = start(root, { TMPDIR: join(root, ".git") });
+      await app.request("project.enable", { history: true });
+      const { promptId } = await app.request("prompt.submit", { text: "[orphan]" });
+      await approve(app, await app.until(promptId, pending));
+      await app.event(({ event }) => event === "run.text");
+      app.process.kill("SIGKILL");
+      await new Promise((resolve) => app.process.on("close", resolve));
 
-    const next = start(root);
-    await next.request("project.open", {});
-    expect(await next.prompt(promptId)).toMatchObject({
-      status: "interrupted",
-      steps: [{ status: "approved" }],
-    });
-    writeFile(root, ".git/continue", "");
-    const report = join(root, ".git/orphan.json");
-    await expect.poll(() => existsSync(report), { timeout: 45_000 }).toBe(true);
-    expect(JSON.parse(readFileSync(report, "utf8"))).toMatchObject([
-      { ok: false, text: expect.stringContaining("No approved step is active") },
-      { ok: false, text: expect.stringContaining("closed in Trama") },
-      { ok: false, text: expect.stringContaining("closed in Trama") },
-    ]);
-    expect(existsSync(join(root, "late.txt"))).toBe(false);
-    expect((await next.prompt(promptId)).permissions).toEqual([]);
-  });
+      const next = start(root);
+      await next.request("project.open", {});
+      expect(await next.prompt(promptId)).toMatchObject({
+        status: "interrupted",
+        steps: [{ status: "approved" }],
+      });
+      writeFile(root, ".git/continue", "");
+      const report = join(root, ".git/orphan.json");
+      await expect.poll(() => existsSync(report), { timeout: 45_000 }).toBe(true);
+      expect(JSON.parse(readFileSync(report, "utf8"))).toMatchObject([
+        { ok: false, text: expect.stringContaining("No approved step is active") },
+        { ok: false, text: expect.stringContaining("closed in Trama") },
+        { ok: false, text: expect.stringContaining("closed in Trama") },
+      ]);
+      expect(existsSync(join(root, "late.txt"))).toBe(false);
+      expect((await next.prompt(promptId)).permissions).toEqual([]);
+    },
+  );
 });
 
 describe.concurrent("a run that cannot be trusted or fails", () => {
@@ -310,6 +338,99 @@ describe.concurrent("a run that cannot be trusted or fails", () => {
   });
 });
 
+describe.concurrent("a computer without Node", () => {
+  /** A PATH with git and without Node. */
+  const onlyGit = (root: string) => {
+    const name = isWindows ? "git.exe" : "git";
+    const folder = process.env.PATH?.split(delimiter).find((path) => existsSync(join(path, name)));
+    if (!folder) throw new Error("There is no git");
+    if (isWindows) return folder;
+    const bin = join(root, ".git/bin");
+    mkdirSync(bin);
+    symlinkSync(join(folder, name), join(bin, name));
+    return bin;
+  };
+
+  test("runs the hooks and the server with the Node of the engine", async ({
+    createRepository,
+    start,
+    expect,
+  }) => {
+    const root = createRepository();
+    const temporary = join(root, ".git/tmp");
+    mkdirSync(temporary);
+    const app = start(root, { PATH: onlyGit(root), TMPDIR: temporary, TEMP: temporary });
+    await app.request("project.enable", { history: true });
+    const { promptId } = await app.request("prompt.submit", { text: "[complete]" });
+    await approve(app, await app.until(promptId, pending));
+    expect(await app.until(promptId, ended)).toMatchObject({
+      status: "done",
+      changes: [{}, {}, {}],
+    });
+    // The copies of the plugin do not stay behind.
+    await expect.poll(() => readdirSync(temporary)).toEqual([]);
+  });
+
+  test("finds a Claude Code that is installed after the app opens", async ({
+    createRepository,
+    start,
+  }) => {
+    const root = createRepository();
+    const home = join(root, ".git/home");
+    const app = start(root, { PATH: onlyGit(root), HOME: home, USERPROFILE: home }, null);
+    expect((await app.request("project.open", {})).claude.status).toBe("missing");
+    // Node also answers to `--version`.
+    const claude = join(home, ".local/bin", isWindows ? "claude.exe" : "claude");
+    mkdirSync(dirname(claude), { recursive: true });
+    copyFileSync(process.execPath, claude);
+    expect((await app.request("project.open", {})).claude.version).toBe(process.version);
+  });
+});
+
+describe.concurrent("the history of the repository", () => {
+  test("goes to another clone and shows up there", async ({
+    open,
+    createRepository,
+    start,
+    expect,
+  }) => {
+    const { root, app } = await open();
+    const { promptId } = await app.request("prompt.submit", { text: "[complete] Add a greeting" });
+    await approve(app, await app.until(promptId, pending), ["model", "route"]);
+    const done = await app.until(promptId, ended);
+    const file = join(root, `.trama/history/${promptId}.json`);
+    await expect.poll(() => existsSync(file)).toBe(true);
+    expect(readFileSync(file, "utf8")).not.toMatch(/All done|Checked|model\\n/);
+
+    git(root, "add", "--all");
+    git(root, "commit", "--quiet", "--message", "Work");
+    const clone = join(createRepository(), "clone");
+    git(root, "clone", "--quiet", root, clone);
+    const other = start(clone);
+    expect(await other.request("project.open", {})).toMatchObject({ enabled: true });
+    const copy = await other.prompt(promptId);
+    expect(copy).toMatchObject({ imported: true, status: "done", number: 1, answer: null });
+    expect(copy.steps.map(({ id, status }) => [id, status])).toEqual(
+      done.steps.map(({ id, status }) => [id, status]),
+    );
+    expect(copy.changes.map(({ file, stepId, added }) => [file, stepId, added])).toEqual(
+      done.changes.map(({ file, stepId, added }) => [file, stepId, added]),
+    );
+
+    // Opening again after a pull brings what is new.
+    const next = await app.request("prompt.submit", { text: "[answer]" });
+    await app.until(next.promptId, ended);
+    await expect
+      .poll(() => existsSync(join(root, `.trama/history/${next.promptId}.json`)))
+      .toBe(true);
+    git(root, "add", "--all");
+    git(root, "commit", "--quiet", "--message", "More");
+    git(clone, "pull", "--quiet");
+    await other.request("project.open", {});
+    expect(await other.prompt(next.promptId)).toMatchObject({ number: 2, status: "answered" });
+  });
+});
+
 describe.concurrent("project", () => {
   test("opening creates nothing, and nothing works before it is enabled", async ({
     createRepository,
@@ -319,9 +440,10 @@ describe.concurrent("project", () => {
     const app = start(root, { FAKE_LOGGED_OUT: "1" });
     expect(await app.request("project.open", {})).toEqual({
       root,
-      name: root.split("/").at(-1),
+      name: basename(root),
       enabled: false,
       history: true,
+      platform: isWindows ? "windows" : process.platform === "darwin" ? "macos" : "linux",
       claude: { status: "logged_out", version: "2.1.356" },
     });
     await expect(app.request("prompt.submit", { text: "Hi" })).rejects.toMatchObject({

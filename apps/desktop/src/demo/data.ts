@@ -1,7 +1,7 @@
 import type { PromptGraph } from "@trama/core/protocol";
 
 type Past = Pick<PromptGraph, "text" | "status"> &
-  Partial<Pick<PromptGraph, "answer" | "failure" | "source">> & {
+  Partial<Pick<PromptGraph, "answer" | "failure" | "source" | "imported">> & {
     minutesAgo: number;
     /** Titles of its steps. */
     steps?: string[];
@@ -31,6 +31,7 @@ export const PAST_PROMPTS: Past[] = [
   {
     text: "Validate the body of every POST",
     status: "done",
+    imported: true,
     minutesAgo: 7_300,
     steps: ["Schema for each route", "Errors that say which field is wrong"],
     after: [1],

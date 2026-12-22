@@ -1,7 +1,14 @@
 /** Entry point of every hook: `node hook.mjs <event>`, with the input of Claude Code on stdin. */
 import { text } from "node:stream/consumers";
-import { type Db, enableProject, findProject, openProjectDb, recordHookFailure } from "@trama/core";
-import { decide, ENABLE_COMMAND, HANDLERS, Input, TRAMA_TOOL } from "./handlers.ts";
+import {
+  type Db,
+  enableProject,
+  exportHistory,
+  findProject,
+  openProjectDb,
+  recordHookFailure,
+} from "@trama/core";
+import { decide, ENABLE_COMMAND, HANDLERS, Input, isShell, TRAMA_TOOL } from "./handlers.ts";
 
 async function main(): Promise<void> {
   const event = process.argv[2] ?? "";
@@ -25,9 +32,11 @@ async function main(): Promise<void> {
     db = openProjectDb(root);
     const output = await handler({ db, root, input, runId: process.env.TRAMA_RUN_ID || null });
     if (output) process.stdout.write(JSON.stringify(output));
+    // Without the app, nobody else writes the prompts that ended in the terminal.
+    if (event === "stop" || event === "session-end") exportHistory(db, root);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (event === "pre-tool-use" && toolName !== "Bash" && !toolName.startsWith(TRAMA_TOOL)) {
+    if (event === "pre-tool-use" && !isShell(toolName) && !toolName.startsWith(TRAMA_TOOL)) {
       // An edit that Trama cannot check must not go through.
       const denial = decide(
         "deny",

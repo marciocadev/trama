@@ -6,9 +6,11 @@ import {
   type Db,
   dataVersion,
   enableProject,
+  exportHistory,
   findProject,
   finishPrompt,
   getPrompt,
+  importHistory,
   listPrompts,
   openProjectDb,
   type PromptStatus,
@@ -17,6 +19,7 @@ import {
   readConfig,
   readGraph,
   recentEngines,
+  recordCutOffTools,
   setPromptStatus,
   stopBeating,
   toSummary,
@@ -41,6 +44,10 @@ import { describeTool, type Message, textDelta } from "./stream.ts";
 const POLL_MS = 300;
 const BEAT_MS = 2_000;
 const PAGE = 50;
+const PLATFORMS: Partial<Record<NodeJS.Platform, ProjectView["platform"]>> = {
+  win32: "windows",
+  darwin: "macos",
+};
 
 type Turn = { promptId: string; sessionId: string; resume: boolean; model?: string };
 type Handlers = {
@@ -69,7 +76,7 @@ export class Engine {
   #closing = false;
 
   constructor(
-    options: { cwd: string; claude: string; plugin: string },
+    options: { cwd: string; claude: string | null; plugin: string },
     write: (line: string) => void,
   ) {
     // The hooks look for `.trama/` in the same way, so both use the same folder.
@@ -122,6 +129,7 @@ export class Engine {
   readonly #handlers: Handlers = {
     "project.open": () => {
       if (!this.#db && findProject(this.#options.root) === this.#options.root) this.#connect();
+      this.#importHistory();
       return this.#describeProject();
     },
     "project.enable": ({ history }) => {
@@ -154,13 +162,13 @@ export class Engine {
       return {};
     },
     "prompt.list": ({ cursor }) => {
-      const before = cursor === undefined ? {} : { before: z.coerce.number().int().parse(cursor) };
+      const before = cursor === undefined ? {} : { before: cursor };
       const prompts = listPrompts(this.#database, { ...before, limit: PAGE + 1 });
       const page = prompts.slice(0, PAGE);
       const more = prompts.length > PAGE;
       return {
         prompts: page.map(toSummary),
-        nextCursor: more ? String(page.at(-1)?.number) : null,
+        nextCursor: more ? (page.at(-1)?.id ?? null) : null,
       };
     },
     "graph.get": ({ promptId }) => readGraph(this.#database, this.#options.root, promptId),
@@ -213,11 +221,19 @@ export class Engine {
     for (const { id, status } of prompts) this.#statuses.set(id, status);
     this.#touched = touched;
     this.#dataVersion = dataVersion(db);
+    this.#guarded(() => exportHistory(db, this.#options.root));
     beat(db, process.pid);
     this.#timers = [
       setInterval(() => this.#guarded(() => this.#poll()), POLL_MS),
       setInterval(() => this.#guarded(() => this.#db && beat(this.#db, process.pid)), BEAT_MS),
     ];
+  }
+
+  #importHistory(): void {
+    if (!this.#db) return;
+    for (const { file, problem } of importHistory(this.#db, this.#options.root)) {
+      console.error(`Ignored .trama/history/${file}: ${problem}`);
+    }
   }
 
   async #describeProject(): Promise<ProjectView> {
@@ -227,6 +243,7 @@ export class Engine {
       name: basename(root),
       enabled: this.#db !== null,
       history: readConfig(root).history,
+      platform: PLATFORMS[process.platform] ?? "linux",
       claude: await checkClaude(this.#options),
     };
   }
@@ -238,17 +255,26 @@ export class Engine {
     const { promptId } = turn;
     const text = getPrompt(this.#database, promptId)?.text ?? "";
     setPromptStatus(this.#database, promptId, "reading");
-    const run = new ClaudeRun(
-      this.#options,
-      { ...turn, prompt: text, runId: promptId },
-      (message) => this.#report(promptId, message),
-    );
+    let run: ClaudeRun;
+    try {
+      run = new ClaudeRun(this.#options, { ...turn, prompt: text, runId: promptId }, (message) =>
+        this.#report(promptId, message),
+      );
+    } catch (error) {
+      // For example, there is no space for the copy of the plugin.
+      const failure = { code: "claude_error" as const, message: errorMessage(error) };
+      finishPrompt(this.#database, promptId, { kind: "failed", failure });
+      this.#startNext();
+      return;
+    }
     const closed = run.finished
       .catch((error: unknown) => ({
         kind: "failed" as const,
         failure: { code: "claude_error" as const, message: errorMessage(error) },
       }))
       .then((outcome) => {
+        const { root } = this.#options;
+        this.#guarded(() => recordCutOffTools(this.#database, { root, sessionId: turn.sessionId }));
         this.#guarded(() => finishPrompt(this.#database, promptId, outcome));
         this.#active = null;
         this.#guarded(() => this.#startNext());
@@ -284,7 +310,7 @@ export class Engine {
     this.#publish();
   }
 
-  /** Tells the app which prompts changed since the last time. */
+  /** Tells the app which prompts changed since the last time, and writes the ones that ended. */
   #publish(): void {
     this.#guarded(() => {
       if (!this.#db) return;
@@ -297,6 +323,7 @@ export class Engine {
         }
         this.#send(Event, { event: "graph.changed", promptId });
       }
+      if (prompts.length > 0) exportHistory(this.#db, this.#options.root);
     });
   }
 

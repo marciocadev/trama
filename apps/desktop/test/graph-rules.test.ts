@@ -54,6 +54,7 @@ describe("choosing steps", () => {
     createdAt: 0,
     sessionId: "",
     resumable: true,
+    imported: false,
     answer: null,
     failure: null,
     finishedAt: null,

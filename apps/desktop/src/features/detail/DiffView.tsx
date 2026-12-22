@@ -15,6 +15,7 @@ export const SKIPPED: Record<NonNullable<ChangeContent["skippedReason"]>, string
   binary: "This file is not text.",
   too_large: "This file is larger than 2 MB, so Trama does not keep its text.",
   too_many: "This command changed too many files to keep the text of all of them.",
+  imported: "The history of the repository has no code. The diff is on the computer that made it.",
 };
 
 /** Everything that one node changed in one file, over the graph. */

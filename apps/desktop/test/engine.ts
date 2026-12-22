@@ -25,13 +25,15 @@ function createBackend(root: string) {
       const args = [ENGINE, "--plugin", join(REPOSITORY, "plugin"), "--claude", FAKE];
       const child = spawn(process.execPath, args, {
         cwd: root,
+        // An engine that is killed leaves the copy of the plugin behind. It goes with the project.
+        env: { ...process.env, TMPDIR: join(root, ".git"), TEMP: join(root, ".git") },
         stdio: ["pipe", "pipe", "ignore"],
       });
       engine = child;
       createInterface({ input: child.stdout }).on("line", (line) => output({ type: "line", line }));
       child.on("close", () => {
         engine = null;
-        output({ type: "exited", stderr: "" });
+        output({ type: "exited", stderr: "", problem: null });
       });
     },
     send: async (_, request) => {

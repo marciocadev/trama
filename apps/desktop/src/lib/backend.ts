@@ -2,8 +2,8 @@ import type { Request } from "@trama/core/protocol";
 
 export type EngineOutput =
   | { type: "line"; line: string }
-  /** The engine ended. `stderr` is the last part of its log. */
-  | { type: "exited"; stderr: string };
+  /** The engine ended. `stderr` is the last part of its log, and `problem` a known reason. */
+  | { type: "exited"; stderr: string; problem: { code: string; message: string } | null };
 
 export type Platform = "windows" | "macos" | "linux";
 

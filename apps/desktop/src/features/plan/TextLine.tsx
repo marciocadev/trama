@@ -26,7 +26,8 @@ export function TextLine({
     const element = input.current;
     if (!element) return;
     element.style.height = "0";
-    element.style.height = `${element.scrollHeight}px`;
+    const border = element.offsetHeight - element.clientHeight;
+    element.style.height = `${element.scrollHeight + border}px`;
   }, [value]);
 
   const onKeyDown = (event: KeyboardEvent) => {

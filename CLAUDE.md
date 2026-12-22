@@ -1,19 +1,22 @@
 # Trama
 
-Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a prompt, Claude proposes a plan as a graph of steps, the user approves it in the app, and hooks record the code each step wrote. Phases 0 to 3 are done: the plugin, `core`, the engine and the window with both tabs. Missing: Windows with WSL, the versioned history and the installers (phase 4), and the releases (phase 5). `TRAMA.md` is the specification, in Portuguese; everything else in this repository is in English. Work on one phase at a time, and only when the user asks for it.
+Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a prompt, Claude proposes a plan as a graph of steps, the user approves it in the app, and hooks record the code each step wrote. Phases 0 to 4 are done: the plugin, `core`, the engine, the window with both tabs, Windows with WSL, the versioned history and the installers. Missing: the releases (phase 5). `TRAMA.md` is the specification, in Portuguese; everything else in this repository is in English. Work on one phase at a time, and only when the user asks for it.
 
 ## Packages
 
 - `packages/core`: schema, database and rules. Source TypeScript, imported without a build.
   - `@trama/core/decisions` holds the user's decisions. Only the app side may import it.
+  - `history.ts` writes and reads `.trama/history`. What it imports never authorises an edit.
 - `packages/plugin-src`: sources of the MCP server (`mcp.ts`) and of the hooks (`hook.ts`).
 - `plugin`: the published plugin. `plugin/dist` is generated and committed.
 - `packages/engine`: one Node process per open project. Starts `claude` and serves the app (`docs/protocol.md`).
   - `test/fake-claude.ts` replaces Claude in the tests and runs the real hooks and MCP server.
 - `scripts/simulate-app.ts`: drives the engine with the real `claude`.
+- `scripts/prepare-sidecar.mjs`: downloads the Node that the app ships, `trama-node`.
 - `apps/desktop`: the window. `src` is React, `src-tauri` is Rust.
   - `src/app/controller.ts` has every action of the user; components call it and follow its store.
   - `src/features/graph` draws the graph, `plan` approves it, `detail` shows steps, diffs and permissions.
+  - `src-tauri/src/wsl.rs` starts the engine inside WSL, and `login.sh` finds the user's `PATH`.
   - `src/demo` replaces Tauri and the engine in a normal browser. `?demo=` opens each situation.
 
 ## Commands
@@ -22,7 +25,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - `pnpm build`: rebuild `plugin/dist` and the engine.
 - `pnpm format`: fix formatting and lint.
 - `pnpm --filter desktop dev`: the page in a browser, with demonstration data.
-- `pnpm --filter desktop tauri dev`: the real app.
+- `pnpm --filter desktop tauri dev`: the real app. `tauri build` makes the installers of this system.
 - `pnpm simulate [plan] [partial] [question] [guard] [allow] [deny] [failing] [cancel]`: real integration. Spends the user's Claude usage.
 - `claude plugin validate --strict ./plugin` and `claude plugin validate --strict .`
 
@@ -34,6 +37,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - Rebuild `plugin/dist` after changing `core` or `plugin-src`.
 - No literal colours in components; use the tokens.
 - Read the React Flow 13 migration guide before touching the graph.
+- Code and tests also run on native Windows: no `sh`, no SIGINT, `\` in paths, CRLF from git.
 - Try changes of the page in the real window too: WebKit and the packaged app behave differently from a browser.
 - Ardia is a visual reference only: never copy its code or assets.
 - Do not invent Claude Code flags, fields or APIs: check `claude --help` and https://code.claude.com/docs.

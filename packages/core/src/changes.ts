@@ -15,6 +15,7 @@ import {
   isSensitive,
   readState,
   toState,
+  withLineEndingsOf,
 } from "./contents.ts";
 import { type Db, transaction } from "./db.ts";
 import { dirtyFiles, fileAtCommit, filesChangedBetween, headCommit, isGitProject } from "./git.ts";
@@ -138,6 +139,12 @@ export function recordPendingTools(db: Db, at: { root: string; sessionId: string
   }
 }
 
+/** After Claude ended, maybe in the middle of a tool. What it had changed until then still counts. */
+export function recordCutOffTools(db: Db, at: { root: string; sessionId: string }): void {
+  recordPendingTools(db, at);
+  deleteToolSnapshots(db, at.sessionId);
+}
+
 /** At the end of a turn: changes since the prompt that no tool accounts for, outside the plan. */
 export function recordUnexplained(db: Db, at: { root: string; sessionId: string }): void {
   recordPendingTools(db, at);
@@ -145,9 +152,13 @@ export function recordUnexplained(db: Db, at: { root: string; sessionId: string 
     ({ id }) => id === baselineId(at.sessionId),
   );
   if (baseline) recordDifferences(db, at.root, { ...baseline, step_id: null });
+  deleteToolSnapshots(db, at.sessionId);
+}
+
+function deleteToolSnapshots(db: Db, sessionId: string): void {
   db.prepare("DELETE FROM snapshots WHERE session_id = ? AND id <> ?").run(
-    at.sessionId,
-    baselineId(at.sessionId),
+    sessionId,
+    baselineId(sessionId),
   );
 }
 
@@ -229,7 +240,7 @@ function stateBefore(
   const { head } = snapshot.state;
   if (!head) return { kind: "absent" };
   if (!hasText) return { kind: "skipped", reason: "too_many", stamp: "commit" };
-  return toState(file, fileAtCommit(root, head, file), "commit");
+  return withLineEndingsOf(after, toState(file, fileAtCommit(root, head, file), "commit"));
 }
 
 function insertChange(

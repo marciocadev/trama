@@ -30,7 +30,7 @@ function Request({ request, others }: { request: PermissionView; others: number 
     // The card leaves when the request does. If the answer failed, it can be given again.
     setAnswered(false);
   };
-  const isCommand = toolName === "Bash" && typeof input.command === "string";
+  const isCommand = ["Bash", "PowerShell"].includes(toolName) && typeof input.command === "string";
   return (
     <section
       aria-label="Permission request"
