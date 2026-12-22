@@ -138,6 +138,18 @@ export const PermissionView = z.object({
   id: z.string(),
   toolName: z.string(),
   input: z.record(z.string(), z.unknown()),
+  /** What an edit would do to the file. Null for tools that are not edits. */
+  edit: z
+    .object({
+      /** Relative to the project, or absolute when it is outside. */
+      file: z.string(),
+      /** Null when the difference cannot be shown. `input` still says what Claude asked for. */
+      patch: z.string().nullable(),
+      skippedReason: SkippedReason.nullable(),
+      /** Whether the active step did not announce this file. */
+      outOfScope: z.boolean(),
+    })
+    .nullable(),
   createdAt: z.number(),
 });
 export type PermissionView = z.infer<typeof PermissionView>;
@@ -145,6 +157,8 @@ export type PermissionView = z.infer<typeof PermissionView>;
 export const PromptGraph = PromptSummary.extend({
   /** Send it as `resume` to continue the conversation. */
   sessionId: z.string(),
+  /** Whether Claude Code knows the session. It does not if Claude never started. */
+  resumable: z.boolean(),
   answer: z.string().nullable(),
   failure: Failure.nullable(),
   finishedAt: z.number().nullable(),
@@ -157,19 +171,20 @@ export const PromptGraph = PromptSummary.extend({
 });
 export type PromptGraph = z.infer<typeof PromptGraph>;
 
+export const ExternalStep = z.object({
+  id: z.string(),
+  promptId: z.string(),
+  promptNumber: z.number(),
+  ordinal: z.number(),
+  title: z.string(),
+  status: StepStatus,
+});
+export type ExternalStep = z.infer<typeof ExternalStep>;
+
 export const Graph = z.object({
   prompts: z.array(PromptGraph),
   /** Steps of other prompts that these ones depend on. */
-  externalSteps: z.array(
-    z.object({
-      id: z.string(),
-      promptId: z.string(),
-      promptNumber: z.number(),
-      ordinal: z.number(),
-      title: z.string(),
-      status: StepStatus,
-    }),
-  ),
+  externalSteps: z.array(ExternalStep),
 });
 export type Graph = z.infer<typeof Graph>;
 

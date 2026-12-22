@@ -8,11 +8,17 @@ const Settings = z.object({
   drafts: z.record(z.string(), z.string()).default({}),
   model: z.string().nullable().default(null),
   historyOpen: z.boolean().default(false),
+  /** Where the user left the nodes, by graph. A graph they never touched is not here. */
+  layouts: z
+    .record(z.string(), z.record(z.string(), z.object({ x: z.number(), y: z.number() })))
+    .default({}),
 });
 export type Settings = z.infer<typeof Settings>;
+export type Positions = Readonly<Record<string, { x: number; y: number }>>;
 
 const KEY = "trama.settings";
 export const MAX_PROJECTS = 12;
+const MAX_LAYOUTS = 200;
 
 export type SettingsStorage = Pick<Storage, "getItem" | "setItem">;
 
@@ -22,6 +28,17 @@ export function loadSettings(storage: SettingsStorage): Settings {
   } catch {
     return Settings.parse({});
   }
+}
+
+/** `null` forgets the layout. The ones saved first make room for new ones. */
+export function withLayout(
+  layouts: Settings["layouts"],
+  graph: string,
+  positions: Positions | null,
+): Settings["layouts"] {
+  const others = Object.entries(layouts).filter(([key]) => key !== graph);
+  if (positions === null) return Object.fromEntries(others);
+  return Object.fromEntries([...others.slice(1 - MAX_LAYOUTS), [graph, positions]]);
 }
 
 export function saveSettings(storage: SettingsStorage, settings: Settings): void {

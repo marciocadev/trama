@@ -1,20 +1,54 @@
 import type { PromptGraph } from "@trama/core/protocol";
 
 type Past = Pick<PromptGraph, "text" | "status"> &
-  Partial<Pick<PromptGraph, "answer" | "failure" | "source">> & { minutesAgo: number };
+  Partial<Pick<PromptGraph, "answer" | "failure" | "source">> & {
+    minutesAgo: number;
+    /** Titles of its steps. */
+    steps?: string[];
+    /** Numbers of the prompts whose last step the first one depends on. */
+    after?: number[];
+    /** Number of the prompt whose conversation it continues. */
+    continues?: number;
+  };
 
-/** Oldest first. Together they show every way a prompt can end. */
+/** Oldest first. Together with the last one they show every way a prompt can end. */
 export const PAST_PROMPTS: Past[] = [
-  { text: "Set up the project with Fastify", status: "done", minutesAgo: 30_000 },
-  { text: "Add a health check route", status: "done", minutesAgo: 28_000 },
+  {
+    text: "Set up the project with Fastify",
+    status: "done",
+    minutesAgo: 30_000,
+    steps: ["Fastify with TypeScript", "Script that starts the server"],
+  },
+  {
+    text: "Add a health check route",
+    status: "done",
+    minutesAgo: 28_000,
+    steps: ["Route at /health"],
+    after: [1],
+    continues: 1,
+  },
   { text: "Which routes have no tests?", status: "answered", minutesAgo: 9_000 },
-  { text: "Validate the body of every POST", status: "done", minutesAgo: 7_300 },
+  {
+    text: "Validate the body of every POST",
+    status: "done",
+    minutesAgo: 7_300,
+    steps: ["Schema for each route", "Errors that say which field is wrong"],
+    after: [1],
+  },
   {
     text: "Move the configuration to environment variables",
     status: "rejected",
     minutesAgo: 6_000,
+    steps: ["Read the variables in one place"],
   },
-  { text: "Paginate the list of orders", status: "done", source: "terminal", minutesAgo: 4_400 },
+  {
+    text: "Paginate the list of orders",
+    status: "done",
+    source: "terminal",
+    minutesAgo: 4_400,
+    steps: ["Cursor in the query", "Link to the next page"],
+    after: [4],
+  },
   {
     text: "Replace the logger",
     status: "failed",
@@ -37,6 +71,8 @@ export const PAST_PROMPTS: Past[] = [
     status: "done",
     answer: "The mailer is now its own module, `src/mailer.ts`, with the same behaviour as before.",
     minutesAgo: 180,
+    steps: ["Module for the mailer"],
+    after: [1],
   },
   {
     text: "Tests for the cart",
@@ -46,13 +82,6 @@ export const PAST_PROMPTS: Past[] = [
       message: "API Error: the connection was closed before the answer was complete.",
     },
     minutesAgo: 65,
-  },
-  {
-    text: "Create a login endpoint with JWT and protect the admin routes.",
-    status: "awaiting_approval",
-    // Not from the app: that one would hold back every prompt sent from here.
-    source: "terminal",
-    minutesAgo: 2,
   },
 ];
 

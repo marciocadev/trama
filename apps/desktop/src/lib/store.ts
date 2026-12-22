@@ -22,6 +22,10 @@ export class Store<T extends object> {
   }
 }
 
-export function useStore<T extends object>(store: Store<T>): T {
-  return useSyncExternalStore(store.subscribe, store.get);
+export function useStore<T extends object>(store: Store<T>): T;
+/** Follows a part of the state. `select` must return the same value while that part is the same. */
+export function useStore<T extends object, S>(store: Store<T>, select: (state: T) => S): S;
+export function useStore<T extends object, S>(store: Store<T>, select?: (state: T) => S): T | S {
+  const read = () => (select ? select(store.get()) : store.get());
+  return useSyncExternalStore(store.subscribe, read);
 }

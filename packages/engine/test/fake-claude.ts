@@ -246,6 +246,24 @@ const SCENARIOS: Record<string, (prompt: string) => Promise<string>> = {
     return say(edit.text);
   },
 
+  /** Three plans of twenty steps, in chains of five. Each step changes one file. */
+  large: async () => {
+    const steps = Array.from({ length: 20 }, (_, index) => ({
+      ref: `step-${index}`,
+      title: `Step number ${index}`,
+      ...(index % 5 ? { depends_on: [`step-${index - 1}`] } : {}),
+    }));
+    for (const round of ["one", "two", "three"]) {
+      const plan = await propose(steps);
+      if (plan.status !== "approved") return say(`The plan was ${plan.status}.`);
+      if (round !== "three") continue;
+      for (const [index, step] of plan.steps.entries()) {
+        await doStep(step, () => write(`src/${index}.txt`, `${index}\n`));
+      }
+    }
+    return say("All done.");
+  },
+
   /** Stops before the approved step is done. */
   lazy: async () => {
     await propose([{ ref: "work" }]);

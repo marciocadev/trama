@@ -1,0 +1,118 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { hasStatus, open, openPlan, runInTerminal, type State, selected, until } from "./engine.ts";
+
+test("a plan is approved in part, and only that part is done", async () => {
+  const { root, controller, project, prompt, step, now, notified } =
+    await openPlan("[complete] Go");
+  await expect.poll(() => notified).toEqual(["P1 has a plan for you"]);
+  controller.toggleStep(prompt.id, step("model"));
+  await controller.approve();
+  await until(project, hasStatus("done"));
+  expect(now()?.steps.map(({ title, status }) => [title, status])).toEqual([
+    ["model", "skipped"],
+    ["route", "skipped"],
+    ["docs", "done"],
+  ]);
+  expect(existsSync(join(root, "src"))).toBe(false);
+
+  const [change] = now()?.changes ?? [];
+  expect((await project.readChange(change?.id ?? "")).patch).toContain("+docs");
+  await controller.review([change?.id ?? ""], true);
+  await until(project, (state) => selected(state)?.changes[0]?.reviewed === true);
+  expect(controller.store.get().error).toBeNull();
+});
+
+test("changes are asked for, and then the plan is rejected", async () => {
+  const { controller, project, prompt, now } = await openPlan("[revise] Go");
+  controller.changeView(prompt.id, { feedback: "Use another name" });
+  await controller.requestChanges(prompt);
+  await until(project, (state) => selected(state)?.steps[0]?.title === "Use another name");
+  expect(controller.viewOf(prompt.id).feedback).toBeNull();
+  await controller.reject(now() ?? prompt);
+  await until(project, hasStatus("rejected"));
+  expect(controller.store.get().error).toBeNull();
+});
+
+test("a command is allowed and an edit out of the scope is denied", async () => {
+  const { root, controller, project, notified } = await openPlan("[permissions] Go");
+  await controller.approve();
+  const request = async (toolName: string) => {
+    const has = (state: State) => selected(state)?.permissions[0]?.toolName === toolName;
+    return selected(await until(project, has))?.permissions[0];
+  };
+  const command = await request("Bash");
+  expect(command?.input.command).toBe("echo generated > generated.txt");
+  await controller.answerPermission(command?.id ?? "", true);
+  const edit = await request("Write");
+  expect(edit?.edit).toMatchObject({ file: "outside.txt", outOfScope: true });
+  expect(edit?.edit?.patch).toContain("+outside");
+  await controller.answerPermission(edit?.id ?? "", false);
+  await until(project, hasStatus("done"));
+  expect(existsSync(join(root, "generated.txt"))).toBe(true);
+  expect(existsSync(join(root, "outside.txt"))).toBe(false);
+  expect(notified).toEqual([
+    "P1 has a plan for you",
+    "P1 asks for permission",
+    "P1 asks for permission",
+  ]);
+});
+
+test("a change outside the plan appears, and a reply goes on with the conversation", async () => {
+  const { controller, project, send } = await open();
+  await send("[unplanned] Go");
+  const first = selected(
+    await until(project, ({ graphs, selectedId }) => {
+      const prompt = graphs[selectedId ?? ""];
+      return prompt !== undefined && prompt.finishedAt !== null && prompt.changes.length > 0;
+    }),
+  );
+  expect(first?.changes).toMatchObject([{ file: "sneaky.txt", stepId: null }]);
+  if (!first) return;
+  controller.changeView(first.id, { reply: "[resumed] And now?" });
+  await controller.reply(first);
+  const state = await until(project, hasStatus("answered"));
+  expect(selected(state)).toMatchObject({ sessionId: first.sessionId, number: 2 });
+  expect(selected(state)?.answer).toMatch(/^resumed/);
+  await controller.showAll();
+  expect(Object.keys(project.store.get().graphs)).toHaveLength(2);
+});
+
+test("a plan from the terminal is approved in the app", async () => {
+  const { root, controller, project, notified } = await open({ enabled: true });
+  const ended = runInTerminal(root, "[complete] Go");
+  await expect.poll(() => notified, { timeout: 20_000 }).toEqual(["P1 has a plan for you"]);
+  controller.showPrompt(project.store.get().prompts[0]?.id ?? "");
+  await until(project, hasStatus("awaiting_approval"));
+  await controller.approve();
+  await ended;
+  const state = await until(project, hasStatus("done"));
+  expect(selected(state)).toMatchObject({ source: "terminal", answer: "All done." });
+  expect(existsSync(join(root, "src/route.txt"))).toBe(true);
+});
+
+test("with 60 steps, what Claude does arrives in less than a second", async () => {
+  const { controller, project, now } = await openPlan("[large] Go");
+  const id = project.store.get().selectedId ?? "";
+  for (const count of [20, 40, 60]) {
+    await until(
+      project,
+      (state) => selected(state)?.steps.length === count && hasStatus("awaiting_approval")(state),
+    );
+    // One chain of the last plan is enough to measure. The others leave with their first step.
+    const others = count === 60 ? [45, 50, 55] : [];
+    for (const index of others) controller.toggleStep(id, now()?.steps[index]?.id ?? "");
+    await controller.approve();
+  }
+  const delays = new Map<string, number>();
+  const stop = project.store.subscribe(() => {
+    for (const { id, startedAt } of now()?.steps ?? []) {
+      if (startedAt && !delays.has(id)) delays.set(id, Date.now() - startedAt);
+    }
+  });
+  await until(project, (state) => selected(state)?.finishedAt !== null);
+  stop();
+  expect(delays.size).toBe(5);
+  expect(Math.max(...delays.values())).toBeLessThan(1_000);
+});

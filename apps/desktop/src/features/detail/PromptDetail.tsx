@@ -1,0 +1,40 @@
+import type { PromptGraph } from "@trama/core/protocol";
+import { useProject } from "../../app/controller.ts";
+import { Status } from "../../ui/Status.tsx";
+import { timeAgo } from "../../ui/time.ts";
+import { Answer } from "./Answer.tsx";
+import { Panel, Section } from "./DetailPanel.tsx";
+
+export function PromptDetail({ prompt }: { prompt: PromptGraph }) {
+  const streamed = useProject(({ live }) => live[prompt.id]?.text ?? "");
+  const { status, failure, permissions, plans, source } = prompt;
+  const answer = prompt.answer ?? streamed.trim();
+  const plan = plans.at(-1);
+  return (
+    <Panel
+      prompt={prompt}
+      eyebrow={<Status status={status} failure={failure} asks={permissions.length > 0} />}
+      title={`Prompt P${prompt.number}`}
+    >
+      {failure && <p className="break-words text-alert select-text">{failure.message}</p>}
+      {answer && (
+        <Section title={prompt.answer === null ? "Claude is saying" : "Answer"}>
+          <Answer text={answer} />
+        </Section>
+      )}
+      {plan && (
+        <Section title="Plan">
+          <p className="break-words text-ink-2 select-text">{plan.summary}</p>
+        </Section>
+      )}
+      {plan?.feedback && (
+        <Section title="You asked for">
+          <p className="break-words whitespace-pre-wrap text-ink-2 select-text">{plan.feedback}</p>
+        </Section>
+      )}
+      <p className="text-small text-ink-3">
+        Sent from {source === "app" ? "Trama" : "the terminal"}, {timeAgo(prompt.createdAt)}
+      </p>
+    </Panel>
+  );
+}

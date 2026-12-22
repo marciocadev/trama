@@ -5,6 +5,10 @@ import { Controller, ControllerProvider } from "./app/controller.ts";
 import { createTauriBackend, isTauri } from "./lib/tauri.ts";
 import "./styles/index.css";
 
+// Untrusted data can never change what every object inherits. `freezePrototype` of Tauri would do it
+// before the libraries of the graph load, and they could not start.
+Object.freeze(Object.prototype);
+
 async function createController(): Promise<Controller> {
   if (isTauri()) return new Controller(createTauriBackend(), localStorage);
   // A normal browser has no engine. `?demo=` chooses what to show; see src/demo/backend.ts.

@@ -8,6 +8,7 @@ const ACTIONS: Record<string, (controller: Controller) => void> = {
   o: (controller) => void controller.pickProject(),
   ".": (controller) => void controller.cancel(),
   b: (controller) => controller.toggleHistory(),
+  enter: (controller) => void controller.approve(),
 };
 
 export function useShortcuts(): void {

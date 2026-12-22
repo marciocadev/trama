@@ -1,6 +1,6 @@
 # Trama
 
-Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a prompt, Claude proposes a plan as a graph of steps, the user approves it in the app, and hooks record the code each step wrote. The plugin, `core`, the engine and the window with the Prompt tab exist (phase 2); the Graph tab is a placeholder without approval. `TRAMA.md` is the specification, in Portuguese; everything else in this repository is in English. Work on one phase at a time, and only when the user asks for it.
+Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a prompt, Claude proposes a plan as a graph of steps, the user approves it in the app, and hooks record the code each step wrote. Phases 0 to 3 are done: the plugin, `core`, the engine and the window with both tabs. Missing: Windows with WSL, the versioned history and the installers (phase 4), and the releases (phase 5). `TRAMA.md` is the specification, in Portuguese; everything else in this repository is in English. Work on one phase at a time, and only when the user asks for it.
 
 ## Packages
 
@@ -13,6 +13,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - `scripts/simulate-app.ts`: drives the engine with the real `claude`.
 - `apps/desktop`: the window. `src` is React, `src-tauri` is Rust.
   - `src/app/controller.ts` has every action of the user; components call it and follow its store.
+  - `src/features/graph` draws the graph, `plan` approves it, `detail` shows steps, diffs and permissions.
   - `src/demo` replaces Tauri and the engine in a normal browser. `?demo=` opens each situation.
 
 ## Commands
@@ -33,6 +34,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - Rebuild `plugin/dist` after changing `core` or `plugin-src`.
 - No literal colours in components; use the tokens.
 - Read the React Flow 13 migration guide before touching the graph.
+- Try changes of the page in the real window too: WebKit and the packaged app behave differently from a browser.
 - Ardia is a visual reference only: never copy its code or assets.
 - Do not invent Claude Code flags, fields or APIs: check `claude --help` and https://code.claude.com/docs.
 - `TRAMA.md` belongs to the user: do not edit or reformat it.

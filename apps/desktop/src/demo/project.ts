@@ -1,24 +1,64 @@
-import type { Event, Graph, ProjectView, PromptGraph, StepView } from "@trama/core/protocol";
+import type {
+  ChangeContent,
+  Event,
+  Graph,
+  PermissionView,
+  ProjectView,
+  PromptGraph,
+  Request,
+} from "@trama/core/protocol";
 import { FILES, PAST_PROMPTS } from "./data.ts";
+import {
+  LOGIN_PLAN,
+  LOGIN_PLAN_REVISED,
+  largePlan,
+  OUTSIDE_FILES,
+  type PlannedStep,
+  RESET_ANSWER,
+  RESET_PROMPT,
+  resetPlan,
+  toChange,
+  toSteps,
+} from "./plans.ts";
 
 const PAGE = 8;
 
-/** A made-up project that answers as the engine does, with a run that plays by itself. */
+type Decision = Extract<Request, { op: "plan.decide" }>["decision"];
+/** What the last prompt of the project shows. */
+export type Scene = "plan" | "running" | "permission" | "done" | "large";
+type Options = {
+  emit: (event: Event) => void;
+  empty: boolean;
+  scene: Scene;
+  /** 1 plays at the speed of a person who watches. */
+  pace: number;
+};
+
+/** A made-up project that answers as the engine does, with runs that play by themselves. */
 export class DemoProject {
   claude: ProjectView["claude"]["status"] = "ready";
   readonly #root: string;
   readonly #emit: (event: Event) => void;
+  readonly #pace: number;
   #enabled: boolean;
   #history = true;
   /** Oldest first. */
-  #prompts: PromptGraph[];
-  #run: { promptId: string; timers: ReturnType<typeof setTimeout>[] } | null = null;
+  #prompts: PromptGraph[] = [];
+  readonly #contents = new Map<string, ChangeContent>();
+  /** By prompt. Clearing the timers of a run stops it wherever it is. */
+  readonly #runs = new Map<string, Set<ReturnType<typeof setTimeout>>>();
+  /** Runs that wait for the user, by plan or permission request. */
+  readonly #waiting = new Map<string, (answer: Decision | boolean) => void>();
+  readonly #plans = new Map<string, readonly PlannedStep[]>();
 
-  constructor(root: string, options: { emit: (event: Event) => void; empty: boolean }) {
+  constructor(root: string, options: Options) {
     this.#root = root;
     this.#emit = options.emit;
+    this.#pace = options.pace;
     this.#enabled = !options.empty;
-    this.#prompts = options.empty ? [] : PAST_PROMPTS.map(pastPrompt);
+    if (options.empty) return;
+    for (const past of PAST_PROMPTS) this.#addPast(past);
+    this.#play(options.scene);
   }
 
   view(): ProjectView {
@@ -46,7 +86,21 @@ export class DemoProject {
 
   graph(promptId: string | null): Graph {
     const prompts = this.#prompts.filter(({ id }) => promptId === null || id === promptId);
-    return { prompts: structuredClone(prompts), externalSteps: [] };
+    const own = new Set(prompts.flatMap(({ steps }) => steps.map(({ id }) => id)));
+    const wanted = new Set(prompts.flatMap(({ steps }) => steps.flatMap((step) => step.dependsOn)));
+    const externalSteps = this.#prompts.flatMap(({ id: promptId, number: promptNumber, steps }) =>
+      steps
+        .filter(({ id }) => wanted.has(id) && !own.has(id))
+        .map(({ id, ordinal, title, status }) => ({
+          id,
+          promptId,
+          promptNumber,
+          ordinal,
+          title,
+          status,
+        })),
+    );
+    return structuredClone({ prompts, externalSteps });
   }
 
   search(query: string) {
@@ -54,58 +108,338 @@ export class DemoProject {
     return { files: FILES.filter((file) => file.toLowerCase().includes(wanted)) };
   }
 
-  submit(text: string) {
-    const number = (this.#prompts.at(-1)?.number ?? 0) + 1;
-    const prompt = newPrompt(number, text);
-    this.#prompts.push(prompt);
+  submit(text: string, resume?: string) {
+    const prompt = this.#add(text, resume ? { sessionId: resume } : {});
     this.#startNext();
     return { promptId: prompt.id };
   }
 
   cancel(promptId: string) {
-    this.#change(promptId, { status: "interrupted", finishedAt: Date.now() });
-    if (this.#run?.promptId === promptId) {
-      for (const timer of this.#run.timers) clearTimeout(timer);
-      this.#run = null;
-      this.#startNext();
-    }
+    for (const timer of this.#runs.get(promptId) ?? []) clearTimeout(timer);
+    this.#change(promptId, { status: "interrupted", finishedAt: Date.now(), permissions: [] });
+    this.#finish(promptId);
     return {};
   }
 
-  /** A question gets an answer. Anything else stops at the plan, which waits for the user. */
-  #startNext(): void {
-    if (this.#run) return;
-    const prompt = this.#prompts.find(({ status }) => status === "queued");
-    if (!prompt) return;
-    const { id: promptId, text } = prompt;
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    this.#run = { promptId, timers };
-    const at = (ms: number, action: () => void) => timers.push(setTimeout(action, ms));
+  decide(planId: string, decision: Decision) {
+    this.#waiting.get(planId)?.(decision);
+    return {};
+  }
 
-    at(0, () => this.#change(promptId, { status: "reading" }));
-    ["package.json", "src/auth.ts", "src/routes/admin.ts"].forEach((file, index) => {
-      at(300 + index * 500, () =>
-        this.#emit({ event: "run.activity", promptId, label: `Reading ${file}` }),
-      );
-    });
-    if (!text.trim().endsWith("?")) {
-      at(1_800, () => {
-        const steps = demoSteps(promptId, "proposed");
-        this.#change(promptId, { status: "awaiting_approval", steps });
+  answerPermission(requestId: string, allow: boolean) {
+    const prompt = this.#prompts.find(({ permissions }) =>
+      permissions.some(({ id }) => id === requestId),
+    );
+    if (prompt) {
+      const permissions = prompt.permissions.filter(({ id }) => id !== requestId);
+      this.#change(prompt.id, { permissions });
+    }
+    this.#waiting.get(requestId)?.(allow);
+    return {};
+  }
+
+  content(changeId: string): ChangeContent {
+    const content = this.#contents.get(changeId);
+    if (!content) throw new Error("There is no such change.");
+    return content;
+  }
+
+  review(changeIds: readonly string[], reviewed: boolean) {
+    this.#changeChanges(changeIds, { reviewed });
+    return {};
+  }
+
+  assign(changeId: string, stepId: string) {
+    this.#changeChanges([changeId], { stepId, outOfScope: true });
+    return {};
+  }
+
+  #changeChanges(ids: readonly string[], change: Partial<PromptGraph["changes"][number]>): void {
+    for (const { id, changes } of this.#prompts) {
+      if (!changes.some((other) => ids.includes(other.id))) continue;
+      this.#change(id, {
+        changes: changes.map((other) => (ids.includes(other.id) ? { ...other, ...change } : other)),
       });
+    }
+  }
+
+  #add(text: string, more: Partial<PromptGraph> = {}): PromptGraph {
+    const number = (this.#prompts.at(-1)?.number ?? 0) + 1;
+    const prompt: PromptGraph = {
+      id: `prompt-${number}`,
+      number,
+      text,
+      status: "queued",
+      source: "app",
+      createdAt: Date.now(),
+      sessionId: crypto.randomUUID(),
+      resumable: true,
+      answer: null,
+      failure: null,
+      finishedAt: null,
+      plans: [],
+      steps: [],
+      changes: [],
+      permissions: [],
+      ...more,
+    };
+    this.#prompts.push(prompt);
+    return prompt;
+  }
+
+  #addPast({ minutesAgo, steps, after, continues, ...past }: (typeof PAST_PROMPTS)[number]): void {
+    const createdAt = Date.now() - minutesAgo * 60_000;
+    const { sessionId } = this.#prompts.find(({ number }) => number === continues) ?? {};
+    const prompt = this.#add(past.text, {
+      ...past,
+      createdAt,
+      finishedAt: createdAt + 90_000,
+      ...(sessionId ? { sessionId } : {}),
+    });
+    if (!steps) return;
+    const plan = steps.map(
+      (title, index): PlannedStep => ({
+        title,
+        description: "",
+        kind: "asked",
+        scope: ["src/**"],
+        dependsOn: index > 0 ? [index] : (after ?? []).map(lastStepOf),
+        criteria: [],
+        files: [],
+      }),
+    );
+    this.#propose(prompt.id, plan, past.status === "rejected" ? "rejected" : "approved");
+    const status = past.status === "done" ? "done" : "approved";
+    this.#setSteps(prompt.id, () => (past.status === "rejected" ? {} : { status }));
+  }
+
+  /** Puts the last prompt in the middle of something. */
+  #play(scene: Scene): void {
+    if (scene === "done") {
+      const prompt = this.#add(RESET_PROMPT, { status: "running" });
+      this.#propose(prompt.id, resetPlan(lastStepOf(10)), "approved");
+      this.#setSteps(prompt.id, () => ({ status: "approved" }));
+      for (const step of this.#get(prompt.id).steps) this.#work(prompt.id, step.ordinal);
+      this.#record(prompt.id, null, OUTSIDE_FILES);
+      const [first] = this.#get(prompt.id).changes;
+      if (first) this.review([first.id], true);
+      this.#setSteps(prompt.id, ({ ordinal, criteria }) =>
+        ordinal === 3
+          ? { status: "failed", criteria: criteria.map((other) => ({ ...other, met: false })) }
+          : {},
+      );
+      const finishedAt = Date.now();
+      this.#change(prompt.id, { status: "done", answer: RESET_ANSWER, finishedAt });
       return;
     }
-    const answer =
-      "The build is slow because the type checker runs twice: once in the bundler and once in the test script.\n\nRemoving it from the bundler saves about 40 seconds.";
-    const words = answer.split(/(?<= )/);
-    words.forEach((delta, index) => {
-      at(1_800 + index * 40, () => this.#emit({ event: "run.text", promptId, delta }));
+    const isLarge = scene === "large";
+    const prompt = this.#add(
+      isLarge
+        ? "Move every module to the new interface."
+        : "Create a login endpoint with JWT and protect the admin routes.",
+      // Not from the app: that one would hold back every prompt sent from here.
+      { source: "terminal", status: "awaiting_approval", createdAt: Date.now() - 120_000 },
+    );
+    this.#propose(prompt.id, isLarge ? largePlan(60) : LOGIN_PLAN, "pending");
+    void this.#afterPlan(prompt.id, scene === "permission");
+    if (scene === "plan") return;
+    const stepIds = this.#get(prompt.id).steps.map(({ id }) => id);
+    this.decide(planIdOf(prompt.id, 1), { kind: "approve", stepIds, droppedCriteria: [] });
+  }
+
+  /** The prompts of the app run one at a time. */
+  #startNext(): void {
+    if (this.#prompts.some(({ id, source }) => source === "app" && this.#runs.has(id))) return;
+    const prompt = this.#prompts.find(({ status }) => status === "queued");
+    if (prompt) void this.#start(prompt);
+  }
+
+  #finish(promptId: string): void {
+    this.#runs.delete(promptId);
+    this.#startNext();
+  }
+
+  /** A question gets an answer. Anything else gets a plan. */
+  async #start({ id, text }: PromptGraph): Promise<void> {
+    this.#runs.set(id, new Set());
+    await this.#wait(id, 0);
+    this.#change(id, { status: "reading" });
+    for (const file of ["package.json", "src/auth.ts", "src/routes/admin.ts"]) {
+      await this.#wait(id, 400);
+      this.#emit({ event: "run.activity", promptId: id, label: `Reading ${file}` });
+    }
+    await this.#wait(id, 600);
+    if (text.trim().endsWith("?")) {
+      await this.#answer(
+        id,
+        "The build is slow because the type checker runs twice: once in the bundler and once in the test script.\n\nRemoving it from the bundler saves about 40 seconds.",
+        "answered",
+      );
+      return;
+    }
+    this.#propose(id, LOGIN_PLAN, "pending");
+    this.#change(id, { status: "awaiting_approval" });
+    this.#emit({ event: "run.state", promptId: id, status: "awaiting_approval" });
+    await this.#afterPlan(id, true);
+  }
+
+  /** Waits for the user, and does the steps that were approved. */
+  async #afterPlan(promptId: string, asks: boolean): Promise<void> {
+    if (!this.#runs.has(promptId)) this.#runs.set(promptId, new Set());
+    const plan = this.#get(promptId).plans.at(-1);
+    if (!plan) return;
+    const decision = await this.#ask(plan.id);
+    if (typeof decision === "boolean") return;
+
+    if (decision.kind === "reject") {
+      this.#changePlan(promptId, { status: "rejected" });
+      this.#change(promptId, { status: "rejected", finishedAt: Date.now() });
+      this.#finish(promptId);
+      return;
+    }
+    if (decision.kind === "request_changes") {
+      const { feedback } = decision;
+      this.#changePlan(promptId, { status: "changes_requested", feedback });
+      this.#change(promptId, { status: "reading" });
+      await this.#wait(promptId, 1_200);
+      this.#propose(promptId, LOGIN_PLAN_REVISED, "pending");
+      this.#change(promptId, { status: "awaiting_approval" });
+      this.#emit({ event: "run.state", promptId, status: "awaiting_approval" });
+      await this.#afterPlan(promptId, asks);
+      return;
+    }
+
+    const accepted = new Set(decision.stepIds);
+    const dropped = new Set(decision.droppedCriteria);
+    this.#changePlan(promptId, { status: "approved" });
+    this.#setSteps(promptId, ({ id, criteria }) => ({
+      status: accepted.has(id) ? "approved" : "skipped",
+      criteria: criteria.filter((criterion) => !dropped.has(criterion.id)),
+    }));
+    this.#change(promptId, { status: "running" });
+    for (const { id, ordinal } of this.#get(promptId).steps) {
+      if (!accepted.has(id)) continue;
+      this.#setSteps(promptId, (step) => (step.id === id ? { status: "running" } : {}));
+      const [file] = this.#plans.get(promptId)?.[ordinal - 1]?.files ?? [];
+      if (file) {
+        this.#emit({ event: "run.activity", promptId, label: `Editing ${file.file}` });
+      }
+      await this.#wait(promptId, 1_500);
+      if (asks && ordinal === 1) await this.#askPermissions(promptId);
+      this.#work(promptId, ordinal);
+      await this.#wait(promptId, 300);
+    }
+    await this.#answer(promptId, "Everything you approved is done, and the tests pass.", "done");
+  }
+
+  async #askPermissions(promptId: string): Promise<void> {
+    const base = { createdAt: Date.now() };
+    const requests: PermissionView[] = [
+      {
+        ...base,
+        id: `${promptId}-permission-1`,
+        toolName: "Bash",
+        input: {
+          command: LONG_COMMAND,
+          description: "Create the test database and run the migrations",
+        },
+        edit: null,
+      },
+      {
+        ...base,
+        id: `${promptId}-permission-2`,
+        toolName: "Edit",
+        input: { file_path: `${this.#root}/src/config.ts` },
+        edit: {
+          file: "src/config.ts",
+          patch: `--- a/src/config.ts
++++ b/src/config.ts
+@@ -1,3 +1,4 @@
+ export const config = {
+   port: Number(process.env.PORT ?? 3000),
++  secret: process.env.JWT_SECRET ?? "",
+ };
+`,
+          skippedReason: null,
+          outOfScope: true,
+        },
+      },
+    ];
+    this.#change(promptId, { permissions: requests });
+    await Promise.all(requests.map(({ id }) => this.#ask(id)));
+  }
+
+  /** Ends a step, with its files and what Claude says about its criteria. */
+  #work(promptId: string, ordinal: number): void {
+    const planned = this.#plans.get(promptId)?.[ordinal - 1];
+    const step = this.#get(promptId).steps.find((other) => other.ordinal === ordinal);
+    if (!planned || !step) return;
+    this.#record(promptId, step.id, planned.files);
+    this.#setSteps(promptId, ({ id, criteria }) =>
+      id === step.id
+        ? {
+            status: "done",
+            criteria: criteria.map((criterion) => ({
+              ...criterion,
+              met: true,
+              evidence:
+                planned.criteria.find(({ text }) => text === criterion.text)?.evidence ?? null,
+            })),
+          }
+        : {},
+    );
+  }
+
+  #record(promptId: string, stepId: string | null, files: PlannedStep["files"]): void {
+    const { changes } = this.#get(promptId);
+    const added = files.map((file, index) =>
+      toChange(`${promptId}-change-${changes.length + index + 1}`, stepId, file),
+    );
+    for (const { view, content } of added) this.#contents.set(view.id, content);
+    this.#change(promptId, { changes: [...changes, ...added.map(({ view }) => view)] });
+  }
+
+  async #answer(promptId: string, answer: string, status: "answered" | "done"): Promise<void> {
+    for (const delta of answer.split(/(?<= )/)) {
+      this.#emit({ event: "run.text", promptId, delta });
+      await this.#wait(promptId, 40);
+    }
+    this.#change(promptId, { status, answer, finishedAt: Date.now() });
+    this.#finish(promptId);
+  }
+
+  #propose(
+    promptId: string,
+    plan: readonly PlannedStep[],
+    status: PromptGraph["plans"][number]["status"],
+  ): void {
+    const { plans, text } = this.#get(promptId);
+    const revision = (plans.at(-1)?.revision ?? 0) + 1;
+    const id = planIdOf(promptId, revision);
+    this.#plans.set(promptId, plan);
+    this.#change(promptId, {
+      plans: [{ id, revision, summary: `${plan.length} steps, in order.`, status, feedback: null }],
+      steps: toSteps(id, text, plan, "proposed"),
     });
-    at(1_900 + words.length * 40, () => {
-      this.#change(promptId, { status: "answered", answer, finishedAt: Date.now() });
-      this.#run = null;
-      this.#startNext();
-    });
+  }
+
+  #changePlan(promptId: string, change: Partial<PromptGraph["plans"][number]>): void {
+    const { plans } = this.#get(promptId);
+    this.#change(promptId, { plans: plans.map((plan) => ({ ...plan, ...change })) });
+  }
+
+  #setSteps(
+    promptId: string,
+    change: (step: PromptGraph["steps"][number]) => Partial<PromptGraph["steps"][number]>,
+  ): void {
+    const { steps } = this.#get(promptId);
+    this.#change(promptId, { steps: steps.map((step) => ({ ...step, ...change(step) })) });
+  }
+
+  #get(promptId: string): PromptGraph {
+    const prompt = this.#prompts.find(({ id }) => id === promptId);
+    if (!prompt) throw new Error("There is no such prompt.");
+    return prompt;
   }
 
   #change(promptId: string, change: Partial<PromptGraph>): void {
@@ -114,63 +448,39 @@ export class DemoProject {
     );
     this.#emit({ event: "graph.changed", promptId });
   }
+
+  #wait(promptId: string, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      this.#runs.get(promptId)?.add(setTimeout(resolve, ms * this.#pace));
+    });
+  }
+
+  #ask(id: string): Promise<Decision | boolean> {
+    return new Promise((resolve) => {
+      this.#waiting.set(id, (answer) => {
+        this.#waiting.delete(id);
+        resolve(answer);
+      });
+    });
+  }
 }
 
-function newPrompt(number: number, text: string): PromptGraph {
-  return {
-    id: `prompt-${number}`,
-    number,
-    text,
-    status: "queued",
-    source: "app",
-    createdAt: Date.now(),
-    sessionId: crypto.randomUUID(),
-    answer: null,
-    failure: null,
-    finishedAt: null,
-    plans: [],
-    steps: [],
-    changes: [],
-    permissions: [],
-  };
+const planIdOf = (promptId: string, revision: number) => `${promptId}-plan-${revision}`;
+
+/** Past prompts have two steps, or one. */
+function lastStepOf(number: number): string {
+  const count = PAST_PROMPTS[number - 1]?.steps?.length ?? 1;
+  return `${planIdOf(`prompt-${number}`, 1)}-step-${count}`;
 }
 
-function pastPrompt(
-  { minutesAgo, ...past }: (typeof PAST_PROMPTS)[number],
-  index: number,
-): PromptGraph {
-  const prompt = newPrompt(index + 1, past.text);
-  const createdAt = Date.now() - minutesAgo * 60_000;
-  const waiting = past.status === "awaiting_approval";
-  return {
-    ...prompt,
-    ...past,
-    createdAt,
-    finishedAt: waiting ? null : createdAt + 90_000,
-    steps: waiting ? demoSteps(prompt.id, "proposed") : [],
-  };
-}
-
-function demoSteps(promptId: string, status: StepView["status"]): StepView[] {
-  const step = (ordinal: number, title: string, kind: StepView["kind"]): StepView => ({
-    id: `${promptId}-step-${ordinal}`,
-    planId: `${promptId}-plan`,
-    ordinal,
-    title,
-    description: "",
-    kind,
-    reason: kind === "inferred" ? "The users table has no credentials." : null,
-    quote: null,
-    scope: ["src/**"],
-    status,
-    dependsOn: [],
-    criteria: [],
-    startedAt: null,
-    finishedAt: null,
-  });
-  return [
-    step(1, "Store password hashes", "inferred"),
-    step(2, "Login endpoint that returns a JWT", "asked"),
-    step(3, "Protect the admin routes", "asked"),
-  ];
-}
+const LONG_COMMAND = `docker compose up --detach --wait database && \\
+  psql "$TEST_DATABASE_URL" --quiet --command 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;' && \\
+  for file in migrations/*.sql; do
+    echo "Applying $file"
+    psql "$TEST_DATABASE_URL" --quiet --set ON_ERROR_STOP=1 --file "$file" || exit 1
+  done && \\
+  node --experimental-strip-types scripts/seed.ts --users 50 --admins 2 && \\
+  node --test --test-reporter=spec 'test/**/*.test.ts' && \\
+  docker compose exec -T database psql --username app --command 'SELECT count(*) FROM users;' && \\
+  docker compose logs --tail 20 database && \\
+  docker compose down --volumes`;

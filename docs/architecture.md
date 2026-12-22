@@ -66,7 +66,23 @@ React page  ──invoke──►  Rust  ──stdin──►  engine (one per o
 - **Engines stay alive** when the user moves to another project, so its run goes on. An engine ends when its stdin closes, which also happens if the app crashes.
 - **After the page reloads**, Rust hands it the engine that is already running.
 - **A folder is opened only after the user says they trust it.** `claude -p` runs the hooks and MCP servers of a project without asking. The page remembers the answer, the drafts, the model and the recent projects in its local storage.
-- **In a normal browser**, `src/demo` takes the place of Tauri and the engine and speaks the same protocol. `?demo=` opens each situation: `empty`, `new`, `loading`, `missing`, `logged_out`, `already_open`, `stopped`, `no_node`.
+- **In a normal browser**, `src/demo` takes the place of Tauri and the engine and speaks the same protocol. `?demo=` opens each situation: `empty`, `new`, `loading`, `missing`, `logged_out`, `already_open`, `stopped`, `no_node`, `running`, `permission`, `done`, `large`.
+- **The page freezes `Object.prototype` itself**, in `main.tsx`, after its libraries load. `freezePrototype` of Tauri does it before, and the graph library cannot start then. That only fails in the packaged app, so the page does the same everywhere.
+- **Notifications** go through a command of Rust, only when the window does not have the focus. A click on one brings the window back.
+
+### The graph
+
+```
+PromptGraph  ──flow.ts──►  nodes and lines  ──layout.ts──►  positions  ──►  React Flow
+```
+
+- **Nodes have a fixed size.** Nothing has to be measured, and a change of status never moves a node.
+- **Nodes that have a place keep it.** Dagre places the first ones. A new one goes where dagre would put it in relation to the node it depends on, and then down until it covers nothing.
+- **The page moves the view only twice by itself**: when the graph opens and when the first steps arrive, and not if the user already moved it. Opening a step from somewhere else brings it into sight with the same zoom.
+- **Positions are saved by prompt** once the user drags a node. "Restore the layout" forgets them.
+- **Objects are reused when they say the same** (`reuse` in `flow.ts`), so an update draws only the nodes that changed.
+- **The choice of steps is a rule of the page** (`features/plan/review.ts`), because the user has to see what leaves with what. The core checks the result again.
+- **Nothing from Claude or from the project is HTML.** Answers go through a Markdown parser without HTML, and links do not lead anywhere. Diffs and commands show the characters that would hide or reorder text.
 
 The app needs `node` and `claude` on the `PATH` it was started with. On macOS and Linux, an app started from an icon may have a shorter `PATH` than a terminal. Phase 4 ships its own Node and has to solve this for `claude`.
 
@@ -156,6 +172,29 @@ All tests also pass on Node 22.24.0 in a clean copy. With Volta, `pnpm` picks it
 
 Not tested yet: Windows and macOS.
 
+## Phase 3 results
+
+Measured on 2026-12-22 on the same machine and in the same way as phase 2. "Real" means the real window with the real Claude (the `haiku` model).
+
+| Question                                                             | Result                                          |
+| -------------------------------------------------------------------- | ----------------------------------------------- |
+| Do quotes and steps light up together?                               | Yes, in both directions, with the mouse and with the keyboard |
+| Do approving a part, asking for changes and rejecting work?          | Yes. The first two also with the real Claude: only the approved files were written |
+| How long until a step that starts is on screen, with 60 steps?       | At most 0.3 s, from the database to the painted frame. The longest pause between frames was 35 ms |
+| Does an update move a node or the view?                              | No, also after the user moved both (that part in Chromium) |
+| Do permissions work?                                                 | Yes. A real command ran only after "Allow once" |
+| Does a reply continue the conversation?                              | Yes, in the same session, with the real Claude  |
+| Does a notification arrive in the background, and does a click on it bring the window back? | Yes, against a test server for notifications |
+
+The Graph tab next to `docs/design/trama-visual.html` at 1280 × 820 has the same areas, and the nodes and the detail panel have the same width. The nodes are taller, because the reference has no status in them. Captures: [plan](design/phase-3/graph-1280x820.png) and [finished prompt](design/phase-3/done-1280x820.png), and at 880 × 600 [plan](design/phase-3/graph-880x600.png) and [finished prompt](design/phase-3/done-880x600.png).
+
+### What only the real window showed
+
+The browser hides some defects. These two passed every test and would have reached the user:
+
+- The app opened empty, because of the frozen prototype described above.
+- `line-clamp` does not count lines in WebKit when there are buttons inside the text.
+
 ### Left for later phases
 
-Writing and importing `.trama/history/` (phase 4; the `history` setting is already stored), and starting the engine through `wsl.exe` (phase 4). The graph, the approval, the permissions and the diffs (phase 3).
+Writing and importing `.trama/history/` (phase 4; the `history` setting is already stored), and starting the engine through `wsl.exe` (phase 4).

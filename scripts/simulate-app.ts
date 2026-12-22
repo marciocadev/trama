@@ -128,7 +128,7 @@ const SCENARIOS: Record<string, (session: Session) => Promise<Check[]>> = {
 
   async failing({ root, send }) {
     const done = await send(
-      "Make exactly one step with no scope: run this command with the Bash tool, once: echo x > made.txt; exit 3   It fails on purpose. Do not fix or repeat it. Then finish the step with the evidence you have.",
+      "Propose a plan with exactly one step and no scope. When it is approved, start the step and run this command with the Bash tool, once: echo x > made.txt; exit 3   It fails on purpose. Do not fix or repeat it. Then finish the step with the evidence you have.",
       { allow: true },
     );
     const change = done.changes.find(({ file }) => file === "made.txt");

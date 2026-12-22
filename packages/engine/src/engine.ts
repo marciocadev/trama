@@ -163,7 +163,7 @@ export class Engine {
         nextCursor: more ? String(page.at(-1)?.number) : null,
       };
     },
-    "graph.get": ({ promptId }) => readGraph(this.#database, promptId),
+    "graph.get": ({ promptId }) => readGraph(this.#database, this.#options.root, promptId),
     "plan.decide": ({ planId, decision }) => {
       decidePlan(this.#database, planId, decision);
       return {};

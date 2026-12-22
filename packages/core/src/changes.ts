@@ -7,13 +7,22 @@ import { resolve } from "node:path";
 import { deflateSync, inflateSync } from "node:zlib";
 import { ulid } from "ulid";
 import { z } from "zod";
-import { type Diff, diffStates, FileState, isSameState, readState, toState } from "./contents.ts";
+import {
+  type Diff,
+  diffStates,
+  FileState,
+  isSameState,
+  isSensitive,
+  readState,
+  toState,
+} from "./contents.ts";
 import { type Db, transaction } from "./db.ts";
 import { dirtyFiles, fileAtCommit, filesChangedBetween, headCommit, isGitProject } from "./git.ts";
 import { type Operation, SkippedReason as Reason, type SkippedReason } from "./model.ts";
 import { activeStep, findStep } from "./plans.ts";
 import { isTramaPath, projectPath, readConfig } from "./project.ts";
 import { currentPrompt } from "./prompts.ts";
+import type { PermissionView } from "./protocol.ts";
 import { isInScope, matches } from "./scope.ts";
 
 /** A command that touches more files than this gets the rest recorded without their text. */
@@ -65,6 +74,41 @@ export function snapshotGit(
     head: headCommit(at.root),
     files: Object.fromEntries(files.map((path) => [path, reader(path)])),
   });
+}
+
+/** What an edit that waits for permission would do to its file. Null for other tools. */
+export function previewEdit(
+  root: string,
+  { toolName, input }: Pick<PermissionView, "toolName" | "input">,
+  scope: readonly string[],
+): PermissionView["edit"] {
+  const target = input.file_path ?? input.notebook_path;
+  if (!["Edit", "Write", "NotebookEdit"].includes(toolName) || typeof target !== "string") {
+    return null;
+  }
+  const file = projectPath(root, target) ?? resolve(root, target);
+  const outOfScope = !isInScope(scope, file);
+  // Also when it does not exist yet.
+  if (isSensitive(file)) return { file, patch: null, skippedReason: "sensitive", outOfScope };
+  const before = readState(root, file);
+  if (before.kind === "skipped") {
+    return { file, patch: null, skippedReason: before.reason, outOfScope };
+  }
+  const text = editedText(before.kind === "text" ? before.text : "", toolName, input);
+  const patch = text === null ? null : diffStates(file, before, { kind: "text", text }).patch;
+  return { file, patch, skippedReason: null, outOfScope };
+}
+
+/** The text of the file after the edit, or null when it cannot be told. */
+function editedText(
+  before: string,
+  toolName: string,
+  { content, old_string: old, new_string: next, replace_all: all }: Record<string, unknown>,
+): string | null {
+  if (toolName === "Write") return typeof content === "string" ? content : null;
+  if (typeof old !== "string" || typeof next !== "string" || !before.includes(old)) return null;
+  // A function, because `$&` and the like have a meaning in a replacement text.
+  return all === true ? before.replaceAll(old, () => next) : before.replace(old, () => next);
 }
 
 /** Marks the start of a prompt, so `recordUnexplained` knows what changed since then. */

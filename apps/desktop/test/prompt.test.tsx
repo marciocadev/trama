@@ -225,7 +225,8 @@ describe("window", () => {
     const title = (name: string) => screen.findByRole("heading", { level: 1, name });
     await user.click(within(panel).getByRole("button", { name: /Replace the logger/ }));
     await title("Replace the logger");
-    expect(screen.getByText("Usage limit reached")).toBeTruthy();
+    const detail = screen.getByRole("complementary", { name: "Detail" });
+    expect(within(detail).getByText("Usage limit reached")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Previous prompt" }));
     await title("Paginate the list of orders");
     await user.click(screen.getByRole("button", { name: "Next prompt" }));

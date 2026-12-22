@@ -1,4 +1,7 @@
+/* The styles of the graph go above the reset and below the classes of the components. */
+@layer theme, base, xyflow, components, utilities;
 @import "tailwindcss";
+@import "@xyflow/react/base.css";
 @import "@fontsource-variable/inter";
 @import "./tokens.css";
 
@@ -28,6 +31,7 @@
   --color-running: var(--running);
   --color-done: var(--done);
   --color-alert: var(--alert);
+  --color-link: var(--link);
   --color-thread-1: var(--thread-1);
   --color-thread-2: var(--thread-2);
   --color-thread-3: var(--thread-3);
@@ -91,6 +95,34 @@
   * {
     scrollbar-width: thin;
     scrollbar-color: var(--line) transparent;
+  }
+}
+
+@layer components {
+  .react-flow {
+    --xy-background-color: transparent;
+    --xy-edge-stroke: var(--link);
+    --xy-edge-stroke-width: 1.5;
+    --xy-attribution-background-color: transparent;
+  }
+
+  .react-flow__attribution a {
+    color: var(--ink-3);
+  }
+
+  .react-flow__node {
+    border-radius: var(--r-panel);
+    cursor: default;
+  }
+
+  .react-flow__node.dragging {
+    cursor: grabbing;
+  }
+
+  /* Nothing can be connected by hand: the handles only say where a line ends. */
+  .react-flow__handle {
+    opacity: 0;
+    pointer-events: none;
   }
 }
 

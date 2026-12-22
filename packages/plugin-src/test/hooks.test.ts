@@ -27,8 +27,8 @@ const bash = (command: string) => ({
   tool_use_id: `bash ${command}`,
   tool_input: { command },
 });
-const changes = ({ db }: TestProject) =>
-  readGraph(db, null).prompts.flatMap((prompt) => prompt.changes);
+const changes = ({ db, root }: TestProject) =>
+  readGraph(db, root, null).prompts.flatMap((prompt) => prompt.changes);
 
 describe("without .trama", () => {
   test.each([
@@ -55,7 +55,7 @@ describe("/trama:on", () => {
     expect(output.hookSpecificOutput.additionalContext).toContain(SESSION);
     const db = openProjectDb(root);
     expect(getSession(db, SESSION)?.hooks_seen_at).toBeTypeOf("number");
-    expect(readGraph(db, null).prompts).toEqual([]);
+    expect(readGraph(db, root, null).prompts).toEqual([]);
     db.close();
   });
 
@@ -63,7 +63,7 @@ describe("/trama:on", () => {
     const root = createFolder();
     await hook(root, "user-prompt-submit", { prompt: "/trama:on Add a login" });
     const db = openProjectDb(root);
-    expect(readGraph(db, null).prompts.map((prompt) => prompt.text)).toEqual(["Add a login"]);
+    expect(readGraph(db, root, null).prompts.map((prompt) => prompt.text)).toEqual(["Add a login"]);
     db.close();
   });
 });
@@ -75,7 +75,7 @@ describe("prompts", () => {
     await hook(project.root, "user-prompt-submit", {
       prompt: "<task-notification>\n<status>completed</status>\n</task-notification>",
     });
-    expect(readGraph(project.db, null).prompts).toHaveLength(1);
+    expect(readGraph(project.db, project.root, null).prompts).toHaveLength(1);
     expect(await before(project.root, write(project.root, "a.md"))).toBe("allow");
   });
 
@@ -187,10 +187,13 @@ describe("permission requests", () => {
     const runId = createAppPrompt(db, SESSION, "Run it");
     beat(db, process.pid);
     const waiting = hook(root, "permission-request", bash("make"), { TRAMA_RUN_ID: runId });
-    const request = await pollUntil(() => readGraph(db, runId).prompts[0]?.permissions[0] ?? null, {
-      everyMs: 25,
-      limitMs: 45_000,
-    });
+    const request = await pollUntil(
+      () => readGraph(db, root, runId).prompts[0]?.permissions[0] ?? null,
+      {
+        everyMs: 25,
+        limitMs: 45_000,
+      },
+    );
     expect(request).toMatchObject({ toolName: "Bash", input: { command: "make" } });
     decidePermission(db, request?.id ?? "", { allow, message: "Not now" });
     expect((await waiting).output.hookSpecificOutput.decision).toEqual(
@@ -229,7 +232,7 @@ describe("stop", () => {
     writeFile(root, "sneaky.txt", "x\n");
     await hook(root, "stop", { last_assistant_message: "Answer" });
     expect(changes(project)).toMatchObject([{ file: "sneaky.txt", stepId: null }]);
-    expect(readGraph(project.db, null).prompts[0]).toMatchObject({
+    expect(readGraph(project.db, project.root, null).prompts[0]).toMatchObject({
       status: "done",
       answer: "Answer",
     });

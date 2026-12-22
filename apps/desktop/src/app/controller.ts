@@ -1,20 +1,29 @@
 import type { PromptGraph } from "@trama/core/protocol";
 import { createContext, use } from "react";
+import { approvalOf, stepsToReview, toggleStep } from "../features/plan/review.ts";
 import type { Backend } from "../lib/backend.ts";
 import {
   loadSettings,
   MAX_PROJECTS,
+  type Positions,
   type Settings,
   type SettingsStorage,
   saveSettings,
+  withLayout,
 } from "../lib/settings.ts";
 import { Store, useStore } from "../lib/store.ts";
-import { EMPTY, Project, type ProjectState, problemOf } from "./project.ts";
+import { EMPTY, type Need, Project, type ProjectState, problemOf } from "./project.ts";
+import { type GraphView, NEW_VIEW } from "./view.ts";
 
 export type Tab = "prompt" | "graph";
+export type Viewport = { x: number; y: number; zoom: number };
 
 export type AppState = {
   tab: Tab;
+  /** Whether the graph shows the selected prompt or how all of them are linked. */
+  scope: "prompt" | "all";
+  /** By prompt. A prompt that the user did not touch is not here. */
+  views: Readonly<Record<string, GraphView>>;
   settings: Settings;
   project: Project | null;
   /** A folder that waits for the user to say whether they trust it. */
@@ -33,14 +42,20 @@ export class Controller {
   readonly store: Store<AppState>;
   readonly #storage: SettingsStorage;
   readonly #projects = new Map<string, Project>();
+  /** Where each graph was when it was last on screen. */
+  readonly #layouts = new Map<string, Positions>();
+  readonly #viewports = new Map<string, Viewport>();
   #answerTrust: ((trusted: boolean) => void) | null = null;
   #submitting = false;
+  #approving = false;
 
   constructor(backend: Backend, storage: SettingsStorage) {
     this.backend = backend;
     this.#storage = storage;
     this.store = new Store<AppState>({
       tab: "prompt",
+      scope: "prompt",
+      views: {},
       settings: loadSettings(storage),
       project: null,
       untrusted: null,
@@ -79,8 +94,14 @@ export class Controller {
 
   readonly showPrompt = (promptId: string): void => {
     this.store.get().project?.select(promptId);
-    this.store.update({ tab: "graph" });
+    this.store.update({ tab: "graph", scope: "prompt" });
   };
+
+  readonly showAll = (): Promise<void> =>
+    this.#attempt(async () => {
+      this.store.update({ tab: "graph", scope: "all" });
+      await this.store.get().project?.readAll();
+    });
 
   /** Selects the prompt before (-1) or after (+1) the current one. */
   readonly step = (offset: -1 | 1): void => {
@@ -102,7 +123,7 @@ export class Controller {
 
   readonly openProject = async (root: string): Promise<void> => {
     if (!this.store.get().settings.projects.includes(root) && !(await this.#askTrust(root))) return;
-    const project = this.#projects.get(root) ?? new Project(this.backend, root);
+    const project = this.#projects.get(root) ?? new Project(this.backend, root, this.#announce);
     this.#projects.set(root, project);
 
     const { settings } = this.store.get();
@@ -115,7 +136,7 @@ export class Controller {
       // Text written before there was a project goes to the first one that is opened.
       ...(loose && !drafts[root] ? { drafts: { ...drafts, [root]: loose } } : {}),
     });
-    this.store.update({ project, error: null });
+    this.store.update({ project, scope: "prompt", error: null });
     // An engine keeps running while another project is on screen.
     if (project.store.get().connection !== "ready") await project.connect();
   };
@@ -134,6 +155,7 @@ export class Controller {
       const project = this.store.get().project;
       if (project?.store.get().connection === "offline") await project.connect();
       else await project?.refresh();
+      if (this.store.get().scope === "all") await project?.readAll();
     });
 
   readonly loadMore = (): Promise<void> =>
@@ -154,7 +176,7 @@ export class Controller {
         if (!project || !(await this.#canRun(project))) return;
         await project.submit(text, { model: settings.model, history: keepHistory });
         this.#saveDraft(project.root, "");
-        this.store.update({ tab: "graph" });
+        this.store.update({ tab: "graph", scope: "prompt" });
       } finally {
         this.#submitting = false;
       }
@@ -166,6 +188,137 @@ export class Controller {
       const running = project && cancellable(project.store.get());
       if (running) await project.cancel(running);
     });
+
+  readonly viewOf = (promptId: string): GraphView => this.store.get().views[promptId] ?? NEW_VIEW;
+
+  readonly changeView = (promptId: string, change: Partial<GraphView>): void => {
+    const { views } = this.store.get();
+    this.store.update({
+      views: { ...views, [promptId]: { ...this.viewOf(promptId), ...change } },
+    });
+  };
+
+  readonly openNode = (promptId: string, node: string | null): void => {
+    if (this.viewOf(promptId).open === node) return;
+    this.changeView(promptId, { open: node, file: null });
+  };
+
+  /** Includes a step in the approval or leaves it out, with the steps that go with it. */
+  readonly toggleStep = (promptId: string, stepId: string): void => {
+    const prompt = this.#graph(promptId);
+    if (!prompt) return;
+    const { skipped } = this.viewOf(promptId);
+    this.changeView(promptId, { skipped: toggleStep(stepsToReview(prompt), skipped, stepId) });
+  };
+
+  readonly toggleCriterion = (promptId: string, criterionId: string): void => {
+    const { dropped } = this.viewOf(promptId);
+    this.changeView(promptId, {
+      dropped: dropped.includes(criterionId)
+        ? dropped.filter((id) => id !== criterionId)
+        : [...dropped, criterionId],
+    });
+  };
+
+  /** Approves what is checked in the prompt on screen. Does nothing when no plan waits there. */
+  readonly approve = (): Promise<void> =>
+    this.#attempt(async () => {
+      const { tab, scope, project } = this.store.get();
+      const prompt = this.#graph(project?.store.get().selectedId ?? "");
+      if (tab !== "graph" || scope !== "prompt" || !project || !prompt) return;
+      const view = this.viewOf(prompt.id);
+      const { stepIds, droppedCriteria, possible } = approvalOf(prompt, view);
+      const plan = prompt.plans.at(-1);
+      // Someone who is asking for changes does not want to approve, whatever has the focus.
+      if (!plan || !possible || view.feedback !== null || this.#approving) return;
+      this.#approving = true;
+      try {
+        await project.decide(plan.id, { kind: "approve", stepIds, droppedCriteria });
+      } finally {
+        this.#approving = false;
+      }
+    });
+
+  readonly requestChanges = (prompt: PromptGraph): Promise<void> =>
+    this.#attempt(async () => {
+      const feedback = this.viewOf(prompt.id).feedback?.trim();
+      const plan = prompt.plans.at(-1);
+      if (!feedback || !plan) return;
+      await this.store.get().project?.decide(plan.id, { kind: "request_changes", feedback });
+      this.changeView(prompt.id, NEW_VIEW);
+    });
+
+  readonly reject = (prompt: PromptGraph): Promise<void> =>
+    this.#attempt(async () => {
+      const plan = prompt.plans.at(-1);
+      if (plan) await this.store.get().project?.decide(plan.id, { kind: "reject" });
+    });
+
+  readonly answerPermission = (requestId: string, allow: boolean): Promise<void> =>
+    this.#attempt(async () => this.store.get().project?.answerPermission(requestId, allow));
+
+  readonly review = (changeIds: string[], reviewed: boolean): Promise<void> =>
+    this.#attempt(async () => this.store.get().project?.review(changeIds, reviewed));
+
+  /** Says which step explains changes that were outside the plan, and shows them there. */
+  readonly assign = (promptId: string, changeIds: string[], stepId: string): Promise<void> =>
+    this.#attempt(async () => {
+      await this.store.get().project?.assign(changeIds, stepId);
+      this.openNode(promptId, stepId);
+    });
+
+  /** Sends the text of the reply box as the next prompt of the same conversation. */
+  readonly reply = (prompt: PromptGraph): Promise<void> =>
+    this.#attempt(async () => {
+      const text = this.viewOf(prompt.id).reply.trim();
+      const { project, settings, keepHistory } = this.store.get();
+      if (!text || !project || this.#submitting) return;
+      this.#submitting = true;
+      try {
+        if (!(await this.#canRun(project))) {
+          throw new Error("Claude Code is not ready. The Prompt tab says what is missing.");
+        }
+        await project.submit(text, {
+          model: settings.model,
+          history: keepHistory,
+          resume: prompt.sessionId,
+        });
+        this.changeView(prompt.id, { reply: "" });
+      } finally {
+        this.#submitting = false;
+      }
+    });
+
+  readonly layoutOf = (graph: string): Positions =>
+    this.#layouts.get(graph) ?? this.store.get().settings.layouts[graph] ?? {};
+
+  /** `saved` also keeps it after the app closes. */
+  readonly keepLayout = (graph: string, positions: Positions, saved: boolean): void => {
+    this.#layouts.set(graph, positions);
+    if (!saved) return;
+    this.#save({ layouts: withLayout(this.store.get().settings.layouts, graph, positions) });
+  };
+
+  readonly forgetLayout = (graph: string): void => {
+    this.#layouts.delete(graph);
+    this.#save({ layouts: withLayout(this.store.get().settings.layouts, graph, null) });
+  };
+
+  readonly viewportOf = (graph: string): Viewport | undefined => this.#viewports.get(graph);
+
+  readonly keepViewport = (graph: string, viewport: Viewport): void => {
+    this.#viewports.set(graph, viewport);
+  };
+
+  readonly #announce = ({ number, text }: PromptGraph, need: Need): void => {
+    const title =
+      need === "approval" ? `P${number} has a plan for you` : `P${number} asks for permission`;
+    this.backend.notify(title, text.length > 140 ? `${text.slice(0, 140)}…` : text);
+  };
+
+  #graph(promptId: string): PromptGraph | undefined {
+    return this.store.get().project?.store.get().graphs[promptId];
+  }
 
   /** When this is false, the box already explains what is missing. */
   async #canRun(project: Project): Promise<boolean> {
@@ -240,13 +393,27 @@ export function useController(): Controller {
   return controller;
 }
 
-export function useApp(): AppState {
-  return useStore(useController().store);
+export function useApp(): AppState;
+export function useApp<S>(select: (state: AppState) => S): S;
+export function useApp<S>(select?: (state: AppState) => S): AppState | S {
+  const { store } = useController();
+  return useStore<AppState, AppState | S>(store, select ?? identity);
+}
+
+function identity<T>(value: T): T {
+  return value;
 }
 
 const NO_PROJECT = new Store<ProjectState>({ ...EMPTY, connection: "ready" });
 
 /** The state of the open project, or an empty one. */
-export function useProject(): ProjectState {
-  return useStore(useApp().project?.store ?? NO_PROJECT);
+export function useProject(): ProjectState;
+export function useProject<S>(select: (state: ProjectState) => S): S;
+export function useProject<S>(select?: (state: ProjectState) => S): ProjectState | S {
+  const store = useApp(({ project }) => project?.store) ?? NO_PROJECT;
+  return useStore<ProjectState, ProjectState | S>(store, select ?? identity);
+}
+
+export function useView(promptId: string): GraphView {
+  return useApp(({ views }) => views[promptId] ?? NEW_VIEW);
 }

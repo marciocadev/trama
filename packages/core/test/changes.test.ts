@@ -6,6 +6,7 @@ import {
   isInScope,
   isSensitive,
   isTramaPath,
+  previewEdit,
   projectPath,
   readChangeContent,
   readGraph,
@@ -45,8 +46,8 @@ function shell({ db, root }: TestProject, change: () => void, sessionId = SESSIO
   recordToolChanges(db, at);
 }
 
-const changes = ({ db }: TestProject) =>
-  readGraph(db, null).prompts.flatMap((prompt) => prompt.changes);
+const changes = ({ db, root }: TestProject) =>
+  readGraph(db, root, null).prompts.flatMap((prompt) => prompt.changes);
 const summary = (project: TestProject) =>
   changes(project).map(({ operation, file, added, removed }) => [operation, file, added, removed]);
 
@@ -132,16 +133,53 @@ test("a snapshot does not keep the text of sensitive files either", () => {
 });
 
 test("a permission request hides the text of a sensitive file", () => {
-  const { db, prompt } = createProject();
+  const { db, root, prompt } = createProject();
   prompt();
   const ask = (input: Record<string, unknown>) =>
     requestPermission(db, { sessionId: SESSION, toolName: "Write", input });
   ask({ file_path: "/project/.env", content: "TOKEN=abc" });
   ask({ file_path: "/project/a.txt", content: "text" });
-  expect(readGraph(db, null).prompts[0]?.permissions.map(({ input }) => input)).toEqual([
+  const requests = readGraph(db, root, null).prompts[0]?.permissions ?? [];
+  expect(requests.map(({ input }) => input)).toEqual([
     { file_path: "/project/.env", content_hidden: true },
     { file_path: "/project/a.txt", content: "text" },
   ]);
+  expect(requests[0]?.edit).toMatchObject({ patch: null, skippedReason: "sensitive" });
+});
+
+test("an edit that waits for permission shows what it would do", () => {
+  const { root } = createProject();
+  writeFile(root, "a.txt", "one\ntwo\nthen two\n");
+  const preview = (toolName: string, input: Record<string, unknown>) =>
+    previewEdit(root, { toolName, input: { file_path: join(root, "a.txt"), ...input } }, []);
+  const lines = (patch = "") => patch.split("\n").filter((line) => /^[+-](?![+-]{2} )/.test(line));
+
+  const once = preview("Edit", { old_string: "two", new_string: "$&!" });
+  expect(once?.file).toBe("a.txt");
+  expect(lines(once?.patch ?? "")).toEqual(["-two", "+$&!"]);
+  const all = preview("Edit", { old_string: "two", new_string: "2", replace_all: true });
+  expect(lines(all?.patch ?? "")).toEqual(["-two", "-then two", "+2", "+then 2"]);
+  // Writing over a file must show what is lost.
+  expect(lines(preview("Write", { content: "one\n" })?.patch ?? "")).toEqual(["-two", "-then two"]);
+  expect(preview("Write", { file_path: "new.txt", content: "x\n" })?.patch).toContain("/dev/null");
+
+  expect(preview("Edit", { old_string: "gone", new_string: "x" })?.patch).toBe(null);
+  expect(preview("Write", { file_path: ".env", content: "A=1" })).toMatchObject({
+    patch: null,
+    skippedReason: "sensitive",
+  });
+  expect(preview("Bash", { command: "ls" })).toBe(null);
+});
+
+test("an edit that waits for permission says whether the active step announced it", () => {
+  const { db, root, work } = createProject();
+  work(["src/**"]);
+  for (const file of ["src/a.ts", "docs/a.md"]) {
+    const input = { file_path: join(root, file), content: "x" };
+    requestPermission(db, { sessionId: SESSION, toolName: "Write", input });
+  }
+  const [prompt] = readGraph(db, root, null).prompts;
+  expect(prompt?.permissions.map(({ edit }) => edit?.outOfScope)).toEqual([false, true]);
 });
 
 test("which names are sensitive", () => {

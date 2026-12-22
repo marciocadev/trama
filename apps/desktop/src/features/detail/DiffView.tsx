@@ -1,0 +1,147 @@
+import type { ChangeContent, ChangeView, PromptGraph } from "@trama/core/protocol";
+import { Check, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useApp, useController } from "../../app/controller.ts";
+import { problemOf } from "../../app/project.ts";
+import { OUTSIDE_NODE } from "../../app/view.ts";
+import { IconButton, Pill } from "../../ui/Button.tsx";
+import { Lines } from "../../ui/Lines.tsx";
+import { Diff } from "./Diff.tsx";
+import { revealHidden } from "./diff.ts";
+import { groupByFile } from "./files.ts";
+
+export const SKIPPED: Record<NonNullable<ChangeContent["skippedReason"]>, string> = {
+  sensitive: "This file may hold secrets, so Trama does not keep its text.",
+  binary: "This file is not text.",
+  too_large: "This file is larger than 2 MB, so Trama does not keep its text.",
+  too_many: "This command changed too many files to keep the text of all of them.",
+};
+
+/** Everything that one node changed in one file, over the graph. */
+export function DiffView({
+  prompt,
+  node,
+  file,
+}: {
+  prompt: PromptGraph;
+  node: string;
+  file: string;
+}) {
+  const controller = useController();
+  const container = useRef<HTMLElement>(null);
+  const stepId = node === OUTSIDE_NODE ? null : node;
+  const files = groupByFile(prompt.changes.filter((change) => change.stepId === stepId));
+  const index = files.findIndex((other) => other.file === file);
+  const current = files[index];
+
+  // The keyboard goes to the diff, and back to where it was when the diff closes.
+  useEffect(() => {
+    const before = document.activeElement;
+    container.current?.focus();
+    return () => {
+      if (before instanceof HTMLElement && before.isConnected) before.focus();
+    };
+  }, []);
+
+  if (!current) return null;
+  const open = (other: string | undefined) => {
+    if (other) controller.changeView(prompt.id, { file: other });
+  };
+  const { changes, reviewed, lines } = current;
+  return (
+    <section
+      ref={container}
+      tabIndex={-1}
+      aria-label={`Changes in ${file}`}
+      className="absolute inset-0 z-10 flex flex-col bg-page-b focus:outline-none"
+    >
+      <header className="flex shrink-0 items-center gap-1 border-b border-line-soft py-2 pr-2 pl-[18px]">
+        <h2 title={file} className="min-w-0 truncate font-mono text-small select-text">
+          {revealHidden(file)}
+        </h2>
+        <span className="px-2 text-small">{lines && <Lines {...lines} />}</span>
+        <span className="flex-1" />
+        <Pill
+          aria-pressed={reviewed}
+          onClick={() =>
+            void controller.review(
+              changes.map(({ id }) => id),
+              !reviewed,
+            )
+          }
+        >
+          {reviewed && <Check size={14} aria-hidden="true" className="text-done" />}
+          {reviewed ? "Reviewed" : "Mark as reviewed"}
+        </Pill>
+        <IconButton
+          label="Previous file"
+          disabled={index === 0}
+          onClick={() => open(files[index - 1]?.file)}
+        >
+          <ChevronLeft size={16} />
+        </IconButton>
+        <IconButton
+          label="Next file"
+          disabled={index === files.length - 1}
+          onClick={() => open(files[index + 1]?.file)}
+        >
+          <ChevronRight size={16} />
+        </IconButton>
+        <IconButton
+          label="Close the diff"
+          onClick={() => controller.changeView(prompt.id, { file: null })}
+        >
+          <X size={16} />
+        </IconButton>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto pb-6">
+        {changes.map((change, position) => (
+          <section key={change.id}>
+            {changes.length > 1 && (
+              <h3 className="px-[18px] pt-4 pb-2 text-label font-semibold text-ink-3">
+                Change {position + 1} of {changes.length}
+              </h3>
+            )}
+            <Change change={change} />
+          </section>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Change({ change }: { change: ChangeView }) {
+  const project = useApp((state) => state.project);
+  const [content, setContent] = useState<ChangeContent | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    project
+      ?.readChange(change.id)
+      .then((read) => current && setContent(read))
+      .catch((reason: unknown) => current && setError(problemOf(reason).message));
+    return () => {
+      current = false;
+    };
+  }, [project, change.id]);
+
+  if (error) return <Note>{error}</Note>;
+  if (!content) return <Note>Loading…</Note>;
+  if (content.skippedReason) return <Note>{SKIPPED[content.skippedReason]}</Note>;
+  if (content.patch !== null) {
+    if (change.added === 0 && change.removed === 0) return <Note>The file is empty.</Note>;
+    return <Diff patch={content.patch} />;
+  }
+  return (
+    <>
+      <Note>The two versions are too different to compare. This is the new one.</Note>
+      <pre className="px-[18px] font-mono text-small whitespace-pre-wrap [overflow-wrap:anywhere] select-text">
+        {revealHidden(content.after ?? "")}
+      </pre>
+    </>
+  );
+}
+
+function Note({ children }: { children: string }) {
+  return <p className="px-[18px] py-4 text-ink-3">{children}</p>;
+}

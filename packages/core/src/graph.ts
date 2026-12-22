@@ -1,6 +1,7 @@
 /** What the interface shows, read from the database. */
 import { inflateSync } from "node:zlib";
 import { z } from "zod";
+import { previewEdit } from "./changes.ts";
 import type { Db } from "./db.ts";
 import { Failure, Operation, RuleError, SkippedReason } from "./model.ts";
 import { criteriaOf, dependenciesOf, findStep, plansOf, type Step, stepsOfPlan } from "./plans.ts";
@@ -14,6 +15,7 @@ import type {
   PromptSummary,
   StepView,
 } from "./protocol.ts";
+import { getSession } from "./sessions.ts";
 
 const ChangeRow = z
   .object({
@@ -45,14 +47,12 @@ const ChangeRow = z
 
 const PermissionRow = z
   .object({ id: z.string(), tool_name: z.string(), input: z.string(), created_at: z.number() })
-  .transform(
-    (row): PermissionView => ({
-      id: row.id,
-      toolName: row.tool_name,
-      input: z.record(z.string(), z.unknown()).parse(JSON.parse(row.input)),
-      createdAt: row.created_at,
-    }),
-  );
+  .transform((row) => ({
+    id: row.id,
+    toolName: row.tool_name,
+    input: z.record(z.string(), z.unknown()).parse(JSON.parse(row.input)),
+    createdAt: row.created_at,
+  }));
 
 const Blob = z
   .instanceof(Uint8Array)
@@ -67,9 +67,9 @@ const ContentRow = z.object({
 });
 
 /** `null` returns every prompt of the project, oldest first. */
-export function readGraph(db: Db, promptId: string | null): Graph {
+export function readGraph(db: Db, root: string, promptId: string | null): Graph {
   const prompts = promptId === null ? allPrompts(db) : [requirePrompt(db, promptId)];
-  const graphs = prompts.map((prompt) => toPromptGraph(db, prompt));
+  const graphs = prompts.map((prompt) => toPromptGraph(db, root, prompt));
 
   const shown = new Set(graphs.flatMap(({ steps }) => steps.map(({ id }) => id)));
   const external = new Set(
@@ -129,13 +129,16 @@ export function toSummary(prompt: Prompt): PromptSummary {
   };
 }
 
-function toPromptGraph(db: Db, prompt: Prompt): PromptGraph {
+function toPromptGraph(db: Db, root: string, prompt: Prompt): PromptGraph {
   const plans = plansOf(db, prompt.id).filter(
     (plan, index, all) => plan.status === "approved" || index === all.length - 1,
   );
+  const steps = plans.flatMap(({ id }) => stepsOfPlan(db, id));
+  const activeScope = steps.find(({ status }) => status === "running")?.scope ?? [];
   return {
     ...toSummary(prompt),
     sessionId: prompt.session_id,
+    resumable: getSession(db, prompt.session_id)?.hooks_seen_at != null,
     answer: prompt.answer,
     failure: prompt.status === "failed" ? readFailure(db, prompt.id) : null,
     finishedAt: prompt.finished_at,
@@ -146,7 +149,7 @@ function toPromptGraph(db: Db, prompt: Prompt): PromptGraph {
       status,
       feedback,
     })),
-    steps: plans.flatMap(({ id }) => stepsOfPlan(db, id)).map((step) => toStepView(db, step)),
+    steps: steps.map((step) => toStepView(db, step)),
     changes: z.array(ChangeRow).parse(
       db
         .prepare(
@@ -155,15 +158,22 @@ function toPromptGraph(db: Db, prompt: Prompt): PromptGraph {
         )
         .all(prompt.id),
     ),
-    permissions: z.array(PermissionRow).parse(
-      db
-        .prepare(
-          `SELECT * FROM permission_requests
-             WHERE prompt_id = ? AND status = 'pending' ORDER BY rowid`,
-        )
-        .all(prompt.id),
-    ),
+    permissions: pendingPermissions(db, prompt.id).map((request) => ({
+      ...request,
+      edit: previewEdit(root, request, activeScope),
+    })),
   };
+}
+
+function pendingPermissions(db: Db, promptId: string): Omit<PermissionView, "edit">[] {
+  return z.array(PermissionRow).parse(
+    db
+      .prepare(
+        `SELECT * FROM permission_requests
+         WHERE prompt_id = ? AND status = 'pending' ORDER BY rowid`,
+      )
+      .all(promptId),
+  );
 }
 
 function toStepView(db: Db, step: Step): StepView {

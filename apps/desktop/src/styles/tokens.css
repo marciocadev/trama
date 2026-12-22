@@ -27,6 +27,9 @@
   --done: #7fcb95;
   --alert: #f5919a;
 
+  /* The lines between nodes. */
+  --link: #8b8587;
+
   /* The threads of the mark. */
   --thread-1: #e0a9c8;
   --thread-2: #a2567f;

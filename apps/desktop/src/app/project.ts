@@ -1,5 +1,13 @@
-import { ProtocolClient, ProtocolError } from "@trama/core/client";
-import type { Event, ProjectView, PromptGraph, PromptSummary } from "@trama/core/protocol";
+import { type Params, ProtocolClient, ProtocolError } from "@trama/core/client";
+import type {
+  ChangeContent,
+  Event,
+  ExternalStep,
+  Graph,
+  ProjectView,
+  PromptGraph,
+  PromptSummary,
+} from "@trama/core/protocol";
 import { type Backend, BackendError, type EngineOutput } from "../lib/backend.ts";
 import { Store } from "../lib/store.ts";
 
@@ -19,6 +27,10 @@ export type ProjectState = {
   nextCursor: string | null;
   /** Prompts read in full so far. */
   graphs: Readonly<Record<string, PromptGraph>>;
+  /** Whether `graphs` has every prompt of the project. */
+  complete: boolean;
+  /** Steps that a prompt depends on and that belong to another one. */
+  externals: Readonly<Record<string, ExternalStep>>;
   live: Readonly<Record<string, Live>>;
   selectedId: string | null;
 };
@@ -30,9 +42,14 @@ export const EMPTY: ProjectState = {
   prompts: [],
   nextCursor: null,
   graphs: {},
+  complete: false,
+  externals: {},
   live: {},
   selectedId: null,
 };
+
+/** Why Claude cannot go on without the user. */
+export type Need = "approval" | "permission";
 
 type Reading = { again: boolean; done: Promise<void> };
 
@@ -41,13 +58,19 @@ export class Project {
   readonly root: string;
   readonly store = new Store<ProjectState>(EMPTY);
   readonly #backend: Backend;
+  readonly #onNeed: (prompt: PromptGraph, need: Need) => void;
   /** Prompts being read, and whether they changed again meanwhile. */
   readonly #reading = new Map<string, Reading>();
   #client: ProtocolClient | null = null;
   #connecting: Promise<void> | null = null;
 
-  constructor(backend: Backend, root: string) {
+  constructor(
+    backend: Backend,
+    root: string,
+    onNeed: (prompt: PromptGraph, need: Need) => void = () => {},
+  ) {
     this.#backend = backend;
+    this.#onNeed = onNeed;
     this.root = root;
   }
 
@@ -97,7 +120,17 @@ export class Project {
     await Promise.all([...stale].map((id) => this.#read(id)));
   }
 
-  async submit(text: string, options: { model: string | null; history: boolean }): Promise<void> {
+  /** Reads every prompt. From then on, `graph.changed` keeps them up to date. */
+  async readAll(): Promise<void> {
+    if (this.store.get().complete || !this.store.get().view?.enabled) return;
+    this.#keep(await this.#connected.request("graph.get", { promptId: null }));
+    this.store.update({ complete: true });
+  }
+
+  async submit(
+    text: string,
+    options: { model: string | null; history: boolean; resume?: string },
+  ): Promise<void> {
     const client = this.#connected;
     if (!this.store.get().view?.enabled) {
       const view = await client.request("project.enable", { history: options.history });
@@ -106,6 +139,7 @@ export class Project {
     const { promptId } = await client.request("prompt.submit", {
       text,
       ...(options.model ? { model: options.model } : {}),
+      ...(options.resume ? { resume: options.resume } : {}),
     });
     this.store.update({ selectedId: promptId });
     await this.#read(promptId);
@@ -113,6 +147,28 @@ export class Project {
 
   async cancel(promptId: string): Promise<void> {
     await this.#connected.request("prompt.cancel", { promptId });
+  }
+
+  async decide(planId: string, decision: Params<"plan.decide">["decision"]): Promise<void> {
+    await this.#connected.request("plan.decide", { planId, decision });
+  }
+
+  async answerPermission(requestId: string, allow: boolean): Promise<void> {
+    await this.#connected.request("permission.decide", { requestId, allow });
+  }
+
+  readChange(changeId: string): Promise<ChangeContent> {
+    return this.#connected.request("change.content", { changeId });
+  }
+
+  async review(changeIds: string[], reviewed: boolean): Promise<void> {
+    await this.#connected.request("change.review", { changeIds, reviewed });
+  }
+
+  async assign(changeIds: readonly string[], stepId: string): Promise<void> {
+    for (const changeId of changeIds) {
+      await this.#connected.request("change.assign", { changeId, stepId });
+    }
   }
 
   async loadMore(): Promise<void> {
@@ -156,7 +212,8 @@ export class Project {
     if (this.#client !== client) return;
     this.#client = null;
     this.#reading.clear();
-    this.store.update({ connection: "offline", problem, live: {} });
+    // What changes from now on is not announced, so everything has to be read again.
+    this.store.update({ connection: "offline", problem, live: {}, complete: false });
   }
 
   #receive(event: Event): void {
@@ -178,7 +235,12 @@ export class Project {
         });
         break;
       case "run.state":
-        // `graph.changed` follows with everything.
+        // `graph.changed` follows with everything else.
+        if (event.status === "awaiting_approval") {
+          void this.#read(promptId)
+            .then(() => this.#announce(promptId, "approval"))
+            .catch(reportError);
+        }
         break;
       default:
         event satisfies never;
@@ -209,9 +271,13 @@ export class Project {
     try {
       do {
         reading.again = false;
-        const { prompts } = await this.#connected.request("graph.get", { promptId });
-        const [prompt] = prompts;
-        if (prompt) this.#keep(prompt);
+        const before = this.store.get().graphs[promptId]?.permissions ?? [];
+        const graph = await this.#connected.request("graph.get", { promptId });
+        this.#keep(graph);
+        const known = new Set(before.map(({ id }) => id));
+        if (graph.prompts[0]?.permissions.some(({ id }) => !known.has(id))) {
+          this.#announce(promptId, "permission");
+        }
       } while (reading.again);
     } finally {
       // At once, so that a change that arrives now starts a new reading.
@@ -219,14 +285,28 @@ export class Project {
     }
   }
 
-  #keep(prompt: PromptGraph): void {
-    const { graphs, prompts, live } = this.store.get();
-    const { [prompt.id]: streamed, ...others } = live;
+  #announce(promptId: string, need: Need): void {
+    const prompt = this.store.get().graphs[promptId];
+    if (prompt) this.#onNeed(prompt, need);
+  }
+
+  #keep({ prompts: read, externalSteps }: Graph): void {
+    const { graphs, externals, prompts, nextCursor, live } = this.store.get();
+    // The final answer replaces what was streamed.
+    const over = new Set(read.filter(({ finishedAt }) => finishedAt !== null).map(({ id }) => id));
+    // Older prompts than the ones listed so far wait for `loadMore`, or the list would have gaps.
+    const oldest = nextCursor === null ? 0 : (prompts.at(-1)?.number ?? 0);
     this.store.update({
-      graphs: { ...graphs, [prompt.id]: prompt },
-      prompts: merge(prompts, [prompt]),
-      // The final answer replaces what was streamed.
-      ...(streamed && prompt.finishedAt !== null ? { live: others } : {}),
+      graphs: { ...graphs, ...Object.fromEntries(read.map((prompt) => [prompt.id, prompt])) },
+      externals: {
+        ...externals,
+        ...Object.fromEntries(externalSteps.map((step) => [step.id, step])),
+      },
+      prompts: merge(
+        prompts,
+        read.filter(({ number }) => number >= oldest),
+      ),
+      live: Object.fromEntries(Object.entries(live).filter(([id]) => !over.has(id))),
     });
   }
 }

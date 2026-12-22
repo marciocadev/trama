@@ -51,6 +51,8 @@ pub enum Error {
     Io(#[from] io::Error),
     #[error(transparent)]
     Tauri(#[from] tauri::Error),
+    #[error(transparent)]
+    Notification(#[from] tauri_plugin_notification::Error),
 }
 
 impl Error {
@@ -60,7 +62,9 @@ impl Error {
             Self::NodeMissing => "node_missing",
             Self::NodeOutdated(_) => "node_outdated",
             Self::NotRunning => "not_running",
-            Self::UnknownOperation | Self::Io(_) | Self::Tauri(_) => "internal",
+            Self::UnknownOperation | Self::Io(_) | Self::Tauri(_) | Self::Notification(_) => {
+                "internal"
+            }
         }
     }
 }

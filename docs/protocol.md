@@ -31,6 +31,8 @@ Each request has an `id`, an integer chosen by the app, and an `op`. The respons
 
 - Send `project.open` first. Until the project is enabled, only `project.open`, `project.enable` and `files.search` work.
 - `resume` is the `sessionId` of an earlier prompt and continues that conversation. `model` is an alias or name that `claude --model` accepts; leave it out to use the user's default.
+- A prompt that is over can be continued when its `resumable` is true. It is false when Claude never started, so there is no conversation to go on with.
+- Each request in `permissions` has the `input` of the tool. For edits, `edit` has the file, the `patch` that it would cause (null when that cannot be told) and `outOfScope`.
 - One prompt runs at a time. The others stay `queued`, in order.
 - `prompt.cancel` answers at once. The prompt is over when its status is `interrupted`.
 
