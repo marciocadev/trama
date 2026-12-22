@@ -1,0 +1,14 @@
+{
+  "name": "trama",
+  "owner": { "name": "marciocadev" },
+  "metadata": {
+    "description": "See your prompt as a graph of steps, and the code each step wrote."
+  },
+  "plugins": [
+    {
+      "name": "trama",
+      "source": "./plugin",
+      "description": "Links Claude Code to the Trama desktop app."
+    }
+  ]
+}

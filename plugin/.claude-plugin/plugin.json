@@ -1,0 +1,11 @@
+{
+  "name": "trama",
+  "displayName": "Trama",
+  "version": "0.1.0",
+  "description": "Splits each prompt into steps you approve in the Trama app and records the code each step wrote.",
+  "author": { "name": "marciocadev" },
+  "homepage": "https://github.com/marciocadev/trama",
+  "repository": "https://github.com/marciocadev/trama",
+  "license": "MIT",
+  "keywords": ["prompt", "graph", "traceability", "approval"]
+}

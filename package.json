@@ -1,0 +1,30 @@
+{
+  "name": "trama",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "packageManager": "pnpm@12.3.4",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "pnpm --filter @trama/plugin-src build",
+    "check": "pnpm typecheck && pnpm lint && pnpm check:dist && pnpm test",
+    "check:dist": "pnpm --filter @trama/plugin-src check:dist",
+    "format": "biome check --write .",
+    "lint": "biome check .",
+    "simulate": "node scripts/simulate-app.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@trama/core": "workspace:*",
+    "@types/node": "^22.13.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
+  }
+}
