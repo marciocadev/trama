@@ -21,8 +21,9 @@ export function useShortcuts(): void {
       const action = ACTIONS[event.key.toLowerCase()];
       if (!action) return;
       event.preventDefault();
-      // A question that is open comes first.
-      if (event.repeat || controller.store.get().untrusted !== null) return;
+      // A dialog that is open covers what the shortcut would change.
+      const { untrusted, licensesOpen } = controller.store.get();
+      if (event.repeat || untrusted !== null || licensesOpen) return;
       action(controller);
     };
     window.addEventListener("keydown", onKeyDown);

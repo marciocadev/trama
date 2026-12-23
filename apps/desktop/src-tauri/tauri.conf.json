@@ -4,9 +4,9 @@
   "version": "../package.json",
   "identifier": "io.github.marciocadev.trama-desktop",
   "build": {
-    "beforeDevCommand": "pnpm sidecar && pnpm --filter @trama/engine build && pnpm dev",
+    "beforeDevCommand": "pnpm resources && pnpm dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm sidecar && pnpm --filter @trama/engine build && pnpm build",
+    "beforeBuildCommand": "pnpm resources",
     "frontendDist": "../dist"
   },
   "app": {
@@ -48,7 +48,8 @@
     ],
     "externalBin": ["binaries/trama-node"],
     "resources": {
-      "binaries/NODE_LICENSE": "NODE_LICENSE",
+      "binaries/THIRD_PARTY_LICENSES.txt": "THIRD_PARTY_LICENSES.txt",
+      "../../../LICENSE": "LICENSE.txt",
       "../../../packages/engine/dist/engine.mjs": "engine.mjs",
       "../../../plugin": "plugin"
     },

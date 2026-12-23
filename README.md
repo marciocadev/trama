@@ -107,6 +107,8 @@ See [docs/architecture.md](docs/architecture.md) for how the parts fit together 
 
 Trama uses [React Flow](https://reactflow.dev), by xyflow, to draw the graph. It is free software too, under the MIT license.
 
+The licenses of everything inside the app are in its "…" menu, under **Licenses…**, and in the file `THIRD_PARTY_LICENSES.txt` that is installed with it. The plugin has [its own](plugin/THIRD_PARTY_LICENSES.txt).
+
 ## License
 
 MIT

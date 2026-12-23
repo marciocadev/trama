@@ -15,6 +15,8 @@ export type Backend = {
   /** Starts the engine of a project, or takes over the one that is already running. */
   startEngine: (root: string, onOutput: (output: EngineOutput) => void) => Promise<void>;
   send: (root: string, request: Request) => Promise<void>;
+  /** The licenses of the software inside the app, as one text. */
+  readLicenses: () => Promise<string>;
   /** Shows a system notification, unless the user is looking at the app. */
   notify: (title: string, body: string) => void;
   minimize: () => void;

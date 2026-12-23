@@ -29,6 +29,7 @@ export function createTauriBackend(): Backend {
     startEngine: (root, onOutput) =>
       call<void>("engine_start", { root, output: new Channel<EngineOutput>(onOutput) }),
     send: (root, request) => call<void>("engine_send", { root, request }),
+    readLicenses: () => call<string>("licenses"),
     notify: (title, body) => {
       if (document.hasFocus()) return;
       // A system without notifications is not a problem: the app shows the same on screen.

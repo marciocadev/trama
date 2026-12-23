@@ -132,6 +132,7 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
       answer({ ok: true, data: handle(request) });
     },
 
+    readLicenses: async () => "The app has the licenses. This demonstration does not.",
     notify: (title, body) => console.info(`Notification: ${title}. ${body}`),
     minimize: () => {},
     toggleMaximize: () => {

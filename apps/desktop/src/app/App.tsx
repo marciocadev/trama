@@ -4,6 +4,7 @@ import { ThemePanel } from "../features/theme/ThemePanel.tsx";
 import { useApp } from "./controller.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { HistoryPanel } from "./HistoryPanel.tsx";
+import { LicensesDialog } from "./LicensesDialog.tsx";
 import { NavigationBar } from "./NavigationBar.tsx";
 import { RecentPrompts } from "./RecentPrompts.tsx";
 import { useShortcuts } from "./shortcuts.ts";
@@ -35,6 +36,7 @@ export function App() {
       </div>
       <ErrorMessage />
       <ThemePanel />
+      <LicensesDialog />
       <TrustDialog />
     </div>
   );

@@ -6,8 +6,8 @@ mod wsl;
 
 use engine::{Engines, Error, Output};
 use serde_json::Value;
-use std::{thread, time::Duration};
-use tauri::{AppHandle, Manager, State, ipc::Channel, webview::PageLoadEvent};
+use std::{fs, thread, time::Duration};
+use tauri::{AppHandle, Manager, State, ipc::Channel, path::BaseDirectory, webview::PageLoadEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 
@@ -43,6 +43,15 @@ fn engine_start(
 #[tauri::command(async)]
 fn engine_send(engines: State<'_, Engines>, root: &str, request: Value) -> Result<(), Error> {
     engines.send(root, &request)
+}
+
+/// The licenses of the software inside the app. `apps/desktop/resources.ts` writes the file.
+#[tauri::command(async)]
+fn licenses(app: AppHandle) -> Result<String, Error> {
+    let file = app
+        .path()
+        .resolve("THIRD_PARTY_LICENSES.txt", BaseDirectory::Resource)?;
+    Ok(fs::read_to_string(file)?)
 }
 
 /// Shows a system notification. The page decides when.
@@ -93,6 +102,7 @@ pub fn run() {
             pick_folder,
             engine_start,
             engine_send,
+            licenses,
             notify
         ])
         .run(tauri::generate_context!())

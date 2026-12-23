@@ -13,6 +13,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
   - `test/fake-claude.ts` replaces Claude in the tests and runs the real hooks and MCP server.
 - `scripts/simulate-app.ts`: drives the engine with the real `claude`.
 - `scripts/prepare-sidecar.mjs`: downloads the Node that the app ships, `trama-node`.
+- `scripts/licenses.ts`: collects the licenses of what is shipped, and stops when a library has none.
 - `scripts/check-package.mjs`: unpacks the installer of this system and runs what is inside.
 - `.github/workflows`: `ci.yml` checks the three systems. `release.yml` publishes the installers of a `v*` tag.
 - `apps/desktop`: the window. `src` is React, `src-tauri` is Rust.

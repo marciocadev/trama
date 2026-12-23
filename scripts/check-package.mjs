@@ -56,6 +56,20 @@ try {
   const manifest = JSON.parse(readFileSync(join(plugin, ".claude-plugin/plugin.json"), "utf8"));
   expect("the plugin has the version of the app", manifest.version, version);
 
+  // Whoever gets the app must get the licenses of what is inside.
+  const read = (...path) => readFileSync(join(...path), "utf8");
+  const own = read(root, "LICENSE");
+  expect("the app has its license", read(resources, "LICENSE.txt") === own, true);
+  expect("the plugin has its license", read(plugin, "LICENSE") === own, true);
+  const licenses = read(resources, "THIRD_PARTY_LICENSES.txt");
+  // One of each kind: Node, Rust, a crate, and a library of the page, its styles and the plugin.
+  const inside = ["Node.js", "Rust standard library", "tauri", "react", "tailwindcss"];
+  for (const name of [...inside, "@fontsource-variable/inter", "@modelcontextprotocol/sdk"]) {
+    expect(`the app has the license of ${name}`, licenses.includes(`\n${name} `), true);
+  }
+  const libraries = read(plugin, "THIRD_PARTY_LICENSES.txt");
+  expect("the plugin has the licenses of its libraries", libraries.includes("\nzod "), true);
+
   const engine = [join(resources, "engine.mjs"), "--plugin", plugin];
   const [opened, enabled] = await ask(node, engine, [
     { op: "project.open" },

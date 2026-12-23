@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "license": "MIT",
+  "exports": {
+    "./build": "./build.ts"
+  },
   "scripts": {
     "build": "node build.ts",
     "check:dist": "node build.ts --check"
