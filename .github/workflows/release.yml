@@ -23,9 +23,9 @@ jobs:
           - os: windows-latest
             bundles: nsis,msi
           - os: macos-26
-            bundles: dmg
+            bundles: app,dmg
           - os: macos-26-intel
-            bundles: dmg
+            bundles: app,dmg
           # The packages need at least the glibc of the system that builds them.
           - os: ubuntu-24.04
             bundles: deb,rpm,appimage
@@ -53,9 +53,22 @@ jobs:
           # The `strip` inside linuxdeploy does not know the libraries of recent systems.
           NO_STRIP: "true"
       - run: node scripts/check-package.mjs
+      # Nobody who works on Trama has a Mac, so the run keeps a picture of the window.
+      - name: Open the window on macOS
+        if: runner.os == 'macOS'
+        run: |
+          open apps/desktop/src-tauri/target/release/bundle/macos/Trama.app
+          sleep 15
+          screencapture -x window.png
+          pgrep -x trama-desktop
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: window-${{ matrix.os }}
+          path: window.png
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.os }}
+          name: installers-${{ matrix.os }}
           if-no-files-found: error
           path: |
             apps/desktop/src-tauri/target/release/bundle/*/*.exe
@@ -76,6 +89,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
+          pattern: installers-*
           path: installers
       - name: Publish the release
         env:
