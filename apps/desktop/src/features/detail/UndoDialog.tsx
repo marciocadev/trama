@@ -1,7 +1,7 @@
 import type { UndoFile } from "@trama/core/protocol";
-import { useEffect, useRef } from "react";
 import { nameOfLater, type Undoing, useApp, useController } from "../../app/controller.ts";
 import { Pill } from "../../ui/Button.tsx";
+import { useModal } from "../../ui/useModal.ts";
 import { SKIPPED } from "./DiffView.tsx";
 import { revealHidden } from "./diff.ts";
 
@@ -30,15 +30,7 @@ const CONFLICTS: Record<NonNullable<UndoFile["conflict"]>, string> = {
 
 function Question({ what, also, plan, problem, busy }: Undoing) {
   const controller = useController();
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const before = document.activeElement;
-    dialog.current?.showModal();
-    // The browser only gives the focus back when the dialog closes, and after an undo it just goes.
-    return () => {
-      if (before instanceof HTMLElement && before.isConnected) before.focus();
-    };
-  }, []);
+  const dialog = useModal();
 
   const { files, running, later } = plan;
   const blocked = files.filter(({ conflict }) => conflict);

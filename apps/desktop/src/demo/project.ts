@@ -126,6 +126,13 @@ export class DemoProject {
     return {};
   }
 
+  /** What the engine does when it ends. Prompts of a terminal go on. */
+  stop() {
+    for (const { id, source, status } of this.#prompts) {
+      if (source === "app" && isActive(status)) this.cancel(id);
+    }
+  }
+
   decide(planId: string, decision: Decision) {
     this.#waiting.get(planId)?.(decision);
     return {};

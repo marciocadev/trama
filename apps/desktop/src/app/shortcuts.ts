@@ -6,6 +6,8 @@ const ACTIONS: Record<string, (controller: Controller) => void> = {
   "2": (controller) => controller.setTab("graph"),
   n: (controller) => controller.newPrompt(),
   o: (controller) => void controller.pickProject(),
+  // A Mac closes the window with it before the page knows.
+  w: (controller) => controller.closeProject(),
   ".": (controller) => void controller.cancel(),
   b: (controller) => controller.toggleHistory(),
   enter: (controller) => void controller.approve(),
@@ -22,8 +24,8 @@ export function useShortcuts(): void {
       if (!action) return;
       event.preventDefault();
       // A dialog that is open covers what the shortcut would change.
-      const { untrusted, licensesOpen, choosingEditor, undoing } = controller.store.get();
-      const isCovered = untrusted !== null || licensesOpen || choosingEditor || undoing;
+      const { untrusted, closing, licensesOpen, choosingEditor, undoing } = controller.store.get();
+      const isCovered = untrusted !== null || closing || licensesOpen || choosingEditor || undoing;
       if (event.repeat || isCovered) return;
       action(controller);
     };

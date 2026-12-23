@@ -36,6 +36,10 @@ function createBackend(root: string) {
         output({ type: "exited", stderr: "", problem: null });
       });
     },
+    stopEngine: async () => {
+      engine?.stdin?.end();
+      return engine !== null;
+    },
     send: async (_, request) => {
       // It may have been told to stop already, while the page still reads what changed.
       const stdin = engine?.stdin;

@@ -1,7 +1,7 @@
 import {
-  ChevronDown,
   Ellipsis,
   FolderOpen,
+  History,
   type LucideIcon,
   PencilLine,
   Plus,
@@ -9,7 +9,7 @@ import {
   X,
 } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
-import { IconButton } from "../ui/Button.tsx";
+import type { OpenProject } from "../lib/settings.ts";
 import { classes } from "../ui/classes.ts";
 import { Menu } from "../ui/Menu.tsx";
 import { Status } from "../ui/Status.tsx";
@@ -24,7 +24,6 @@ import {
 import { folderName } from "./project.ts";
 import { useShortcutLabel } from "./shortcuts.ts";
 
-const PINNED = 4;
 const PIN_TONES = ["bg-asked", "bg-inferred", "bg-constraint", "bg-running"];
 
 export function TitleBar() {
@@ -36,19 +35,11 @@ export function TitleBar() {
       <WindowControls />
       <PinnedProjects />
       <Tabs />
-      <IconButton
-        label="New prompt"
-        shortcut={shortcut("N")}
-        onClick={controller.newPrompt}
-        className="mb-[5px] bg-tab-hover"
-      >
-        <Plus size={16} />
-      </IconButton>
       <Menu
         label="Prompt history"
         title="Prompt history"
         disabled={prompts.length === 0}
-        className="mb-[5px] grid h-8 w-6 shrink-0 place-items-center rounded-control text-ink-3 hover:bg-fill-hover hover:text-ink disabled:opacity-40 disabled:hover:bg-transparent"
+        className="mb-[5px] grid size-8 shrink-0 place-items-center rounded-control text-ink-2 hover:bg-fill-hover hover:text-ink disabled:opacity-40 disabled:hover:bg-transparent"
         items={[
           ...prompts.slice(0, 10).map(({ id, number, text, status }) => ({
             key: id,
@@ -66,7 +57,7 @@ export function TitleBar() {
           },
         ]}
       >
-        <ChevronDown size={14} />
+        <History size={16} />
       </Menu>
       <div data-tauri-drag-region className="h-full min-w-6 flex-1" />
     </header>
@@ -83,6 +74,7 @@ function WindowControls() {
   const { backend } = controller;
   const project = useProject();
   const maximized = useApp((state) => state.maximized);
+  const root = useApp((state) => state.project?.root);
   const shortcut = useShortcutLabel();
   const isMac = backend.platform === "macos";
   return (
@@ -106,6 +98,14 @@ function WindowControls() {
             label: "Open a project…",
             hint: shortcut("O"),
             onSelect: () => void controller.pickProject(),
+          },
+          {
+            key: "close",
+            label: root === undefined ? "Close the project" : `Close ${folderName(root)}`,
+            // On a Mac it closes the window.
+            ...(isMac ? {} : { hint: shortcut("W") }),
+            disabled: root === undefined,
+            onSelect: () => controller.closeProject(),
           },
           {
             key: "history",
@@ -182,16 +182,18 @@ function Squares({ two }: { two: boolean }) {
   );
 }
 
+const byRoot = (a: OpenProject, b: OpenProject) => (a.root < b.root ? -1 : 1);
+
 function PinnedProjects() {
   const controller = useController();
   const { settings, project } = useApp();
-  const pinned = settings.projects.slice(0, PINNED);
+  const shortcut = useShortcutLabel();
   return (
     <nav
-      aria-label="Recent projects"
+      aria-label="Projects"
       className="mb-1 flex h-[35px] shrink-0 items-center gap-1 rounded-tab bg-pinned px-1.5"
     >
-      {pinned.length === 0 && (
+      {settings.open.length === 0 && (
         <button
           type="button"
           onClick={() => void controller.pickProject()}
@@ -202,27 +204,50 @@ function PinnedProjects() {
         </button>
       )}
       {/* A fixed order: the letters must not jump when another project is opened. */}
-      {pinned.toSorted().map((root, index) => (
-        <button
-          key={root}
-          type="button"
-          title={root}
-          aria-label={folderName(root)}
-          aria-current={root === project?.root}
-          onClick={() => void controller.openProject(root)}
-          className="group grid size-7 place-items-center rounded-control"
-        >
-          <span
-            className={classes(
-              "grid size-5 place-items-center rounded-[6px] text-label font-semibold text-on-action uppercase",
-              PIN_TONES[index],
-              root !== project?.root && "opacity-65 group-hover:opacity-100",
-            )}
+      {settings.open.toSorted(byRoot).map(({ root, tone }) => (
+        <div key={root} className="group relative">
+          <button
+            type="button"
+            title={root}
+            aria-label={folderName(root)}
+            aria-current={root === project?.root}
+            onClick={() => void controller.openProject(root)}
+            className="grid size-7 place-items-center rounded-control"
           >
-            {[...folderName(root)][0]}
-          </span>
-        </button>
+            <span
+              className={classes(
+                "grid size-5 place-items-center rounded-[6px] text-label font-semibold text-on-action uppercase",
+                PIN_TONES[tone],
+                root !== project?.root && "opacity-65 group-hover:opacity-100",
+              )}
+            >
+              {[...folderName(root)][0]}
+            </span>
+          </button>
+          {/* Only for the mouse. The menu and the shortcut close the project on screen. */}
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={`Close ${folderName(root)}`}
+            title={`Close ${folderName(root)}`}
+            onClick={() => controller.closeProject(root)}
+            className="absolute -top-[3px] -right-[3px] hidden size-[15px] place-items-center rounded-full border border-line bg-raised text-ink-2 group-hover:grid hover:bg-ink hover:text-page-a"
+          >
+            <X size={9} strokeWidth={2.5} aria-hidden="true" />
+          </button>
+        </div>
       ))}
+      {settings.open.length > 0 && (
+        <button
+          type="button"
+          aria-label="Open a project"
+          title={`Open a project (${shortcut("O")})`}
+          onClick={() => void controller.pickProject()}
+          className="grid size-7 place-items-center rounded-control text-ink-2 hover:bg-fill-hover hover:text-ink"
+        >
+          <Plus size={16} aria-hidden="true" />
+        </button>
+      )}
     </nav>
   );
 }

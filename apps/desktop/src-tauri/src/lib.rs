@@ -46,6 +46,12 @@ fn engine_send(engines: State<'_, Engines>, root: &str, request: Value) -> Resul
     engines.send(root, &request)
 }
 
+/// Asks the engine of a project to end, and says whether there was one.
+#[tauri::command(async)]
+fn engine_stop(engines: State<'_, Engines>, root: &str) -> bool {
+    engines.stop(root)
+}
+
 /// Which of these programs are on this computer. The page knows the editors and where they are.
 #[tauri::command(async)]
 fn find_programs(groups: Vec<Vec<String>>) -> Vec<Option<PathBuf>> {
@@ -127,6 +133,7 @@ pub fn run() {
             pick_folder,
             engine_start,
             engine_send,
+            engine_stop,
             find_programs,
             file_check,
             file_open,

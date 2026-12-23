@@ -53,7 +53,7 @@ type Handlers = {
 function createDemoBackend(situation: string | null, pace: number): Backend {
   const engines = new Map<
     string,
-    { project: DemoProject; output: (output: EngineOutput) => void }
+    { project: DemoProject; output: ((output: EngineOutput) => void) | null }
   >();
   let maximized = false;
   let tellMaximized: (maximized: boolean) => void = () => {};
@@ -78,7 +78,7 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
         return;
       }
       const emit = (event: Event) =>
-        engines.get(root)?.output({ type: "line", line: JSON.stringify(event) });
+        engines.get(root)?.output?.({ type: "line", line: JSON.stringify(event) });
       const isNew = situation === "new" || root.endsWith("new-idea");
       const scene = isScene(situation) ? situation : "plan";
       const project =
@@ -98,11 +98,21 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
       }
     },
 
+    stopEngine: async (root) => {
+      const engine = engines.get(root);
+      if (!engine?.output) return false;
+      const { project, output } = engine;
+      project.stop();
+      engine.output = null;
+      output({ type: "exited", stderr: "", problem: null });
+      return true;
+    },
+
     send: async (root, request) => {
       const engine = engines.get(root);
       if (!engine || situation === "loading") return;
       const answer = (body: object) =>
-        engine.output({ type: "line", line: JSON.stringify({ id: request.id, ...body }) });
+        engine.output?.({ type: "line", line: JSON.stringify({ id: request.id, ...body }) });
       if (situation === "already_open") {
         const error = {
           code: "already_open",

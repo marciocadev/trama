@@ -109,7 +109,8 @@ pub enum Output {
 }
 
 struct Engine {
-    stdin: ChildStdin,
+    /// None once the engine was asked to end.
+    stdin: Option<ChildStdin>,
     output: Arc<Mutex<Channel<Output>>>,
 }
 
@@ -144,7 +145,7 @@ impl Engines {
         engines.insert(
             root.to_owned(),
             Engine {
-                stdin,
+                stdin: Some(stdin),
                 output: Arc::clone(&output),
             },
         );
@@ -180,7 +181,17 @@ impl Engines {
         let mut engines = lock(&self.0);
         let engine = engines.get_mut(root).ok_or(Error::NotRunning)?;
         // `Value` prints without line breaks, and the protocol has one message per line.
-        writeln!(engine.stdin, "{request}").map_err(|_| Error::NotRunning)
+        let stdin = engine.stdin.as_mut().ok_or(Error::NotRunning)?;
+        writeln!(stdin, "{request}").map_err(|_| Error::NotRunning)
+    }
+
+    /// Asks an engine to end, as closing the app does, and says whether there was one.
+    /// `Output::Exited` comes when it is gone.
+    pub fn stop(&self, root: &str) -> bool {
+        lock(&self.0)
+            .get_mut(root)
+            .map(|engine| engine.stdin = None)
+            .is_some()
     }
 }
 

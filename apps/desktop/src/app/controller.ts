@@ -12,6 +12,7 @@ import {
   type SettingsStorage,
   saveSettings,
   withLayout,
+  withOpen,
 } from "../lib/settings.ts";
 import { Store, useStore } from "../lib/store.ts";
 import type { Theme } from "../lib/theme.ts";
@@ -21,6 +22,8 @@ import { type GraphView, NEW_VIEW } from "./view.ts";
 
 export type Tab = "prompt" | "graph";
 export type Viewport = { x: number; y: number; zoom: number };
+/** `prompts` are the numbers of the ones that are not finished. */
+export type Closing = { root: string; name: string; prompts: readonly number[] };
 
 /** A file of the project, and the change that says which line to show. */
 export type FileToOpen = { file: string; changeId: string };
@@ -47,6 +50,8 @@ export type AppState = {
   project: Project | null;
   /** A folder that waits for the user to say whether they trust it. */
   untrusted: string | null;
+  /** A project with prompts that closing it would stop. The user is asked first. */
+  closing: Closing | null;
   /** Whether a project that is turned on now keeps its history in git. */
   keepHistory: boolean;
   maximized: boolean;
@@ -74,6 +79,8 @@ export class Controller {
   readonly theme: Store<{ current: Theme | null }>;
   readonly #storage: SettingsStorage;
   readonly #projects = new Map<string, Project>();
+  /** Engines that are on their way out. Two at once would want the same database. */
+  readonly #closing = new Map<string, Promise<unknown>>();
   /** Where each graph was when it was last on screen. */
   readonly #layouts = new Map<string, Positions>();
   readonly #viewports = new Map<string, Viewport>();
@@ -92,6 +99,7 @@ export class Controller {
       settings: loadSettings(storage),
       project: null,
       untrusted: null,
+      closing: null,
       keepHistory: true,
       maximized: false,
       themeOpen: false,
@@ -105,8 +113,8 @@ export class Controller {
     backend.followMaximized((maximized) => {
       if (maximized !== this.store.get().maximized) this.store.update({ maximized });
     });
-    const [last] = this.store.get().settings.projects;
-    if (last) void this.openProject(last);
+    const [last] = this.store.get().settings.open;
+    if (last) void this.openProject(last.root);
   }
 
   readonly setTab = (tab: Tab): void => this.store.update({ tab });
@@ -181,18 +189,60 @@ export class Controller {
 
     const { settings } = this.store.get();
     const { "": loose, ...drafts } = settings.drafts;
+    const open = withOpen(settings.open, root);
     this.#save({
-      projects: [root, ...settings.projects.filter((other) => other !== root)].slice(
-        0,
-        MAX_PROJECTS,
+      open,
+      // An open one stays, however old, or its letter would ask about trust again.
+      projects: [root, ...settings.projects.filter((other) => other !== root)].filter(
+        (other, index) => index < MAX_PROJECTS || open.some((letter) => letter.root === other),
       ),
       // Text written before there was a project goes to the first one that is opened.
       ...(loose && !drafts[root] ? { drafts: { ...drafts, [root]: loose } } : {}),
     });
     this.store.update({ project, scope: "prompt", error: null });
     // An engine keeps running while another project is on screen.
-    if (project.store.get().connection !== "ready") await project.connect();
+    if (project.store.get().connection === "ready") return;
+    await this.#closing.get(root);
+    // The user may have closed it again meanwhile.
+    if (this.#projects.get(root) === project) await project.connect();
   };
+
+  /** Takes a project out of the title bar and ends its engine. Its files and history stay. */
+  readonly closeProject = (root = this.store.get().project?.root): void => {
+    if (root === undefined) return;
+    const project = this.#projects.get(root);
+    const prompts = project?.store
+      .get()
+      .prompts.filter(({ source, status }) => source === "app" && isActive(status))
+      .map(({ number }) => number)
+      .toSorted((a, b) => a - b);
+    if (project && prompts?.length) {
+      this.store.update({ closing: { root, name: project.name, prompts } });
+    } else this.#close(root);
+  };
+
+  readonly answerClosing = (close: boolean): void => {
+    const { closing } = this.store.get();
+    this.store.update({ closing: null });
+    if (close && closing) this.#close(closing.root);
+  };
+
+  #close(root: string): void {
+    const { settings, project: current } = this.store.get();
+    const open = settings.open.filter((other) => other.root !== root);
+    this.#save({ open });
+    const project = this.#projects.get(root);
+    if (project) {
+      this.#projects.delete(root);
+      const closing = Promise.all([this.#closing.get(root), project.close()]).finally(() => {
+        if (this.#closing.get(root) === closing) this.#closing.delete(root);
+      });
+      this.#closing.set(root, closing);
+    }
+    if (current?.root !== root) return;
+    this.store.update({ project: null, scope: "prompt", error: null });
+    if (open[0]) void this.openProject(open[0].root);
+  }
 
   readonly answerTrust = (trusted: boolean): void => {
     this.#answerTrust?.(trusted);

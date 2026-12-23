@@ -3,9 +3,23 @@ import { z } from "zod";
 import { Editor } from "./editors.ts";
 import { Theme } from "./theme.ts";
 
-const Settings = z.object({
+/** The title bar has room for this many letters, and `tone` is the colour of one. */
+export const MAX_OPEN = 4;
+const OpenProject = z.object({
+  root: z.string(),
+  tone: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_OPEN - 1),
+});
+export type OpenProject = z.infer<typeof OpenProject>;
+
+const Stored = z.object({
   /** Most recent first. A folder is here only after the user said they trust it. */
   projects: z.array(z.string()).default([]),
+  /** The ones in the title bar, most recent first. Null in the settings of version 0.3.0. */
+  open: z.array(OpenProject).max(MAX_OPEN).nullable().catch(null).default(null),
   /** Text not sent yet, by project. The empty key is for when no project is open. */
   drafts: z.record(z.string(), z.string()).default({}),
   model: z.string().nullable().default(null),
@@ -19,6 +33,10 @@ const Settings = z.object({
   /** Null until the user opens a file and chooses. A damaged one is asked for again. */
   editor: Editor.nullable().catch(null).default(null),
 });
+const Settings = Stored.transform((stored) => ({
+  ...stored,
+  open: stored.open ?? firstLetters(stored.projects),
+}));
 export type Settings = z.infer<typeof Settings>;
 export type Positions = Readonly<Record<string, { x: number; y: number }>>;
 
@@ -34,6 +52,22 @@ export function loadSettings(storage: SettingsStorage): Settings {
   } catch {
     return Settings.parse({});
   }
+}
+
+/** The letters and colours that the title bar had when it showed the recent projects. */
+function firstLetters(projects: readonly string[]): OpenProject[] {
+  const recent = projects.slice(0, MAX_OPEN);
+  const sorted = recent.toSorted();
+  return recent.map((root) => ({ root, tone: sorted.indexOf(root) }));
+}
+
+/** Puts a project first. It keeps its colour, or takes one that no other letter has. */
+export function withOpen(open: readonly OpenProject[], root: string): OpenProject[] {
+  const others = open.filter((other) => other.root !== root).slice(0, MAX_OPEN - 1);
+  const used = new Set(others.map(({ tone }) => tone));
+  const free = Array.from({ length: MAX_OPEN }, (_, tone) => tone).find((tone) => !used.has(tone));
+  const tone = open.find((other) => other.root === root)?.tone ?? free ?? 0;
+  return [{ root, tone }, ...others];
 }
 
 /** `null` forgets the layout. The ones saved first make room for new ones. */

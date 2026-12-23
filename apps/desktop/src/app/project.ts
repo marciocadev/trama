@@ -73,6 +73,10 @@ export class Project {
   readonly #reading = new Map<string, Reading>();
   #client: ProtocolClient | null = null;
   #connecting: Promise<void> | null = null;
+  /** Settles when the engine has started, or has failed to. */
+  #starting: Promise<void> | null = null;
+  /** Called when the engine is gone. */
+  #onEnd: () => void = () => {};
   /** The last line from the engine that was not a message. */
   #stray = "";
 
@@ -94,6 +98,22 @@ export class Project {
     return this.#connecting;
   }
 
+  /** Ends the engine, and the run with it. Resolves when another engine can start. */
+  async close(): Promise<void> {
+    if (!this.#starting) return;
+    const ended = new Promise<void>((resolve) => {
+      this.#onEnd = resolve;
+    });
+    // An engine that is still starting would not hear of it, and would go on alone.
+    await this.#starting;
+    try {
+      // An offline project may have one too: the engine that says that another has the project.
+      if (await this.#backend.stopEngine(this.root)) await ended;
+    } catch (error) {
+      reportError(error);
+    }
+  }
+
   async #connect(): Promise<void> {
     this.store.update({ connection: "loading", problem: null });
     const client = new ProtocolClient(
@@ -103,7 +123,11 @@ export class Project {
     this.#client = client;
     this.#stray = "";
     try {
-      await this.#backend.startEngine(this.root, (output) => this.#output(client, output));
+      const started = this.#backend.startEngine(this.root, (output) =>
+        this.#output(client, output),
+      );
+      this.#starting = started.catch(() => {});
+      await started;
       await this.refresh();
     } catch (error) {
       this.#goOffline(client, problemOf(error));
@@ -227,6 +251,7 @@ export class Project {
     }
     const reason = output.stderr.trim().split("\n").at(-1) || this.#stray;
     this.#goOffline(client, output.problem ?? { code: "stopped", message: reason });
+    this.#onEnd();
   }
 
   #goOffline(client: ProtocolClient, problem: Problem): void {

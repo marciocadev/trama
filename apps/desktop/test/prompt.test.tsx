@@ -175,6 +175,164 @@ describe("opening a project", () => {
     });
   });
 
+  const bar = () => within(screen.getByRole("navigation", { name: "Projects" }));
+  /** Without the × of each letter, which only the mouse shows. */
+  const names = () =>
+    bar()
+      .getAllByRole("button")
+      .map((button) => button.ariaLabel)
+      .filter((name) => !name?.startsWith("Close "));
+  const current = () => bar().getByRole("button", { current: true }).ariaLabel;
+
+  describe("with the + beside the projects", () => {
+    const plus = () => bar().getByRole("button", { name: "Open a project" });
+
+    test("a new project appears at once, selected, and the + stays last", async () => {
+      const { user } = await open();
+      expect(names()).toEqual(["my-api", "storefront", "tools", "Open a project"]);
+
+      await user.click(plus());
+      await user.click(await screen.findByRole("button", { name: "Trust and open" }));
+      await waitFor(() => expect(current()).toBe("new-idea"));
+      expect(names()).toEqual(["my-api", "new-idea", "storefront", "tools", "Open a project"]);
+    });
+
+    test("a fifth project takes the place of the one opened longest ago", async () => {
+      const { user, controller, backend } = await open();
+      for (const name of ["new-idea", "website"]) {
+        vi.spyOn(backend, "pickFolder").mockResolvedValueOnce(`/home/ana/code/${name}`);
+        await user.click(plus());
+        await user.click(await screen.findByRole("button", { name: "Trust and open" }));
+        await waitFor(() => expect(current()).toBe(name));
+      }
+      expect(names()).toEqual(["my-api", "new-idea", "storefront", "website", "Open a project"]);
+      expect(controller.store.get().settings.projects).toContain("/home/ana/code/tools");
+    });
+
+    test("choosing no folder, or not trusting it, changes nothing", async () => {
+      const { user, controller, backend } = await open();
+      const start = vi.spyOn(backend, "startEngine");
+      const { project, settings } = controller.store.get();
+
+      const pick = vi.spyOn(backend, "pickFolder").mockResolvedValueOnce(null);
+      await user.click(plus());
+      expect(pick).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      await user.click(plus());
+      const dialog = within(await screen.findByRole("dialog"));
+      await user.click(dialog.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      expect(controller.store.get()).toMatchObject({ project, settings, error: null });
+      expect(names()).toEqual(["my-api", "storefront", "tools", "Open a project"]);
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    test("without a project, one button opens the first", async () => {
+      const { user } = await open("empty");
+      expect(bar().getAllByRole("button")).toHaveLength(1);
+      await user.click(bar().getByRole("button", { name: "Open" }));
+      await user.click(await screen.findByRole("button", { name: "Trust and open" }));
+      await waitFor(() => expect(names()).toEqual(["new-idea", "Open a project"]));
+    });
+  });
+
+  describe("closing it", () => {
+    const cross = (name: string) => bar().getByRole("button", { name: `Close ${name}` });
+    const colour = (name: string) =>
+      bar()
+        .getByRole("button", { name })
+        .firstElementChild?.className.match(/\bbg-\w+/)?.[0];
+    const send = async (user: ReturnType<typeof userEvent.setup>, box: HTMLElement) => {
+      await user.type(box, "Why?{Enter}");
+      await screen.findByRole("heading", { level: 1, name: "Why?" });
+    };
+
+    test("the letter goes, the project used before comes back, and no colour changes", async () => {
+      const { user } = await open();
+      const before = ["my-api", "tools"].map(colour);
+      await user.click(bar().getByRole("button", { name: "storefront" }));
+      await waitFor(() => expect(current()).toBe("storefront"));
+      await user.click(cross("storefront"));
+      await waitFor(() => expect(current()).toBe("my-api"));
+      expect(names()).toEqual(["my-api", "tools", "Open a project"]);
+      expect(["my-api", "tools"].map(colour)).toEqual(before);
+      expect(new Set(before).size).toBe(2);
+    });
+
+    test("one that is not on screen goes without changing what is", async () => {
+      const { user, controller } = await open();
+      const { project } = controller.store.get();
+      await user.click(cross("tools"));
+      expect(names()).toEqual(["my-api", "storefront", "Open a project"]);
+      expect(controller.store.get().project).toBe(project);
+    });
+
+    test("it opens again from the list of the prompt box, without asking about trust", async () => {
+      const { user } = await open();
+      await user.keyboard("{Control>}w{/Control}");
+      await waitFor(() => expect(current()).toBe("storefront"));
+      await user.click(screen.getByRole("button", { name: "Project: storefront" }));
+      await user.click(screen.getByRole("menuitemradio", { name: "my-api" }));
+      await waitFor(() => expect(current()).toBe("my-api"));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(names()).toEqual(["my-api", "storefront", "tools", "Open a project"]);
+    });
+
+    test("after the last one there is none, also when the app starts again", async () => {
+      const { user, backend, storage } = await open();
+      const menu = async () => user.click(screen.getByRole("button", { name: "Trama menu" }));
+      for (const name of ["my-api", "storefront", "tools"]) {
+        await waitFor(() => expect(current()).toBe(name));
+        await menu();
+        await user.click(screen.getByRole("menuitem", { name: new RegExp(`^Close ${name}`) }));
+      }
+      expect(bar().getAllByRole("button")).toHaveLength(1);
+      expect(bar().getByRole("button", { name: "Open" })).toBeTruthy();
+      await menu();
+      const item = screen.getByRole<HTMLButtonElement>("menuitem", { name: /^Close the project/ });
+      expect(item.disabled).toBe(true);
+      expect(new Controller(backend, storage).store.get().project).toBeNull();
+    });
+
+    test("a prompt that is not finished is not stopped without asking", async () => {
+      const { user, box, controller } = await open();
+      await send(user, box());
+      const running = () => controller.store.get().project?.store.get().prompts[0]?.status;
+      await user.keyboard("{Control>}w{/Control}");
+      const dialog = within(await screen.findByRole("dialog", { name: "Close my-api?" }));
+      expect(dialog.getByText(/^P13 is not finished/)).toBeTruthy();
+      // What the shortcut would do is covered.
+      await user.keyboard("{Control>}w{/Control}");
+      await user.click(dialog.getByRole("button", { name: "Keep it open" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(current()).toBe("my-api");
+      expect(running()).not.toBe("interrupted");
+
+      await user.click(cross("my-api"));
+      await user.click(await screen.findByRole("button", { name: "Stop and close" }));
+      await waitFor(() => expect(current()).toBe("storefront"));
+      await user.click(screen.getByRole("tab", { name: /Prompt/ }));
+      await user.click(screen.getByRole("button", { name: "Project: storefront" }));
+      await user.click(screen.getByRole("menuitemradio", { name: "my-api" }));
+      await waitFor(() => expect(running()).toBe("interrupted"));
+    });
+
+    test("a prompt of the terminal goes on, so there is nothing to ask", async () => {
+      const { user, controller } = await open("running");
+      await waitFor(() =>
+        expect(controller.store.get().project?.store.get().prompts[0]).toMatchObject({
+          source: "terminal",
+          status: "running",
+        }),
+      );
+      await user.click(cross("my-api"));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => expect(current()).toBe("storefront"));
+    });
+  });
+
   test("a folder that is not trusted is not opened nor remembered", async () => {
     const { user, controller, backend } = await open("empty");
     const start = vi.spyOn(backend, "startEngine");
@@ -254,6 +412,18 @@ describe("window", () => {
 
     act(() => backend.toggleMaximize());
     expect(button("Maximize")).toBeTruthy();
+  });
+
+  test("a new prompt starts from the keyboard, with no button for it in the title bar", async () => {
+    const { user, box } = await open();
+    expect(
+      within(screen.getByRole("banner")).queryByRole("button", { name: "New prompt" }),
+    ).toBeNull();
+    await user.keyboard("{Control>}2{/Control}");
+    expect(isSelected(/Graph/)).toBe(true);
+    await user.keyboard("{Control>}n{/Control}");
+    expect(isSelected(/Prompt/)).toBe(true);
+    expect(document.activeElement).toBe(box());
   });
 
   test("shortcuts change tabs and toggle the history", async () => {
