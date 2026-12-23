@@ -2,12 +2,13 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App.tsx";
 import { Controller, ControllerProvider } from "./app/controller.ts";
+import { protectPrototype } from "./lib/prototype.ts";
 import { createTauriBackend, isTauri } from "./lib/tauri.ts";
 import "./styles/index.css";
 
-// Untrusted data can never change what every object inherits. `freezePrototype` of Tauri would do it
-// before the libraries of the graph load, and they could not start.
-Object.freeze(Object.prototype);
+// `freezePrototype` of Tauri would do it before the libraries load, and without the way out that the
+// code editor needs. Neither the graph nor the editor could start.
+protectPrototype();
 
 async function createController(): Promise<Controller> {
   if (isTauri()) return new Controller(createTauriBackend(), localStorage);

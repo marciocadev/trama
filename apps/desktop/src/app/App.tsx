@@ -1,9 +1,11 @@
+import type { ReactNode } from "react";
+import { CodeTab } from "../features/code/CodeTab.tsx";
 import { UndoDialog } from "../features/detail/UndoDialog.tsx";
 import { GraphTab } from "../features/graph/GraphTab.tsx";
 import { PromptTab } from "../features/prompt/PromptTab.tsx";
 import { ThemePanel } from "../features/theme/ThemePanel.tsx";
 import { CloseDialog } from "./CloseDialog.tsx";
-import { useApp } from "./controller.ts";
+import { type Tab, useApp } from "./controller.ts";
 import { EditorDialog } from "./EditorDialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { HistoryPanel } from "./HistoryPanel.tsx";
@@ -15,16 +17,20 @@ import { TitleBar } from "./TitleBar.tsx";
 import { TrustDialog } from "./TrustDialog.tsx";
 import { useTheme } from "./theme.ts";
 
+const TABS: Record<Tab, () => ReactNode> = { prompt: PromptTab, graph: GraphTab, code: CodeTab };
+
 export function App() {
   const { tab, settings } = useApp();
   useShortcuts();
   useTheme();
+  const Shown = TABS[tab];
   return (
     <div className="flex h-full flex-col bg-(image:--frame-fill) px-[9px] pb-[9px]">
       <TitleBar />
       <div className="flex min-h-0 flex-1 flex-col bg-(image:--page-fill)">
         <NavigationBar />
-        <RecentPrompts />
+        {/* They open the graph, and the code needs the room. */}
+        {tab !== "code" && <RecentPrompts />}
         <div className="flex min-h-0 flex-1">
           {settings.historyOpen && <HistoryPanel />}
           <main
@@ -33,7 +39,7 @@ export function App() {
             aria-labelledby={`tab-${tab}`}
             className="relative min-w-0 flex-1"
           >
-            {tab === "prompt" ? <PromptTab /> : <GraphTab />}
+            <Shown />
           </main>
         </div>
       </div>

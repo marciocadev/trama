@@ -134,7 +134,7 @@ describe("layout", () => {
     expect(moved).not.toBe(first);
 
     await user.click(button("Approve"));
-    await screen.findByText(/Everything you approved is done/, undefined, { timeout: 3_000 });
+    await screen.findByText(/Everything you approved is done/);
     expect([place(/^S1/), place(/^S2/)]).toEqual([moved, second]);
     expect(new Controller(backend, storage).layoutOf("prompt-0012")).toMatchObject({
       "prompt-0012-plan-1-step-1": { x: expect.any(Number), y: expect.any(Number) },
@@ -190,7 +190,7 @@ describe("review", () => {
     expect(requests("plan.decide")).toEqual([]);
     await user.keyboard("{Control>}2{/Control}{Control>}{Enter}{/Control}");
     await waitFor(() => expect(requests("plan.decide")).toHaveLength(1));
-    await screen.findByText(/Everything you approved is done/, undefined, { timeout: 3_000 });
+    await screen.findByText(/Everything you approved is done/);
   });
 
   test("asking for changes sends the text, never approves, and brings another plan", async () => {

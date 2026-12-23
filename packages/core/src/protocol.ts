@@ -57,6 +57,8 @@ export const Request = z.discriminatedUnion("op", [
   z.object({ id, op: z.literal("undo.preview"), changeIds: z.array(z.string()).min(1) }),
   z.object({ id, op: z.literal("undo.apply"), changeIds: z.array(z.string()).min(1) }),
   z.object({ id, op: z.literal("files.search"), query: z.string() }),
+  z.object({ id, op: z.literal("files.list") }),
+  z.object({ id, op: z.literal("file.read"), file: z.string().min(1) }),
 ]);
 export type Request = z.infer<typeof Request>;
 export type Op = Request["op"];
@@ -206,6 +208,51 @@ export const ChangeContent = z.object({
 });
 export type ChangeContent = z.infer<typeof ChangeContent>;
 
+export const FileList = z.object({
+  files: z.array(z.string()),
+  /** Whether the project has more files than these. */
+  truncated: z.boolean(),
+});
+export type FileList = z.infer<typeof FileList>;
+
+export const FileReason = z.object({
+  promptId: z.string(),
+  promptNumber: z.number(),
+  /** Null when no step accounts for the change. */
+  step: z
+    .object({
+      id: z.string(),
+      ordinal: z.number(),
+      title: z.string(),
+      kind: StepKind,
+      /** The part of the prompt that asked for it. */
+      quote: z.string().nullable(),
+      reason: z.string().nullable(),
+    })
+    .nullable(),
+  /** How many lines of the file are from it. Null when the text of its changes was not kept. */
+  lines: z.number().nullable(),
+  /** When it last changed the file. */
+  changedAt: z.number(),
+});
+export type FileReason = z.infer<typeof FileReason>;
+
+/** The text of a file as it is on disk. Both are null when there is no file. */
+export const FileText = z.object({
+  text: z.string().nullable(),
+  /** Why the text is not here. */
+  skippedReason: SkippedReason.nullable(),
+  /** What changed the file and was not undone, newest first. */
+  reasons: z.array(FileReason),
+  /**
+   * Who wrote each line, from 1, in order. `reason` is a position in `reasons`, or null when the
+   * line changed after the first recorded change and none of them wrote it. Trama does not know
+   * about the lines that are in no block.
+   */
+  blocks: z.array(z.object({ first: z.number(), last: z.number(), reason: z.number().nullable() })),
+});
+export type FileText = z.infer<typeof FileText>;
+
 export const UndoFile = z.object({
   file: z.string(),
   /**
@@ -265,6 +312,8 @@ export const RESPONSE_DATA = {
   "undo.preview": UndoPlan,
   "undo.apply": Done,
   "files.search": z.object({ files: z.array(z.string()) }),
+  "files.list": FileList,
+  "file.read": FileText,
 } as const satisfies Record<Op, z.ZodType>;
 export type ResponseData<O extends Op> = z.infer<(typeof RESPONSE_DATA)[O]>;
 

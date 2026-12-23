@@ -1,11 +1,13 @@
 import type { ChangeContent, ChangeView, PromptGraph } from "@trama/core/protocol";
-import { Check, ChevronLeft, ChevronRight, SquarePen, Undo2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, CodeXml, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { isActive, useApp, useController } from "../../app/controller.ts";
+import { OpenInEditor } from "../../app/OpenInEditor.tsx";
 import { problemOf } from "../../app/project.ts";
 import { OUTSIDE_NODE } from "../../app/view.ts";
 import { IconButton, Pill } from "../../ui/Button.tsx";
 import { Lines } from "../../ui/Lines.tsx";
+import { Note } from "../../ui/Note.tsx";
 import { Diff } from "./Diff.tsx";
 import { revealHidden } from "./diff.ts";
 import { groupByFile, undoable } from "./files.ts";
@@ -65,10 +67,19 @@ export function DiffView({
         </h2>
         <span className="shrink-0 px-2 text-small">{lines && <Lines {...lines} />}</span>
         <span className="flex-1" />
+        <Pill
+          title="Read the file in the Code tab"
+          className="shrink-0"
+          onClick={() => void controller.readChanged(file, changes.at(-1)?.id ?? "")}
+        >
+          <CodeXml size={14} aria-hidden="true" />
+          <span className="@max-[720px]:sr-only">Code</span>
+        </Pill>
         <OpenInEditor
-          key={`${file} ${left.length}`}
+          key={file}
           file={file}
-          changeId={changes.at(-1)?.id ?? ""}
+          version={`${changes.at(-1)?.id} ${left.length}`}
+          target={() => ({ file, changeId: changes.at(-1)?.id ?? "" })}
         />
         {left.length > 0 && (
           <Pill
@@ -96,6 +107,7 @@ export function DiffView({
         ) : (
           <Pill
             aria-pressed={reviewed}
+            title={reviewed ? "Reviewed" : "Mark as reviewed"}
             className="shrink-0"
             onClick={() =>
               void controller.review(
@@ -104,8 +116,14 @@ export function DiffView({
               )
             }
           >
-            {reviewed && <Check size={14} aria-hidden="true" className="text-done" />}
-            {reviewed ? "Reviewed" : "Mark as reviewed"}
+            <Check
+              size={14}
+              aria-hidden="true"
+              className={reviewed ? "text-done" : "hidden @max-[600px]:block"}
+            />
+            <span className="@max-[600px]:sr-only">
+              {reviewed ? "Reviewed" : "Mark as reviewed"}
+            </span>
           </Pill>
         )}
         <IconButton
@@ -147,41 +165,6 @@ export function DiffView({
 }
 
 /** The last change has the line numbers of the file as it is now. */
-function OpenInEditor({ file, changeId }: { file: string; changeId: string }) {
-  const controller = useController();
-  const project = useApp((state) => state.project);
-  const editor = useApp((state) => state.settings.editor);
-  const [problem, setProblem] = useState<string | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new change may have deleted the file
-  useEffect(() => {
-    if (!project) return;
-    let current = true;
-    const check = () =>
-      controller.backend.checkFile(project.root, file).then(
-        () => current && setProblem(null),
-        (reason: unknown) => current && setProblem(problemOf(reason).message),
-      );
-    void check();
-    // The user may delete the file, or bring it back, in another window.
-    window.addEventListener("focus", check);
-    return () => {
-      current = false;
-      window.removeEventListener("focus", check);
-    };
-  }, [controller, project, file, changeId]);
-  return (
-    <Pill
-      disabled={problem !== null}
-      title={problem ?? `Open in ${editor?.name ?? "editor"}`}
-      className="shrink-0"
-      onClick={() => void controller.openInEditor({ file, changeId })}
-    >
-      <SquarePen size={14} aria-hidden="true" />
-      <span className="@max-[600px]:sr-only">Open in editor</span>
-    </Pill>
-  );
-}
-
 function Change({ change }: { change: ChangeView }) {
   const project = useApp((state) => state.project);
   const [content, setContent] = useState<ChangeContent | null>(null);
@@ -212,8 +195,4 @@ function Change({ change }: { change: ChangeView }) {
       </pre>
     </>
   );
-}
-
-function Note({ children }: { children: string }) {
-  return <p className="px-[18px] py-4 text-ink-3">{children}</p>;
 }

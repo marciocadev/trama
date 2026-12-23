@@ -1,6 +1,9 @@
+import { authorsOf, type Version } from "@trama/core/authors";
 import type {
   ChangeContent,
   Event,
+  FileReason,
+  FileText,
   Graph,
   PermissionView,
   ProjectView,
@@ -11,6 +14,7 @@ import type {
 } from "@trama/core/protocol";
 import { isActive } from "../app/controller.ts";
 import { groupByFile, isUndone } from "../features/detail/files.ts";
+import { applyPatch, CODE, withOwnLine } from "./code.ts";
 import { FILES, PAST_PROMPTS } from "./data.ts";
 import {
   LOGIN_PLAN,
@@ -110,7 +114,64 @@ export class DemoProject {
 
   search(query: string) {
     const wanted = query.toLowerCase();
-    return { files: FILES.filter((file) => file.toLowerCase().includes(wanted)) };
+    return { files: this.files().filter((file) => file.toLowerCase().includes(wanted)) };
+  }
+
+  /** The files of the project with what its prompts created. */
+  files(): string[] {
+    const created = this.#prompts.flatMap(({ changes }) =>
+      changes.filter(({ undone, skippedReason }) => !undone && skippedReason !== "imported"),
+    );
+    return [...new Set([...FILES, ...created.map(({ file }) => file)])].sort();
+  }
+
+  read(file: string): FileText {
+    const changes = this.#prompts.flatMap((prompt) =>
+      prompt.changes
+        .filter((change) => change.file === file && !change.undone)
+        .map((change) => ({ prompt, change, by: change.stepId ?? prompt.id })),
+    );
+    let text = CODE[file] ?? "";
+    const versions = changes.map(({ change, by }): Version => {
+      const patch = this.#contents.get(change.id)?.patch ?? null;
+      if (patch === null) return { by, before: null, after: null };
+      const before = text;
+      text = applyPatch(text, patch);
+      return { by, before, after: text };
+    });
+    text = withOwnLine(file, text);
+
+    const skippedReason = changes.at(-1)?.change.skippedReason ?? null;
+    const settled = !this.#prompts.some(({ status }) => isActive(status));
+    const found = skippedReason ? [] : (authorsOf(versions, text, { settled }) ?? []);
+    const authors = [...new Set(changes.toReversed().map(({ by }) => by))];
+    return {
+      text: skippedReason ? null : text,
+      skippedReason,
+      reasons: authors.flatMap((author): FileReason[] => {
+        const last = changes.findLast(({ by }) => by === author);
+        if (!last) return [];
+        const step = last.prompt.steps.find(({ id }) => id === author);
+        const { start, end } = step?.quote ?? {};
+        const own = found.filter(({ by }) => by === author);
+        return [
+          {
+            promptId: last.prompt.id,
+            promptNumber: last.prompt.number,
+            step: step
+              ? { ...step, quote: end === undefined ? null : last.prompt.text.slice(start, end) }
+              : null,
+            lines: skippedReason ? null : own.reduce((sum, b) => sum + b.last - b.first + 1, 0),
+            changedAt: last.change.createdAt,
+          },
+        ];
+      }),
+      blocks: found.map(({ first, last, by }) => ({
+        first,
+        last,
+        reason: by === null ? null : authors.indexOf(by),
+      })),
+    };
   }
 
   submit(text: string, resume?: string) {

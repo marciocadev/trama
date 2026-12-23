@@ -5,7 +5,9 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
+  unlinkSync,
 } from "node:fs";
 import { basename, delimiter, dirname, join } from "node:path";
 import { openProjectDb, recordPrompt } from "@trama/core";
@@ -99,6 +101,17 @@ describe.concurrent("a prompt", () => {
       ["src/route.txt", done.steps[1]?.id, 1],
     ]);
     expect(existsSync(join(root, "docs"))).toBe(false);
+    expect(await app.request("file.read", { file: "src/route.txt" })).toMatchObject({
+      text: "route\n",
+      reasons: [{ promptId, promptNumber: 1, step: { id: done.steps[1]?.id }, lines: 1 }],
+      blocks: [{ first: 1, last: 1, reason: 0 }],
+    });
+    rmSync(join(root, "src/model.txt"));
+    expect(await app.request("file.read", { file: "src/model.txt" })).toMatchObject({
+      text: null,
+      skippedReason: null,
+      reasons: [{ step: { id: done.steps[0]?.id }, lines: 0 }],
+    });
 
     const content = await app.request("change.content", { changeId: done.changes[0]?.id ?? "" });
     expect(content).toMatchObject({ before: null, after: "model\n" });
@@ -540,6 +553,91 @@ describe.concurrent("project", () => {
     expect(await search("FILES")).toEqual(["src/search-files.ts", "src/files/index.ts"]);
     expect(await search("srchfl")).toEqual(["src/search-files.ts"]);
     expect(await search("config.json")).toEqual([]);
+  });
+
+  test("lists the files, without what git ignores or was deleted", async ({ open }) => {
+    const { root, app } = await open();
+    writeFile(root, ".gitignore", "ignored/\n");
+    writeFile(root, "src/index.ts", "x");
+    writeFile(root, "src/gone.ts", "x");
+    git(root, "add", ".");
+    unlinkSync(join(root, "src/gone.ts"));
+    writeFile(root, "ignored/build.js", "x");
+    writeFile(root, "olá mundo/notas.md", "x");
+    // Git does not look into a repository inside another one.
+    mkdirSync(join(root, "vendor"));
+    git(join(root, "vendor"), "init", "--quiet");
+    writeFile(root, "vendor/code.c", "x");
+
+    const { files, truncated } = await app.request("files.list", {});
+    expect(files.toSorted()).toEqual([".gitignore", "olá mundo/notas.md", "src/index.ts"]);
+    expect(truncated).toBe(false);
+  });
+
+  test("lists and reads the files of a folder without git, before Trama is on", async ({
+    start,
+    onTestFinished,
+  }) => {
+    const root = createFolder(onTestFinished);
+    const app = start(root);
+    writeFile(root, "src/index.ts", "const a = 1;\r\n");
+    writeFile(root, "node_modules/library/index.js", "x");
+    const { files } = await app.request("files.list", {});
+    expect(files).toEqual(["src/index.ts"]);
+    const read = await app.request("file.read", { file: "src/index.ts" });
+    expect(read).toEqual({
+      text: "const a = 1;\r\n",
+      skippedReason: null,
+      reasons: [],
+      blocks: [],
+    });
+  });
+
+  test("says why the text of a file is not there", async ({ open }) => {
+    const { root, app } = await open();
+    writeFile(root, ".env.example", "KEY=secret");
+    writeFile(root, "logo.png", "\0PNG");
+    writeFile(root, "large.txt", "x".repeat(2 * 1024 * 1024 + 1));
+    const reasonOf = async (file: string) => {
+      const { text, skippedReason } = await app.request("file.read", { file });
+      expect(text).toBeNull();
+      return skippedReason;
+    };
+    expect(await reasonOf(".env.example")).toBe("sensitive");
+    expect(await reasonOf("logo.png")).toBe("binary");
+    expect(await reasonOf("large.txt")).toBe("too_large");
+    expect(await reasonOf("src/nothing.ts")).toBeNull();
+  });
+
+  test("reads nothing outside the project", async ({ open, onTestFinished }) => {
+    const { root, app } = await open();
+    const outside = `${root}-outside`;
+    mkdirSync(outside);
+    onTestFinished(() => rmSync(outside, { recursive: true }));
+    writeFile(outside, "private.txt", "private");
+    writeFile(root, "src/index.ts", "x");
+    // Unlike a link, it needs no permission on Windows.
+    symlinkSync(outside, join(root, "door"), "junction");
+
+    const refused = [
+      `../${basename(outside)}/private.txt`,
+      join(outside, "private.txt"),
+      "src/../../../etc/passwd",
+      "door/private.txt",
+      ".trama/config.json",
+      "src/../.TRAMA/local/trama.db",
+      "src",
+      ".",
+    ];
+    for (const file of refused) {
+      await expect(app.request("file.read", { file }), file).rejects.toMatchObject({
+        code: "rule",
+      });
+    }
+    // Where a link leads is part of the project. What is there is not.
+    const link = await app.request("file.read", { file: "door" });
+    expect(link.text).toMatch(/^link to /);
+    expect(link.text).not.toContain("private\n");
   });
 
   test("refuses messages that are not in the protocol", async ({ open }) => {

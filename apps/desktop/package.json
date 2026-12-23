@@ -1,6 +1,6 @@
 {
   "name": "@trama/desktop",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -19,6 +19,7 @@
     "@trama/core": "workspace:*",
     "@xyflow/react": "~13.1.0",
     "lucide-react": "~1.94.0",
+    "monaco-editor": "~0.58.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",

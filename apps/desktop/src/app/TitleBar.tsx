@@ -1,4 +1,5 @@
 import {
+  CodeXml,
   Ellipsis,
   FolderOpen,
   History,
@@ -9,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { OpenProject } from "../lib/settings.ts";
 import { classes } from "../ui/classes.ts";
 import { Menu } from "../ui/Menu.tsx";
@@ -255,6 +257,7 @@ function PinnedProjects() {
 const TABS: { id: Tab; label: string; Icon: LucideIcon }[] = [
   { id: "prompt", label: "Prompt", Icon: PencilLine },
   { id: "graph", label: "Graph", Icon: Workflow },
+  { id: "code", label: "Code", Icon: CodeXml },
 ];
 
 function Tabs() {
@@ -265,8 +268,11 @@ function Tabs() {
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    const other = tab === "prompt" ? "graph" : "prompt";
-    controller.setTab(other);
+    // After the last one comes the first.
+    const next = TABS.findIndex(({ id }) => id === tab) + (event.key === "ArrowRight" ? 1 : -1);
+    const other = TABS.at(next % TABS.length)?.id ?? tab;
+    // The box of the Prompt tab takes the focus when it appears, and here the focus is on the tabs.
+    flushSync(() => controller.setTab(other));
     document.getElementById(`tab-${other}`)?.focus();
   };
 
@@ -284,7 +290,7 @@ function Tabs() {
           title={`${label} (${shortcut(String(index + 1))})`}
           onClick={() => controller.setTab(id)}
           className={classes(
-            "flex h-[39px] w-[200px] min-w-24 shrink items-center gap-2 rounded-t-tab px-3 text-left -outline-offset-2",
+            "flex h-[39px] w-[180px] min-w-24 shrink items-center gap-2 rounded-t-tab px-3 text-left -outline-offset-2",
             tab === id
               ? "tab-feet bg-page-a bg-(image:--tab-fill) text-ink"
               : "text-ink-2 hover:bg-tab-hover",

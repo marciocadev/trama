@@ -21,12 +21,17 @@ function install(manifest: object, files: Record<string, string>): string {
 const EXAMPLE = { name: "example", version: "1.2.3", license: "MIT" };
 
 test("a bundled file leads to the license of its package", () => {
-  const file = install(EXAMPLE, { "LICENSE.md": "Copyright Ana", NOTICE: "Thanks", "a.md": "No" });
+  const file = install(EXAMPLE, {
+    "LICENSE.md": "Copyright Ana",
+    NOTICE: "Thanks",
+    "ThirdPartyNotices.txt": "Copyright Bia",
+    "a.md": "No",
+  });
   expect(npmPackages([file, `\0${file}?commonjs-module`, "/project/src/main.ts"])).toEqual([
     {
       ...EXAMPLE,
       url: "https://www.npmjs.com/package/example/v/1.2.3",
-      texts: ["Copyright Ana", "Thanks"],
+      texts: ["Copyright Ana", "Thanks", "Copyright Bia"],
     },
   ]);
 });

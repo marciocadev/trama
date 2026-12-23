@@ -40,6 +40,12 @@ import { isInScope, matches } from "./scope.ts";
 const MAX_FILES_WITH_TEXT = 200;
 const MAX_TEXT_LENGTH = 16 * 1024 * 1024;
 
+/**
+ * The session of an undo. It is recorded as one more change of the file, without a prompt, because
+ * the next change has to start from the text that it left.
+ */
+export const UNDO_SESSION = "undo";
+
 const SnapshotState = z.object({
   /** `file`: only the listed files matter. `git`: any file that git sees may have changed. */
   kind: z.enum(["file", "git"]),
@@ -342,6 +348,12 @@ export function insertContents(db: Db, id: string, before: FileState, after: Fil
     skippedReason(before, after),
   );
 }
+
+/** A text as `change_contents` has it. */
+export const StoredText = z
+  .instanceof(Uint8Array)
+  .nullable()
+  .transform((blob) => (blob ? inflateSync(blob).toString("utf8") : null));
 
 function storedText(state: FileState): Uint8Array | null {
   return state.kind === "text" ? deflateSync(state.text) : null;

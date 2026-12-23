@@ -1,8 +1,9 @@
 import type { PromptGraph } from "@trama/core/protocol";
-import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useApp, useController, useProject, useView } from "../../app/controller.ts";
 import { PROMPT_NODE } from "../../app/view.ts";
 import { Pill } from "../../ui/Button.tsx";
+import { Centered, Loading } from "../../ui/Centered.tsx";
 import { DetailPanel } from "../detail/DetailPanel.tsx";
 import { DiffView } from "../detail/DiffView.tsx";
 import { PermissionCard } from "../detail/PermissionCard.tsx";
@@ -44,24 +45,6 @@ export function GraphTab() {
       <Pill className="mt-4" onClick={controller.newPrompt}>
         New prompt
       </Pill>
-    </Centered>
-  );
-}
-
-function Centered({ children }: { children: ReactNode }) {
-  return (
-    <div className="absolute inset-0 flex flex-col items-center justify-center p-6 pb-24">
-      {children}
-    </div>
-  );
-}
-
-function Loading() {
-  return (
-    <Centered>
-      <p role="status" className="animate-breathe text-ink-3">
-        Loading…
-      </p>
     </Centered>
   );
 }

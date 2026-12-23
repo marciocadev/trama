@@ -1,11 +1,12 @@
 {
   "name": "@trama/core",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "license": "MIT",
   "exports": {
     ".": "./src/index.ts",
+    "./authors": "./src/authors.ts",
     "./decisions": "./src/decisions.ts",
     "./protocol": "./src/protocol.ts",
     "./client": "./src/client.ts"

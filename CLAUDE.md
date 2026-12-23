@@ -6,6 +6,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 
 - `packages/core`: schema, database and rules. Source TypeScript, imported without a build.
   - `@trama/core/decisions` holds the user's decisions, and `undo.ts` behind it. Only the app side may import it.
+  - `authors.ts` tells who wrote each line of a file. It has no Node imports, because the demonstration uses it.
   - `history.ts` writes and reads `.trama/history`. What it imports never authorises an edit.
 - `packages/plugin-src`: sources of the MCP server (`mcp.ts`) and of the hooks (`hook.ts`).
 - `plugin`: the published plugin. `plugin/dist` is generated and committed.
@@ -19,6 +20,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - `apps/desktop`: the window. `src` is React, `src-tauri` is Rust.
   - `src/app/controller.ts` has every action of the user; components call it and follow its store.
   - `src/features/graph` draws the graph, `plan` approves it, `detail` shows steps, diffs and permissions.
+  - `src/features/code` shows the files, their code and which step wrote each line. Only its `monaco.ts` knows Monaco, and loads with the tab.
   - `src-tauri/src/wsl.rs` starts the engine inside WSL, and `login.sh` finds the user's `PATH`.
   - `src/lib/editors.ts` knows how each editor opens a file, and `src-tauri/src/editor.rs` starts it.
   - `src/lib/theme.ts` turns the theme of the user into tokens, and `src/features/theme` edits it.

@@ -1,7 +1,6 @@
 /** What the interface shows, read from the database. */
-import { inflateSync } from "node:zlib";
 import { z } from "zod";
-import { previewEdit } from "./changes.ts";
+import { previewEdit, StoredText } from "./changes.ts";
 import type { Db } from "./db.ts";
 import { Failure, Operation, RuleError, SkippedReason } from "./model.ts";
 import {
@@ -64,15 +63,10 @@ const PermissionRow = z
     createdAt: row.created_at,
   }));
 
-const Blob = z
-  .instanceof(Uint8Array)
-  .nullable()
-  .transform((blob) => (blob ? inflateSync(blob).toString("utf8") : null));
-
 const ContentRow = z.object({
   patch: z.string().nullable(),
-  before: Blob,
-  after: Blob,
+  before: StoredText,
+  after: StoredText,
   skipped_reason: SkippedReason.nullable(),
 });
 
