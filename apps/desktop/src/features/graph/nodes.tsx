@@ -1,5 +1,5 @@
 import { Handle, type Node, type NodeProps, type NodeTypes, Position } from "@xyflow/react";
-import { TriangleAlert } from "lucide-react";
+import { MessageSquareText, TriangleAlert } from "lucide-react";
 import { memo, type ReactNode } from "react";
 import { isActive, useApp, useController, useProject } from "../../app/controller.ts";
 import { OUTSIDE_NODE, PROMPT_NODE } from "../../app/view.ts";
@@ -84,6 +84,9 @@ const StepNode = memo(({ id, data }: NodeProps<Node<StepData>>) => {
   const controller = useController();
   const open = useIsOpen(promptId, id);
   const highlighted = useIsHighlighted(id);
+  const noted = useApp(
+    ({ views }) => included !== null && Boolean(views[promptId]?.notes[id]?.trim()),
+  );
   const running = state === "running";
   const left = included === false || state === "skipped";
   return (
@@ -119,6 +122,12 @@ const StepNode = memo(({ id, data }: NodeProps<Node<StepData>>) => {
         >
           <span className="flex items-center justify-between gap-2">
             <StateLabel look={included === false ? lookOf("skipped") : lookOf(state)} />
+            {noted && (
+              <span className="flex shrink-0 items-center gap-1 text-ink-2">
+                <MessageSquareText size={12} aria-hidden="true" />
+                Your note
+              </span>
+            )}
             {outOfScope && (
               <span className="flex shrink-0 items-center gap-1 text-alert">
                 <TriangleAlert size={12} aria-hidden="true" />

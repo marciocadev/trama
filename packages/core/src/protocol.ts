@@ -89,13 +89,52 @@ export const PromptSummary = z.object({
 });
 export type PromptSummary = z.infer<typeof PromptSummary>;
 
+/** What the user asked to change in a plan. */
+export const Asked = z.object({
+  /** About the whole plan. Empty when only steps have notes. */
+  feedback: z.string(),
+  notes: z.array(
+    z.object({
+      /** The step that the user read. */
+      ordinal: z.number(),
+      title: z.string(),
+      text: z.string(),
+      /** Where it is in the plan on screen. Null when no step there is certainly the same one. */
+      stepId: z.string().nullable(),
+    }),
+  ),
+});
+export type Asked = z.infer<typeof Asked>;
+
+const PlanChange = z.object({
+  id: z.string(),
+  /** Null when it is not certain. */
+  change: z.enum(["new", "changed", "same"]).nullable(),
+  /** What is different in a step that changed. */
+  parts: z.array(z.enum(["title", "description", "kind", "scope", "criteria", "dependencies"])),
+});
+export type PlanChange = z.infer<typeof PlanChange>;
+
+/** A plan next to the one before it, which the user sent back. */
+export const Revised = z.object({
+  asked: Asked,
+  steps: z.array(PlanChange),
+  /** Steps that are not in this plan any more. */
+  gone: z.array(z.object({ ordinal: z.number(), title: z.string() })),
+});
+export type Revised = z.infer<typeof Revised>;
+
 export const PlanView = z.object({
   id: z.string(),
   revision: z.number(),
   summary: z.string(),
   status: PlanStatus,
-  feedback: z.string().nullable(),
+  /** Null unless the user sent the plan back. */
+  asked: Asked.nullable(),
+  /** Null unless the plan is the answer to one that the user sent back. */
+  revised: Revised.nullable(),
 });
+export type PlanView = z.infer<typeof PlanView>;
 
 export const StepView = z.object({
   id: z.string(),

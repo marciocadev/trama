@@ -2,7 +2,7 @@ import type { PromptGraph, UndoPlan } from "@trama/core/protocol";
 import { createContext, use } from "react";
 import { foldersOf } from "../features/code/tree.ts";
 import { firstChangedLine } from "../features/detail/diff.ts";
-import { approvalOf, stepsToReview, toggleStep } from "../features/plan/review.ts";
+import { approvalOf, notesOf, stepsToReview, toggleStep } from "../features/plan/review.ts";
 import type { Backend } from "../lib/backend.ts";
 import type { Editor } from "../lib/editors.ts";
 import {
@@ -364,8 +364,20 @@ export class Controller {
     });
   };
 
-  /** Approves what is checked in the prompt on screen. Does nothing when no plan waits there. */
-  readonly approve = (): Promise<void> =>
+  readonly setNote = (promptId: string, stepId: string, text: string): void =>
+    this.changeView(promptId, {
+      notes: { ...this.viewOf(promptId).notes, [stepId]: text },
+      leavingNotes: false,
+    });
+
+  /**
+   * Approves what is checked in the prompt on screen. Does nothing when no plan waits there. With
+   * notes that Claude did not read, it asks what to do with them first.
+   */
+  readonly approve = (): Promise<void> => this.#approve(false);
+  readonly approveWithoutNotes = (): Promise<void> => this.#approve(true);
+
+  readonly #approve = (withoutNotes: boolean): Promise<void> =>
     this.#attempt(async () => {
       const { tab, scope, project } = this.store.get();
       const prompt = this.#graph(project?.store.get().selectedId ?? "");
@@ -375,6 +387,10 @@ export class Controller {
       const plan = prompt.plans.at(-1);
       // Someone who is asking for changes does not want to approve, whatever has the focus.
       if (!plan || !possible || view.feedback !== null || this.#approving) return;
+      if (!withoutNotes && notesOf(prompt, view).length > 0) {
+        this.changeView(prompt.id, { leavingNotes: true });
+        return;
+      }
       this.#approving = true;
       try {
         await project.decide(plan.id, { kind: "approve", stepIds, droppedCriteria });
@@ -385,10 +401,12 @@ export class Controller {
 
   readonly requestChanges = (prompt: PromptGraph): Promise<void> =>
     this.#attempt(async () => {
-      const feedback = this.viewOf(prompt.id).feedback?.trim();
+      const view = this.viewOf(prompt.id);
+      const feedback = view.feedback?.trim() ?? "";
+      const notes = notesOf(prompt, view).map(({ step, text }) => ({ stepId: step.id, text }));
       const plan = prompt.plans.at(-1);
-      if (!feedback || !plan) return;
-      await this.store.get().project?.decide(plan.id, { kind: "request_changes", feedback });
+      if ((!feedback && notes.length === 0) || !plan) return;
+      await this.store.get().project?.decide(plan.id, { kind: "request_changes", feedback, notes });
       this.changeView(prompt.id, NEW_VIEW);
     });
 

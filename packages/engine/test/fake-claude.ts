@@ -234,6 +234,19 @@ const SCENARIOS: Record<string, (prompt: string) => Promise<string>> = {
     return say(`${plan.status}, then ${revised.status}`);
   },
 
+  /** Revises one step of three, takes one out and adds another. */
+  notes: async () => {
+    const model = { ref: "model" };
+    const route = { ref: "route", depends_on: ["model"] };
+    const plan = await propose([model, route, { ref: "docs" }]);
+    const revised = await propose([
+      model,
+      { ...route, description: plan.feedback ?? "" },
+      { ref: "tests" },
+    ]);
+    return say(`${plan.status}, then ${revised.status}`);
+  },
+
   /** Asks for permission twice: a command, and an edit outside the scope. */
   permissions: async () => {
     const plan = await propose([{ ref: "docs", scope: ["docs/**"] }]);

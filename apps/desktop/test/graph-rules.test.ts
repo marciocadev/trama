@@ -1,4 +1,4 @@
-import type { StepView } from "@trama/core/protocol";
+import type { PromptGraph, StepView } from "@trama/core/protocol";
 import { describe, expect, test } from "vitest";
 import { NEW_VIEW } from "../src/app/view.ts";
 import { LOGIN_PLAN, largePlan, toSteps } from "../src/demo/plans.ts";
@@ -12,7 +12,8 @@ import {
   viewOf,
 } from "../src/features/graph/layout.ts";
 import { segmentPrompt } from "../src/features/graph/quotes.ts";
-import { approvalOf, leftOut, toggleStep } from "../src/features/plan/review.ts";
+import { stateOf } from "../src/features/graph/stepState.ts";
+import { approvalOf, leftOut, notesOf, toggleStep } from "../src/features/plan/review.ts";
 import type { Positions } from "../src/lib/settings.ts";
 
 /** Steps named after their dependencies: `{ b: ["a"] }` is a step b that depends on a. */
@@ -30,6 +31,35 @@ function steps(graph: Record<string, string[]>, change: Partial<StepView> = {}):
   }));
 }
 
+/** A prompt whose plan waits for the user. */
+const inReview = (list: StepView[]): PromptGraph => ({
+  id: "prompt",
+  number: 1,
+  text: "",
+  status: "awaiting_approval",
+  source: "app",
+  createdAt: 0,
+  sessionId: "",
+  resumable: true,
+  imported: false,
+  answer: null,
+  failure: null,
+  finishedAt: null,
+  plans: [
+    {
+      id: "plan",
+      revision: 1,
+      summary: "",
+      status: "pending",
+      asked: null,
+      revised: null,
+    },
+  ],
+  steps: list,
+  changes: [],
+  permissions: [],
+});
+
 describe("choosing steps", () => {
   const chain = steps({ a: [], b: ["a"], c: ["b"], d: [] });
 
@@ -45,28 +75,9 @@ describe("choosing steps", () => {
     expect([...leftOut(chain, toggleStep(chain, both, "b"))]).toEqual(["c"]);
   });
 
-  const prompt = (list: StepView[]) => ({
-    id: "prompt",
-    number: 1,
-    text: "",
-    status: "awaiting_approval" as const,
-    source: "app" as const,
-    createdAt: 0,
-    sessionId: "",
-    resumable: true,
-    imported: false,
-    answer: null,
-    failure: null,
-    finishedAt: null,
-    plans: [{ id: "plan", revision: 1, summary: "", status: "pending" as const, feedback: null }],
-    steps: list,
-    changes: [],
-    permissions: [],
-  });
-
   test("the approval has what stayed, and says what left on its own", () => {
     const view = { ...NEW_VIEW, skipped: ["b"], dropped: ["a-criterion", "b-criterion"] };
-    expect(approvalOf(prompt(chain), view)).toMatchObject({
+    expect(approvalOf(inReview(chain), view)).toMatchObject({
       stepIds: ["a", "d"],
       // The criterion of a step that left is not sent: the engine would refuse it.
       droppedCriteria: ["a-criterion"],
@@ -77,7 +88,42 @@ describe("choosing steps", () => {
 
   test("a plan with only constraints cannot be approved", () => {
     const list = [...steps({ a: [] }), ...steps({ b: [] }, { kind: "constraint" })];
-    expect(approvalOf(prompt(list), { ...NEW_VIEW, skipped: ["a"] }).possible).toBe(false);
+    expect(approvalOf(inReview(list), { ...NEW_VIEW, skipped: ["a"] }).possible).toBe(false);
+  });
+});
+
+describe("notes and revised plans", () => {
+  const list = steps({ a: [], b: [], c: [], d: [] });
+  const revised = {
+    asked: { feedback: "", notes: [] },
+    steps: [
+      { id: "a", change: "new" as const, parts: [] },
+      { id: "b", change: "changed" as const, parts: ["title" as const] },
+      { id: "c", change: "same" as const, parts: [] },
+      { id: "d", change: null, parts: [] },
+    ],
+    gone: [],
+  };
+  const [plan] = inReview(list).plans;
+  if (!plan) throw new Error("There is no plan");
+  const statesOf = (prompt: PromptGraph) => list.map((step) => stateOf(step, prompt));
+
+  test("only text counts as a note, and only on a step under review", () => {
+    const notes = { c: " Third ", a: "First", b: " \n", other: "Of another plan" };
+    const found = notesOf(inReview(list), { ...NEW_VIEW, notes });
+    expect(found.map(({ step, text }) => [step.id, text])).toEqual([
+      ["a", "First"],
+      ["c", "Third"],
+    ]);
+    const over = { ...inReview(list), status: "running" as const };
+    expect(notesOf(over, { ...NEW_VIEW, notes })).toEqual([]);
+  });
+
+  test("a step says how it is next to the plan before, only while the plan waits", () => {
+    const prompt = { ...inReview(list), plans: [{ ...plan, revised }] };
+    expect(statesOf(prompt)).toEqual(["added", "changed", "kept", "proposed"]);
+    expect(statesOf(inReview(list))).toEqual(list.map(() => "proposed"));
+    expect(statesOf({ ...prompt, status: "interrupted" })).toEqual(list.map(() => "undecided"));
   });
 });
 

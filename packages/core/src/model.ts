@@ -90,7 +90,14 @@ export const Decision = z.discriminatedUnion("kind", [
     stepIds: z.array(z.string()),
     droppedCriteria: z.array(z.string()),
   }),
-  z.object({ kind: z.literal("request_changes"), feedback: z.string().trim().min(1) }),
+  z
+    .object({
+      kind: z.literal("request_changes"),
+      /** About the whole plan. */
+      feedback: z.string().trim(),
+      notes: z.array(z.object({ stepId: z.string(), text: z.string().trim().min(1) })),
+    })
+    .refine(({ feedback, notes }) => feedback !== "" || notes.length > 0, "Say what should change"),
   z.object({ kind: z.literal("reject") }),
 ]);
 export type Decision = z.infer<typeof Decision>;

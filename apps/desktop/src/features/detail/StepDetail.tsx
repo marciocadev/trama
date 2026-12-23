@@ -5,6 +5,7 @@ import { classes } from "../../ui/classes.ts";
 import { StateLabel } from "../../ui/Status.tsx";
 import { KINDS } from "../graph/kinds.ts";
 import { lookOf, stateOf } from "../graph/stepState.ts";
+import { NoteBox } from "../plan/NoteBox.tsx";
 import { leftOut, stepsToReview } from "../plan/review.ts";
 import { Panel, Section } from "./DetailPanel.tsx";
 import { FileList } from "./FileList.tsx";
@@ -42,6 +43,8 @@ export function StepDetail({ prompt, step }: { prompt: PromptGraph; step: StepVi
       {step.description && (
         <p className="break-words whitespace-pre-wrap text-ink-2 select-text">{step.description}</p>
       )}
+      <LastRequest prompt={prompt} step={step} />
+      {canChoose && <NoteBox promptId={prompt.id} stepId={step.id} />}
       <Section title={step.kind === "inferred" ? "Why Claude added it" : "In your prompt"}>
         <Origin prompt={prompt} step={step} tone={kind.line} />
       </Section>
@@ -77,6 +80,35 @@ export function StepDetail({ prompt, step }: { prompt: PromptGraph; step: StepVi
         </Section>
       )}
     </Panel>
+  );
+}
+
+/** The note that the user wrote on this step in the plan before, and what became of it. */
+function LastRequest({ prompt, step }: { prompt: PromptGraph; step: StepView }) {
+  const plan = prompt.plans.find(({ id }) => id === step.planId);
+  const notes = (plan?.asked ?? plan?.revised?.asked)?.notes.filter(
+    ({ stepId }) => stepId === step.id,
+  );
+  const change = plan?.revised?.steps.find(({ id }) => id === step.id);
+  const parts = change?.parts ?? [];
+  const hasNote = notes !== undefined && notes.length > 0;
+  if (!hasNote && parts.length === 0) return null;
+  return (
+    <Section title={hasNote ? "You asked for" : "Since the last plan"}>
+      {notes?.map(({ text }) => (
+        <p key={text} className="break-words whitespace-pre-wrap text-ink-2 select-text">
+          {text}
+        </p>
+      ))}
+      {parts.length > 0 && (
+        <p className={hasNote ? "mt-1 text-small text-ink-3" : "text-ink-2"}>
+          Changed: {new Intl.ListFormat("en").format(parts)}
+        </p>
+      )}
+      {hasNote && change?.change === "same" && (
+        <p className="mt-1 text-small text-inferred">Claude left this step as it was.</p>
+      )}
+    </Section>
   );
 }
 

@@ -187,7 +187,7 @@ describe.concurrent("a prompt", () => {
     const first = await app.until(promptId, pending);
     await app.request("plan.decide", {
       planId: first.plans[0]?.id ?? "",
-      decision: { kind: "request_changes", feedback: "Only the docs" },
+      decision: { kind: "request_changes", feedback: "Only the docs", notes: [] },
     });
     const second = await app.until(
       promptId,
@@ -203,6 +203,47 @@ describe.concurrent("a prompt", () => {
       status: "rejected",
       answer: "changes_requested, then rejected",
       changes: [],
+    });
+  });
+
+  test("is revised in the steps that have a note, and the next plan says what came of them", async ({
+    open,
+  }) => {
+    const { app } = await open();
+    const { promptId } = await app.request("prompt.submit", { text: "[notes]" });
+    const first = await app.until(promptId, pending);
+    const [model, route] = first.steps;
+    await app.request("plan.decide", {
+      planId: first.plans[0]?.id ?? "",
+      decision: {
+        kind: "request_changes",
+        feedback: "",
+        notes: [{ stepId: route?.id ?? "", text: "Use another path" }],
+      },
+    });
+    const second = await app.until(
+      promptId,
+      (prompt) => pending(prompt) && prompt.plans[0]?.revision === 2,
+    );
+    const step = (title: string) => second.steps.find((added) => added.title === title);
+    expect(step(model?.title ?? "")?.id).not.toBe(model?.id);
+    // The stand-in of Claude writes what it read in the step that it changes.
+    expect(step("route")?.description).toBe(
+      'Change only these steps, and keep the others as they are.\n\nS2 "route":\nUse another path',
+    );
+    expect(second.plans[0]?.revised).toEqual({
+      asked: {
+        feedback: "",
+        notes: [
+          { ordinal: 2, title: "route", text: "Use another path", stepId: step("route")?.id },
+        ],
+      },
+      steps: [
+        { id: step("model")?.id, change: "same", parts: [] },
+        { id: step("route")?.id, change: "changed", parts: ["description"] },
+        { id: step("tests")?.id, change: "new", parts: [] },
+      ],
+      gone: [{ ordinal: 3, title: "docs" }],
     });
   });
 

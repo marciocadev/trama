@@ -37,6 +37,17 @@ export function toggleStep(
   return skipped.filter((id) => !back.has(id));
 }
 
+/** The notes that the user wrote on the steps under review, in the order of the plan. */
+export function notesOf(
+  prompt: PromptGraph,
+  { notes }: GraphView,
+): { step: StepView; text: string }[] {
+  return stepsToReview(prompt).flatMap((step) => {
+    const text = notes[step.id]?.trim();
+    return text ? { step, text } : [];
+  });
+}
+
 export type Approval = {
   stepIds: string[];
   droppedCriteria: string[];

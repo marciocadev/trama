@@ -153,7 +153,7 @@ describe("decision", () => {
     const { db, prompt, propose } = createProject();
     const promptId = prompt();
     const { planId } = propose([step("a"), step("b")]);
-    decidePlan(db, planId, { kind: "request_changes", feedback: "Smaller" });
+    decidePlan(db, planId, { kind: "request_changes", feedback: "Smaller", notes: [] });
     expect(getPrompt(db, promptId)?.status).toBe("reading");
     expect(currentPlans(db, SESSION)[0]?.feedback).toBe("Smaller");
     const revised = propose([step("c")]);

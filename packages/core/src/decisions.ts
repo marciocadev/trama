@@ -4,8 +4,19 @@
  */
 import { type Db, transaction } from "./db.ts";
 import { type Decision, RuleError } from "./model.ts";
-import { criteriaOf, dependenciesOf, describe, findStep, getPlan, stepsOfPlan } from "./plans.ts";
+import {
+  criteriaOf,
+  dependenciesOf,
+  describe,
+  findStep,
+  getPlan,
+  type Plan,
+  recordAsked,
+  stepsOfPlan,
+} from "./plans.ts";
 import { acceptedStepStates, getPrompt, setPromptStatus } from "./prompts.ts";
+import type { Asked } from "./protocol.ts";
+import { writeFeedback } from "./revision.ts";
 import { isInScope } from "./scope.ts";
 
 export { closeTerminalPrompt, planUndo, undoChanges } from "./undo.ts";
@@ -31,7 +42,7 @@ export function decidePlan(db: Db, planId: string, decision: Decision): void {
         setPromptStatus(db, plan.prompt_id, "running");
         return;
       case "request_changes":
-        close.run("changes_requested", decision.feedback, Date.now(), planId);
+        close.run("changes_requested", keepAsked(db, plan, decision), Date.now(), planId);
         setPromptStatus(db, plan.prompt_id, hadAcceptedSteps ? "running" : "reading");
         return;
       case "reject":
@@ -42,6 +53,27 @@ export function decidePlan(db: Db, planId: string, decision: Decision): void {
         decision satisfies never;
     }
   });
+}
+
+/** Keeps what the user asked for, and returns the text of it for Claude. */
+function keepAsked(
+  db: Db,
+  plan: Plan,
+  { feedback, notes }: Extract<Decision, { kind: "request_changes" }>,
+): string {
+  const steps = stepsOfPlan(db, plan.id);
+  const unknown = notes.find(({ stepId }) => !steps.some(({ id }) => id === stepId));
+  if (unknown) throw new RuleError(`Step "${unknown.stepId}" is not part of this plan.`);
+  const asked: Asked = {
+    feedback,
+    notes: steps.flatMap(({ id, ordinal, title }) =>
+      notes
+        .filter(({ stepId }) => stepId === id)
+        .map(({ text }) => ({ ordinal, title, text, stepId: id })),
+    ),
+  };
+  recordAsked(db, plan, asked);
+  return writeFeedback(asked);
 }
 
 function acceptSteps(

@@ -11,5 +11,6 @@ export * from "./plans.ts";
 export * from "./project.ts";
 export * from "./prompts.ts";
 export * from "./reasons.ts";
+export * from "./revision.ts";
 export * from "./scope.ts";
 export * from "./sessions.ts";

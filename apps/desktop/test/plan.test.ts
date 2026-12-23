@@ -41,6 +41,23 @@ test("changes are asked for, and then the plan is rejected", async () => {
   expect(notified.slice(0, -1)).toEqual(["P1 has a plan for you", "P1 has a plan for you"]);
 });
 
+test("a step is changed by its note, and the notes are gone after they are sent", async () => {
+  const { controller, project, prompt, step, now } = await openPlan("[notes] Go");
+  controller.setNote(prompt.id, step("route"), "Use another path");
+  await controller.approve();
+  expect(controller.viewOf(prompt.id).leavingNotes).toBe(true);
+  expect(now()?.status).toBe("awaiting_approval");
+  await controller.requestChanges(prompt);
+  await until(project, (state) => selected(state)?.plans[0]?.revision === 2);
+  expect(controller.viewOf(prompt.id).notes).toEqual({});
+  expect(now()?.plans[0]?.revised?.steps.map(({ change }) => change)).toEqual([
+    "same",
+    "changed",
+    "new",
+  ]);
+  expect(controller.store.get().error).toBeNull();
+});
+
 test("Claude stops before the end, and the user hears about it", async () => {
   const { controller, project, notified } = await openPlan("[lazy] Go");
   await controller.approve();

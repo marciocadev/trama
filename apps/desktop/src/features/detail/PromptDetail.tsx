@@ -3,6 +3,7 @@ import { useProject } from "../../app/controller.ts";
 import { Status } from "../../ui/Status.tsx";
 import { timeAgo } from "../../ui/time.ts";
 import { Answer } from "./Answer.tsx";
+import { AskedFor } from "./AskedFor.tsx";
 import { Panel, Section } from "./DetailPanel.tsx";
 
 export function PromptDetail({ prompt }: { prompt: PromptGraph }) {
@@ -27,11 +28,7 @@ export function PromptDetail({ prompt }: { prompt: PromptGraph }) {
           <p className="break-words text-ink-2 select-text">{plan.summary}</p>
         </Section>
       )}
-      {plan?.feedback && (
-        <Section title="You asked for">
-          <p className="break-words whitespace-pre-wrap text-ink-2 select-text">{plan.feedback}</p>
-        </Section>
-      )}
+      <AskedFor prompt={prompt} />
       <p className="text-small text-ink-3">
         Sent from {source === "app" ? "Trama" : "the terminal"}, {timeAgo(prompt.createdAt)}
       </p>

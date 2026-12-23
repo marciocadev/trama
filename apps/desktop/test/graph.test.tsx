@@ -40,6 +40,7 @@ const detail = () => within(screen.getByRole("complementary", { name: "Detail" }
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const isLit = (element: Element | null) => element?.className.includes("border-ink-2") ?? false;
 const quote = (text: string) => screen.getByText(text);
+const bar = () => screen.getByText(/^Review \d/).closest("p")?.textContent;
 
 describe("prompt and steps", () => {
   test("a quote and its step light up together, both ways", async () => {
@@ -204,6 +205,111 @@ describe("review", () => {
     await waitFor(() => expect(node("S4: Limit the attempts to sign in")).toBeTruthy());
     // The choices were about the other plan.
     expect(screen.getByText("Review 4 steps")).toBeTruthy();
+  });
+
+  test("a note on a step goes to Claude on its own, and the next plan says what came of it", async () => {
+    const { user, requests } = await open();
+    fireEvent.click(node(/^S3/));
+    await user.type(detail().getByLabelText("What should change in this step?"), "Support too");
+    expect(within(node(/^S3/)).getByText("Your note")).toBeTruthy();
+    expect(within(node(/^S1/)).queryByText("Your note")).toBeNull();
+    expect(bar()).toBe("Review 3 steps · 1 step has a note");
+
+    await user.keyboard("{Control>}1{/Control}{Control>}2{/Control}");
+    expect(detail().getByDisplayValue("Support too")).toBeTruthy();
+    await user.click(button("Request changes"));
+    expect(screen.getByLabelText("Anything else in the plan? 1 step has a note")).toBeTruthy();
+    await user.keyboard("{Enter}");
+    const notes = [{ stepId: "prompt-0012-plan-1-step-3", text: "Support too" }];
+    expect(requests("plan.decide")).toMatchObject([
+      { decision: { kind: "request_changes", feedback: "", notes } },
+    ]);
+
+    await waitFor(() => expect(within(node(/^S3/)).getByText("Changed")).toBeTruthy());
+    expect(within(node(/^S1/)).getByText("As before")).toBeTruthy();
+    expect(screen.queryByText("Your note")).toBeNull();
+    expect(detail().getByText("Support too")).toBeTruthy();
+    expect(detail().getByText("1 changed · 2 as before")).toBeTruthy();
+    await user.click(detail().getByRole("button", { name: /Protect the admin routes/ }));
+    expect(detail().getByRole("heading", { name: "You asked for" })).toBeTruthy();
+    expect(detail().getByText("Changed: criteria")).toBeTruthy();
+    // What was asked is not a new note.
+    expect(bar()).toBe("Review 3 steps");
+  });
+
+  test("approving with notes that Claude did not read asks first", async () => {
+    const { user, requests } = await open();
+    const write = async (step: RegExp, text: string) => {
+      fireEvent.click(node(step));
+      await user.type(detail().getByLabelText("What should change in this step?"), text);
+    };
+    await write(/^S1/, "Use argon2");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(screen.getByText("S1 has a note that Claude did not read.")).toBeTruthy();
+    expect(document.activeElement).toBe(button("Request changes"));
+    // A second time is not an answer.
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await user.click(button("Cancel"));
+    expect(screen.queryByText(/did not read/)).toBeNull();
+
+    await write(/^S3/, "Support too");
+    await user.click(button("Approve"));
+    expect(screen.getByText("S1 and S3 have notes that Claude did not read.")).toBeTruthy();
+    expect(document.activeElement).toBe(button("Request changes"));
+    expect(requests("plan.decide")).toEqual([]);
+    await user.click(button("Approve without them"));
+    expect(requests("plan.decide")).toMatchObject([{ decision: { kind: "approve" } }]);
+    await waitFor(() => expect(within(node(/^S1/)).getByText("Done")).toBeTruthy());
+  });
+
+  test("a note without text is no note, and the question leaves with the last one", async () => {
+    const { user, requests } = await open();
+    fireEvent.click(node(/^S1/));
+    const note = detail().getByLabelText("What should change in this step?");
+    await user.type(note, "x");
+    await user.click(button("Approve"));
+    expect(screen.getByText(/did not read/)).toBeTruthy();
+    // Whoever goes on writing is not about to approve.
+    await user.type(note, "y");
+    expect(screen.queryByText(/did not read/)).toBeNull();
+    await user.click(button("Approve"));
+    await user.clear(note);
+    await user.type(note, "  ");
+    expect(screen.queryByText(/did not read/)).toBeNull();
+    await user.click(button("Request changes"));
+    await user.keyboard("{Enter}");
+    expect(button("Send")).toHaveProperty("disabled", true);
+    await user.keyboard("{Escape}");
+    await user.click(button("Approve"));
+    expect(requests("plan.decide")).toMatchObject([{ decision: { kind: "approve" } }]);
+  });
+
+  test("a note that Claude did not follow, and a step that left, say so", async () => {
+    const { user, controller } = await open();
+    const project = controller.store.get().project;
+    const [graph] = Object.values(project?.store.get().graphs ?? {});
+    const [plan] = graph?.plans ?? [];
+    const [first] = graph?.steps ?? [];
+    if (!project || !graph || !plan || !first) throw new Error("There is no plan");
+    const revised = {
+      asked: {
+        feedback: "Fewer steps",
+        notes: [
+          { ordinal: 2, title: first.title, text: "Use argon2", stepId: first.id },
+          { ordinal: 4, title: "Write a guide", text: "Not now", stepId: null },
+        ],
+      },
+      steps: [{ id: first.id, change: "same" as const, parts: [] }],
+      gone: [{ ordinal: 4, title: "Write a guide" }],
+    };
+    act(() =>
+      project.store.update({ graphs: { [graph.id]: { ...graph, plans: [{ ...plan, revised }] } } }),
+    );
+    expect(detail().getByText("Fewer steps")).toBeTruthy();
+    expect(detail().getByText("Not in this plan any more")).toBeTruthy();
+    expect(detail().getByText("1 as before · 1 taken out")).toBeTruthy();
+    await user.click(detail().getByRole("button", { name: /Store password hashes/ }));
+    expect(detail().getByText("Claude left this step as it was.")).toBeTruthy();
   });
 
   test("the keyboard approves once, and never while changes are being asked for", async () => {

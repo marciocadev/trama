@@ -54,11 +54,27 @@ Each request has an `id`, an integer chosen by the app, and an `op`. The respons
 
 ```ts
 | { kind: "approve"; stepIds: string[]; droppedCriteria: string[] }
-| { kind: "request_changes"; feedback: string }
+| { kind: "request_changes"; feedback: string; notes: { stepId: string; text: string }[] }
 | { kind: "reject" }
 ```
 
 Steps that are not in `stepIds` become `skipped`. Approving a step requires the ones it depends on to be approved too, or done already; otherwise the engine answers with a `rule` error.
+
+`request_changes` needs a `feedback`, which is about the whole plan, or a note on a step of it. Claude reads both as one text. In the graph, `asked` of the plan that was sent back has them apart, and `revised` of the next plan has what came of them:
+
+```ts
+type Asked = {
+  feedback: string;
+  notes: { ordinal: number; title: string; text: string; stepId: string | null }[];
+};
+type Revised = {
+  asked: Asked;
+  steps: { id: string; change: "new" | "changed" | "same" | null; parts: Part[] }[];
+  gone: { ordinal: number; title: string }[];
+};
+```
+
+Claude proposes every step again, with other ids. A step is the same one when only it has that title, that quote or that description in both plans. `change` is null when two could be the same, and `stepId` of a note is null when its step is not in the new plan.
 
 ### Undo
 

@@ -65,6 +65,7 @@ The permissions of the file are stored with its text, and whether it was a link.
 - **A criterion that was not met** makes the step `failed`. Claude can start it again.
 - **Constraints** authorise no edits and hold no step back. They close with `step_finish`, like the others.
 - **Scope:** a folder name covers what is inside it, and an empty scope is the whole project. Absolute paths, `..` and negated patterns are refused.
+- **What the user asked to change** is one text in `plans.feedback`, which Claude reads, with the number and the title of each step that has a note. An `events` row of kind `plan.asked` keeps each note with the id of its step, for the app. It needed no migration, so version 0.4.0 still opens the project and shows the text.
 - **Failures** of a run are `events` of kind `prompt.failed`. Failures of a hook are `hook.failed`.
 
 ### When the engine dies
@@ -115,6 +116,8 @@ PromptGraph  ──flow.ts──►  nodes and lines  ──layout.ts──►  
 - **Positions are saved by prompt** once the user drags a node. "Restore the layout" forgets them.
 - **Objects are reused when they say the same** (`reuse` in `flow.ts`), so an update draws only the nodes that changed.
 - **The choice of steps is a rule of the page** (`features/plan/review.ts`), because the user has to see what leaves with what. The core checks the result again.
+- **A revised plan is compared with the one before it** (`revision.ts` in the core). The steps are paired by title, then by quote and then by description, and only when nothing else has the same one: a wrong pair would say that Claude followed a note that it did not. The plugin asks Claude to keep the title of a step that stays.
+- **Notes that were not sent hold the approval back.** The bar asks what to do with them, also after `Ctrl+Enter`, and a second `Ctrl+Enter` is not an answer.
 - **Nothing from Claude or from the project is HTML.** Answers go through a Markdown parser without HTML, and links do not lead anywhere. Diffs and commands show the characters that would hide or reorder text.
 
 ### The icons

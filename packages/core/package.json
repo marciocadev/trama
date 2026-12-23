@@ -9,7 +9,8 @@
     "./authors": "./src/authors.ts",
     "./decisions": "./src/decisions.ts",
     "./protocol": "./src/protocol.ts",
-    "./client": "./src/client.ts"
+    "./client": "./src/client.ts",
+    "./revision": "./src/revision.ts"
   },
   "dependencies": {
     "diff": "^9.0.0",

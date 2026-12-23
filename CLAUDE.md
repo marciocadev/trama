@@ -7,6 +7,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - `packages/core`: schema, database and rules. Source TypeScript, imported without a build.
   - `@trama/core/decisions` holds the user's decisions, and `undo.ts` behind it. Only the app side may import it.
   - `authors.ts` tells who wrote each line of a file. It has no Node imports, because the demonstration uses it.
+  - `revision.ts` compares a plan with the one that the user sent back. No Node imports either.
   - `history.ts` writes and reads `.trama/history`. What it imports never authorises an edit.
 - `packages/plugin-src`: sources of the MCP server (`mcp.ts`) and of the hooks (`hook.ts`).
 - `plugin`: the published plugin. `plugin/dist` is generated and committed.
@@ -34,7 +35,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - `pnpm bump <version>`: the same version in every manifest. Then commit and tag it.
 - `pnpm --filter desktop dev`: the page in a browser, with demonstration data.
 - `pnpm --filter desktop tauri dev`: the real app. `tauri build` makes the installers of this system.
-- `pnpm simulate [plan] [partial] [question] [guard] [allow] [deny] [failing] [cancel]`: real integration. Spends the user's Claude usage.
+- `pnpm simulate [plan] [partial] [notes] [question] [guard] [allow] [deny] [failing] [cancel]`: real integration. Spends the user's Claude usage.
 - `claude plugin validate --strict ./plugin` and `claude plugin validate --strict .`
 
 ## Rules
