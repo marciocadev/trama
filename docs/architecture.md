@@ -84,6 +84,16 @@ PromptGraph  ──flow.ts──►  nodes and lines  ──layout.ts──►  
 - **The choice of steps is a rule of the page** (`features/plan/review.ts`), because the user has to see what leaves with what. The core checks the result again.
 - **Nothing from Claude or from the project is HTML.** Answers go through a Markdown parser without HTML, and links do not lead anywhere. Diffs and commands show the characters that would hide or reorder text.
 
+### The icons
+
+`apps/desktop/src-tauri/icons` has two drawings. `icon.svg` has six threads, and `icon-small.svg` has four thicker ones that stay legible up to 32 px. `src/ui/Mark.tsx` draws the threads of `icon.svg` without the background.
+
+- **Windows:** `icon.ico`, for the app and for both ends of the `setup.exe`.
+- **macOS:** `icon.icns`, which leaves the margin that the Dock expects.
+- **Linux:** the PNGs. The ones up to 256 px are the images inside `icon.ico`.
+
+Do not run `tauri icon` on `icon.svg` over this folder: it makes every size from one drawing, without the small one and without the margin.
+
 ## Where the engine runs
 
 The engine always runs in the same system as the project, and so do Claude and the database.

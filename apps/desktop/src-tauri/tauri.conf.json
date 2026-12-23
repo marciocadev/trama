@@ -34,8 +34,13 @@
     "copyright": "MIT",
     "icon": [
       "icons/32x32.png",
+      "icons/16x16.png",
+      "icons/24x24.png",
+      "icons/48x48.png",
+      "icons/64x64.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
+      "icons/icon.png",
       "icons/icon.icns",
       "icons/icon.ico"
     ],
@@ -44,6 +49,12 @@
       "binaries/NODE_LICENSE": "NODE_LICENSE",
       "../../../packages/engine/dist/engine.mjs": "engine.mjs",
       "../../../plugin": "plugin"
+    },
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
     }
   }
 }

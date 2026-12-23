@@ -35,6 +35,9 @@
   --color-thread-1: var(--thread-1);
   --color-thread-2: var(--thread-2);
   --color-thread-3: var(--thread-3);
+  --color-thread-4: var(--thread-4);
+  --color-thread-5: var(--thread-5);
+  --color-thread-6: var(--thread-6);
 
   --text-*: initial;
   --text-label: 11px;

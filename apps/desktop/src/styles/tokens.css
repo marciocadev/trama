@@ -31,9 +31,12 @@
   --link: #8b8587;
 
   /* The threads of the mark. */
-  --thread-1: #e0a9c8;
-  --thread-2: #a2567f;
-  --thread-3: #e3b95f;
+  --thread-1: #ff4d6d;
+  --thread-2: #ff9f1c;
+  --thread-3: #ffd23f;
+  --thread-4: #19c6b2;
+  --thread-5: #2f8cff;
+  --thread-6: #9b5de5;
 
   --shadow-float: 0 8px 24px rgb(0 0 0 / 0.45);
 
