@@ -1,0 +1,301 @@
+/**
+ * The only file that knows Monaco. It weighs more than the rest of the page, so it loads when the
+ * Code tab first needs it: import it with `import()` only.
+ *
+ * Trama only reads code. The parts that complete, check or change it stay out, and without them
+ * Monaco needs no worker.
+ */
+import * as monaco from "monaco-editor/editor/editor.api.js";
+import "monaco-editor/features/bracketMatching/register.js";
+import "monaco-editor/features/codicon/register.js";
+import "monaco-editor/features/find/register.js";
+import "monaco-editor/languages/definitions/register.all.js";
+import type { LineMark } from "./authors.ts";
+import "./authors.css";
+import { editBetween, splitLines } from "./lines.ts";
+
+const THEME = "trama";
+
+/** The colours of the code, by the names of the tokens. */
+const COLOURS: Record<string, string> = {
+  comment: "ink-3",
+  keyword: "asked",
+  tag: "asked",
+  string: "done",
+  "attribute.value": "done",
+  number: "inferred",
+  constant: "inferred",
+  regexp: "inferred",
+  type: "running",
+  "type.identifier": "running",
+  "attribute.name": "running",
+  delimiter: "ink-2",
+  annotation: "constraint",
+  metatag: "constraint",
+};
+
+const readToken = (name: string): string =>
+  getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
+
+const canvas = document.createElement("canvas").getContext("2d");
+
+/**
+ * A token as `#rrggbb`, the only form that Monaco takes, and `alpha` in two more digits. The build
+ * writes the same colour in fewer letters, such as `#fff`, and a canvas gives them all back.
+ */
+function readColour(name: string, alpha = ""): string {
+  if (!canvas) return "";
+  canvas.fillStyle = readToken(name);
+  return canvas.fillStyle + alpha;
+}
+
+function defineTheme(): void {
+  const brackets = ["asked", "inferred", "running"];
+  monaco.editor.defineTheme(THEME, {
+    base: "vs-dark",
+    inherit: true,
+    rules: Object.entries(COLOURS).map(([token, colour]) => ({
+      token,
+      foreground: readColour(colour).slice(1),
+      ...(token === "comment" ? { fontStyle: "italic" } : {}),
+    })),
+    colors: {
+      // The page shows through, with its gradient and its grain.
+      "editor.background": readColour("page-b", "00"),
+      "editorGutter.background": readColour("page-b", "00"),
+      "editor.foreground": readColour("ink"),
+      "editor.lineHighlightBackground": readColour("ink", "0a"),
+      "editor.lineHighlightBorder": readColour("ink", "00"),
+      "editor.selectionBackground": readColour("focus", "4d"),
+      "editor.inactiveSelectionBackground": readColour("focus", "2b"),
+      "editor.findMatchBackground": readColour("inferred", "80"),
+      "editor.findMatchHighlightBackground": readColour("inferred", "40"),
+      "editorLineNumber.foreground": readColour("link"),
+      "editorLineNumber.activeForeground": readColour("ink"),
+      "editorCursor.foreground": readColour("ink"),
+      "editorIndentGuide.background1": readColour("ink", "14"),
+      "editorIndentGuide.activeBackground1": readColour("ink", "33"),
+      "editorBracketMatch.background": readColour("ink", "1a"),
+      "editorBracketMatch.border": readColour("ink", "59"),
+      "editorWidget.background": readColour("raised"),
+      "editorWidget.foreground": readColour("ink"),
+      "editorWidget.border": readColour("line"),
+      "widget.shadow": readColour("page-a", "99"),
+      "input.background": readColour("page-b"),
+      "input.foreground": readColour("ink"),
+      "input.border": readColour("line"),
+      "input.placeholderForeground": readColour("ink-3"),
+      "inputOption.activeBackground": readColour("focus", "4d"),
+      "inputOption.activeForeground": readColour("ink"),
+      "inputOption.activeBorder": readColour("focus"),
+      "scrollbar.shadow": readColour("page-a", "00"),
+      "scrollbarSlider.background": readColour("ink", "26"),
+      "scrollbarSlider.hoverBackground": readColour("ink", "40"),
+      "scrollbarSlider.activeBackground": readColour("ink", "4d"),
+      focusBorder: readColour("focus"),
+      ...Object.fromEntries(
+        brackets.map((name, index) => [
+          `editorBracketHighlight.foreground${index + 1}`,
+          readColour(name),
+        ]),
+      ),
+      "editorBracketHighlight.unexpectedBracket.foreground": readColour("ink-2"),
+    },
+  });
+  monaco.editor.setTheme(THEME);
+}
+
+const labels = document.head.appendChild(document.createElement("style"));
+const known = new Set<string>();
+
+/** A class that writes the label, such as "S5", because Monaco takes no text for a mark. */
+function classOfLabel(label: string): string {
+  const name = `author-is-${label}`;
+  if (!known.has(label)) {
+    known.add(label);
+    labels.sheet?.insertRule(`.${name}::before { content: ${JSON.stringify(label)}; }`);
+  }
+  return name;
+}
+
+/** The space beside the numbers, without marks and with them. */
+const [NARROW, WIDE] = [14, 48];
+/** What each letter needs when a label has more than three. */
+const LETTER = 7;
+
+const widthOf = (marks: readonly LineMark[]): number =>
+  marks.length === 0
+    ? NARROW
+    : WIDE + LETTER * Math.max(0, ...marks.map(({ label }) => label.length - 3));
+
+/** Where someone was in a file: the scroll, the cursor, what was selected and the chosen line. */
+export type Place = { view: monaco.editor.ICodeEditorViewState; line: number | null };
+
+export type Reader = {
+  /** Shows a file. When it is the one on screen, only what is different changes. */
+  show: (file: string, text: string, place: Place | null) => void;
+  /** Who wrote the lines that are on screen now. */
+  mark: (marks: readonly LineMark[]) => void;
+  goTo: (line: number) => void;
+  /** The line of the cursor, or the first one on screen when the cursor is somewhere else. */
+  line: () => number;
+  place: () => { file: string; place: Place } | null;
+  dispose: () => void;
+};
+
+/**
+ * The keys that copy work without this service: the browser does it. The one of Monaco answers each
+ * key and click in WebKit with a request to write, which the system refuses and the console reports.
+ */
+const clipboardService = {
+  readText: async () => "",
+  writeText: async () => {},
+  readFindText: async () => "",
+  writeFindText: async () => {},
+  triggerPaste: () => undefined,
+};
+
+/** `onChoose` hears of the line where the user puts the cursor, and of null in a new file. */
+export function createReader(host: HTMLElement, onChoose: (line: number | null) => void): Reader {
+  const options: monaco.editor.IStandaloneEditorConstructionOptions = {
+    model: null,
+    readOnly: true,
+    domReadOnly: true,
+    // `Tab` goes to the next control of the page.
+    tabFocusMode: true,
+    // The same way to receive keys in the three systems.
+    editContext: false,
+    automaticLayout: true,
+    fontFamily: readToken("mono"),
+    fontSize: 12.5,
+    lineHeight: 20,
+    padding: { top: 10, bottom: 10 },
+    lineNumbersMinChars: 3,
+    lineDecorationsWidth: NARROW,
+    glyphMargin: false,
+    folding: false,
+    minimap: { enabled: false },
+    overviewRulerBorder: false,
+    overviewRulerLanes: 0,
+    hideCursorInOverviewRuler: true,
+    renderLineHighlight: "line",
+    renderLineHighlightOnlyWhenFocus: true,
+    occurrencesHighlight: "off",
+    selectionHighlight: false,
+    scrollBeyondLastLine: false,
+    stickyScroll: { enabled: false },
+    wordWrap: "on",
+    find: { addExtraSpaceOnTop: false, seedSearchStringFromSelection: "selection" },
+  };
+  // Monaco only takes a service with the first thing that it is asked to do, so the theme waits.
+  const editor = monaco.editor.create(host, options, { clipboardService });
+  defineTheme();
+  let file: string | null = null;
+  let chosen: number | null = null;
+  let isOpening = false;
+  const marked = editor.createDecorationsCollection();
+
+  const choose = (line: number | null): void => {
+    if (isOpening || line === chosen) return;
+    chosen = line;
+    onChoose(line);
+  };
+  editor.onDidChangeCursorPosition(({ position }) => choose(position.lineNumber));
+  // The cursor starts in the first line, so a click there moves nothing.
+  editor.onMouseUp(({ target }) => {
+    if (target.position) choose(editor.getPosition()?.lineNumber ?? null);
+  });
+  // Monaco does nothing with a click on the space of the marks.
+  editor.onMouseDown(({ target }) => {
+    if (target.type !== monaco.editor.MouseTargetType.GUTTER_LINE_DECORATIONS) return;
+    editor.setPosition({ lineNumber: target.position.lineNumber, column: 1 });
+    editor.focus();
+  });
+
+  // The theme of the user is in the style of the root element, and each drag writes it again.
+  const observer = new MutationObserver(defineTheme);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+
+  /** Changes the text and leaves the line at the top of the window where it is. */
+  const update = (model: monaco.editor.ITextModel, text: string): void => {
+    const edit = editBetween(model.getLinesContent(), splitLines(text));
+    if (!edit) return;
+    const { from, to } = edit;
+    const top = editor.getVisibleRanges()[0]?.startLineNumber ?? 1;
+    const offset = editor.getScrollTop() - editor.getTopForLineNumber(top);
+    // It moves with the text above it.
+    const [mark = ""] = model.deltaDecorations(
+      [],
+      [{ range: new monaco.Range(top, 1, top, 1), options: {} }],
+    );
+    model.applyEdits([
+      { range: new monaco.Range(from.line, from.column, to.line, to.column), text: edit.text },
+    ]);
+    const line = model.getDecorationRange(mark)?.startLineNumber ?? top;
+    model.deltaDecorations([mark], []);
+    editor.setScrollTop(editor.getTopForLineNumber(line) + offset);
+  };
+
+  return {
+    show: (next, text, place) => {
+      const before = editor.getModel();
+      if (before && next === file) {
+        update(before, text);
+        return;
+      }
+      file = next;
+      isOpening = true;
+      // The name is what tells the language.
+      const uri = monaco.Uri.from({ scheme: "trama", path: `/${next}` });
+      const model = monaco.editor.createModel(text, undefined, uri);
+      model.setEOL(monaco.editor.EndOfLineSequence.LF);
+      editor.setModel(model);
+      editor.updateOptions({ ariaLabel: `${next}, read only` });
+      before?.dispose();
+      if (place) editor.restoreViewState(place.view);
+      isOpening = false;
+      chosen = place?.line ?? null;
+      onChoose(chosen);
+    },
+    mark: (marks) => {
+      editor.updateOptions({ lineDecorationsWidth: widthOf(marks) });
+      marked.set(
+        marks.map(({ first, last, label, title, tone, chosen: isChosen }) => ({
+          range: new monaco.Range(first, 1, last, 1),
+          options: {
+            isWholeLine: true,
+            className: isChosen ? `author-chosen author-${tone}` : null,
+            linesDecorationsClassName: `author-bar author-${tone}`,
+            linesDecorationsTooltip: title,
+            firstLineDecorationClassName: `author-label author-${tone} ${classOfLabel(label)}`,
+          },
+        })),
+      );
+    },
+    goTo: (line) => {
+      const last = editor.getModel()?.getLineCount() ?? 1;
+      const lineNumber = Math.max(1, Math.min(line, last));
+      editor.setPosition({ lineNumber, column: 1 });
+      choose(lineNumber);
+      editor.revealLineInCenterIfOutsideViewport(lineNumber);
+    },
+    line: () => {
+      const cursor = editor.getPosition()?.lineNumber ?? 1;
+      const visible = editor.getVisibleRanges();
+      const isVisible = visible.some(
+        ({ startLineNumber, endLineNumber }) =>
+          cursor >= startLineNumber && cursor <= endLineNumber,
+      );
+      return isVisible ? cursor : (visible[0]?.startLineNumber ?? 1);
+    },
+    place: () => {
+      const view = editor.saveViewState();
+      return file !== null && view ? { file, place: { view, line: chosen } } : null;
+    },
+    dispose: () => {
+      observer.disconnect();
+      editor.getModel()?.dispose();
+      editor.dispose();
+    },
+  };
+}

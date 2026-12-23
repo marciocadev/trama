@@ -46,7 +46,7 @@ import {
 } from "@trama/core/protocol";
 import { z } from "zod";
 import { type ClaudeOptions, ClaudeRun, checkClaude } from "./claude.ts";
-import { searchFiles } from "./files.ts";
+import { listFiles, readText, searchFiles } from "./files.ts";
 import { describeTool, type Message, textDelta } from "./stream.ts";
 
 const POLL_MS = 300;
@@ -206,6 +206,8 @@ export class Engine {
       return {};
     },
     "files.search": ({ query }) => ({ files: searchFiles(this.#options.root, query) }),
+    "files.list": () => listFiles(this.#options.root),
+    "file.read": ({ file }) => readText(this.#options.root, this.#db, file),
   };
 
   async #dispatch<O extends Op>(request: Extract<Request, { op: O }>): Promise<unknown> {

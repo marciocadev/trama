@@ -14,7 +14,7 @@ const DELAY_MS = 80;
 const SHOWN = 8;
 
 /** Files of the project that match, best first. Null while there is nothing to show. */
-export function useFiles(query: string | null): string[] | null {
+export function useFiles(query: string | null, shown = SHOWN): string[] | null {
   const { project } = useApp();
   const { connection } = useProject();
   const [found, setFound] = useState<{ query: string; files: string[] } | null>(null);
@@ -29,14 +29,14 @@ export function useFiles(query: string | null): string[] | null {
     const timer = setTimeout(() => {
       project
         .searchFiles(query)
-        .then((files) => !stale && setFound({ query, files: files.slice(0, SHOWN) }))
+        .then((files) => !stale && setFound({ query, files: files.slice(0, shown) }))
         .catch(reportError);
     }, DELAY_MS);
     return () => {
       stale = true;
       clearTimeout(timer);
     };
-  }, [active, project, query]);
+  }, [active, project, query, shown]);
 
   return active ? (found?.files ?? null) : null;
 }

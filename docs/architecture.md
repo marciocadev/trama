@@ -79,17 +79,29 @@ React page  ──invoke──►  Rust  ──stdin──►  engine (one per o
 ```
 
 - **Rust** (`src-tauri`) starts the engines, passes lines on and opens the folder dialog. It refuses operations that are not in the protocol and does not read anything else.
-- **The page** has no access to files, shell or network: the content security policy allows only its own files and the calls to Rust. `src/lib/tauri.ts` is the only file that calls Tauri, and the linter enforces it.
+- **The page** has no access to files, shell or network: the content security policy allows only its own files and the calls to Rust. Only styles may be inline, because the code editor writes its own. They are in `style-src-elem` and `style-src-attr`: Tauri adds hashes to `style-src`, and with those a browser ignores `'unsafe-inline'`. `src/lib/tauri.ts` is the only file that calls Tauri, and the linter enforces it.
 - **`Controller`** has every action of the user, and **`Project`** follows one engine. Both are plain classes with a store, so the tests run them against the real engine without a window.
 - **Engines stay alive** when the user moves to another project, so its run goes on. An engine ends when its stdin closes, which also happens if the app crashes.
 - **Closing a project** closes the stdin of its engine (`engine_stop`), after a question when that stops a prompt of the app. Opening it again waits until the old engine is gone, because two would want the same database. The letters of the title bar are the open projects, up to four, and each keeps its colour (`open` in `src/lib/settings.ts`). A closed one stays in the list of the prompt box, still trusted.
 - **After the page reloads**, Rust hands it the engine that is already running.
 - **A folder is opened only after the user says they trust it.** `claude -p` runs the hooks and MCP servers of a project without asking. The page remembers the answer, the drafts, the model and the recent and open projects in its local storage.
 - **In a normal browser**, `src/demo` takes the place of Tauri and the engine and speaks the same protocol. `?demo=` opens each situation: `empty`, `new`, `loading`, `missing`, `logged_out`, `already_open`, `stopped`, `no_node`, `running`, `permission`, `done`, `large`.
-- **The page freezes `Object.prototype` itself**, in `main.tsx`, after its libraries load. `freezePrototype` of Tauri does it before, and the graph library cannot start then. That only fails in the packaged app, so the page does the same everywhere.
+- **The page freezes `Object.prototype` itself**, in `main.tsx`, after its libraries load. `freezePrototype` of Tauri does it before, and the graph library cannot start then. That only fails in the packaged app, so the page does the same everywhere. `src/lib/prototype.ts` also lets an object have its own `toString` or `constructor` by assignment, which the code editor does and a frozen prototype refuses.
 - **Notifications** go through a command of Rust, only when the window does not have the focus: when a plan or a permission waits, and when a prompt ends, also one from the terminal. A prompt that the user stopped, or that came from the history, sends none (`src/app/news.ts`). A click on one brings the window back.
 - **"Open in editor"** starts the editor that the user chose, never the default program of the system: the names of the files come from Claude, and Windows runs a `.bat` or a `.js` that is opened. `src/lib/editors.ts` has the editors and their options, taken from the documentation of each one. `src-tauri/src/editor.rs` finds the program and starts it without a shell, with the full path of the file as an argument. It refuses a `.cmd`, which `cmd.exe` would read, and a file that is outside the project after links are followed.
 - **Files of a project in WSL** open on Windows by their `\\wsl.localhost\` path, which every editor accepts. Windows cannot follow the links inside a distribution, so a file behind one counts as missing.
+
+### The code
+
+- **The engine lists and reads the files** (`files.list` and `file.read`), without what git ignores. It refuses what is outside the project after links are followed, and `.trama`. Sensitive, binary and large files have a reason and no text, as in the diffs.
+- **The tab only reads.** An edit in Trama would need saving, a way out when Claude writes the same file, and a way to tell it from the work of a step. "Open in editor" goes to the line on screen.
+- **Monaco loads when the tab first shows a file**, and weighs more than the rest of the page. `src/features/code/monaco.ts` is the only file that knows it, and leaves out what completes, checks or changes code. What is left needs no worker.
+- **The files are read again** when Claude changes one, after an undo, with Refresh and when the window gets the focus (`filesVersion` in `src/app/project.ts`). Only the lines that are different change (`lines.ts`), and the line at the top of the window stays where it is.
+- **Who wrote a line** comes from the text before and after each recorded change (`authors.ts` in the core). The lines that stay the same from one text to the next keep their author. What was undone is left out, and so is the undo. A line without a certain author has no mark: a text may be missing, or a tool may still be at work. After a second of comparing it gives up, because the engine does nothing else meanwhile.
+- **The lines that came from nowhere are "You"**, but Trama only knows that no recorded prompt wrote them. They may also come from a pull or from another program, and the panel says "Outside Trama".
+- **Monaco takes the names of classes for the marks, and no text**, so each label, such as "S5", gets a rule of its own in a style element.
+- **Only the lines of the explorer that are on screen exist.** The tree itself has the focus and names the active line, so it is one stop of the keyboard.
+- **The colours come from the tokens**, and are read again when the theme of the user changes. The build writes `#ffffff` as `#fff`, which Monaco refuses, so each one goes through a canvas first.
 
 ### The graph
 

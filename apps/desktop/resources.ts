@@ -29,6 +29,13 @@ const licenses = licensesFile("Trama", [
     url: "https://github.com/rust-lang/rust",
     texts: [keptLicense("rust.txt")],
   },
+  // The icons of the code editor are a font inside its package, which does not mention it.
+  {
+    name: "Codicons, by Microsoft",
+    license: "CC-BY-4.0",
+    url: "https://github.com/microsoft/vscode-codicons",
+    texts: [keptLicense("codicons.txt")],
+  },
   // The Tauri CLI adds it to the Linux packages. It is not one of the crates.
   ...(target.includes("linux")
     ? [

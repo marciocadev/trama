@@ -98,8 +98,12 @@ export function fileAtCommit(root: string, commit: string, path: string): Buffer
   }
 }
 
-/** Files that git tracks or would track. */
+/** Files that git tracks or would track, without the ones that are not on disk anymore. */
 export function projectFiles(root: string): string[] {
-  const args = ["ls-files", "--cached", "--others", "--exclude-standard", "--deduplicate", "-z"];
-  return paths(git(root, args));
+  const list = (...args: string[]) => paths(git(root, ["ls-files", "-z", ...args]));
+  const deleted = new Set(list("--deleted"));
+  return list("--cached", "--others", "--exclude-standard", "--deduplicate").filter(
+    // A repository inside this one, which git does not look into, is a folder.
+    (path) => !deleted.has(path) && !path.endsWith("/"),
+  );
 }

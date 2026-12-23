@@ -19,7 +19,7 @@ use tauri::{AppHandle, Manager, ipc::Channel, path::BaseDirectory};
 use crate::wsl::WslFolder;
 
 /// The operations of docs/protocol.md. A test in `apps/desktop/test` compares both lists.
-const OPERATIONS: [&str; 14] = [
+const OPERATIONS: [&str; 16] = [
     "project.open",
     "project.enable",
     "prompt.submit",
@@ -34,6 +34,8 @@ const OPERATIONS: [&str; 14] = [
     "undo.preview",
     "undo.apply",
     "files.search",
+    "files.list",
+    "file.read",
 ];
 /// Exit codes of wsl.sh.
 const NODE_MISSING: i32 = 41;

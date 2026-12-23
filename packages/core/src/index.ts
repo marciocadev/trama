@@ -1,3 +1,4 @@
+export * from "./authors.ts";
 export * from "./changes.ts";
 export * from "./contents.ts";
 export * from "./db.ts";
@@ -9,5 +10,6 @@ export * from "./permissions.ts";
 export * from "./plans.ts";
 export * from "./project.ts";
 export * from "./prompts.ts";
+export * from "./reasons.ts";
 export * from "./scope.ts";
 export * from "./sessions.ts";

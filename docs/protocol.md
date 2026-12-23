@@ -32,12 +32,17 @@ Each request has an `id`, an integer chosen by the app, and an `op`. The respons
 | `undo.preview`      | `changeIds`                        | `UndoPlan`. Writes nothing                               |
 | `undo.apply`        | `changeIds`                        | `{}`. All the files go back, or none does                |
 | `files.search`      | `query`                            | `{ files }`, best match first, up to 50                  |
+| `files.list`        |                                    | `{ files, truncated }`, without what git ignores         |
+| `file.read`         | `file`, relative to the project    | `FileText`, as the file is on disk, and who wrote it     |
 
 - `ProjectView` has the `platform` of the engine: `windows`, `macos` or `linux`. For a project in WSL it is `linux`, also when the app is on Windows.
 - `project.open` also reads what is new in `.trama/history/`. Send it again after a pull.
 - A prompt with `imported: true` came from there. It has no answer, evidence or text of its changes, and cannot be continued.
 - `cursor` is the `nextCursor` of the page before.
-- Send `project.open` first. Until the project is enabled, only `project.open`, `project.enable` and `files.search` work. `/trama:on` in a terminal enables it too; the events of its first prompt say so.
+- Send `project.open` first. Until the project is enabled, only `project.open`, `project.enable` and the ones for files work. `/trama:on` in a terminal enables it too; the events of its first prompt say so.
+- `files.list` has up to 50,000 files, and 20,000 in a project without git. `truncated` says that there are more.
+- `file.read` refuses what is outside the project after links are followed, `.trama` and folders. A link to somewhere else answers with where it leads. `text` and `skippedReason` are null when there is no file.
+- `reasons` in `FileText` has the steps that changed the file and were not undone, newest first, and `blocks` has the lines of each one. A block with a null `reason` changed after the first recorded change, and no recorded one wrote it. A line without a block is one that Trama cannot tell about: it was there before, or came when a text was not kept or while a prompt runs.
 - `resume` is the `sessionId` of an earlier prompt and continues that conversation. `model` is an alias or name that `claude --model` accepts; leave it out to use the user's default.
 - A prompt that is over can be continued when its `resumable` is true. It is false when Claude never started, so there is no conversation to go on with.
 - Each request in `permissions` has the `input` of the tool. For edits, `edit` has the file, the `patch` that it would cause (null when that cannot be told) and `outOfScope`.

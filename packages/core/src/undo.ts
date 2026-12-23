@@ -14,28 +14,16 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { inflateSync } from "node:zlib";
 import { ulid } from "ulid";
 import { z } from "zod";
-import { insertContents } from "./changes.ts";
+import { insertContents, StoredText, UNDO_SESSION } from "./changes.ts";
 import { type FileState, isLink, isSameState, linkTarget, readState } from "./contents.ts";
 import { type Db, transaction } from "./db.ts";
 import { Operation, type PromptStatus, RuleError, SkippedReason } from "./model.ts";
 import { findStep } from "./plans.ts";
-import { isWritable } from "./project.ts";
+import { placeInProject } from "./project.ts";
 import { finishPrompt, getPrompt, listPrompts } from "./prompts.ts";
 import type { UndoFile, UndoPlan } from "./protocol.ts";
-
-/**
- * An undo is recorded as one more change of the file, without a prompt, because the next change has
- * to start from the text that it left. `changes.ts` finds it there like any other.
- */
-const UNDO_SESSION = "undo";
-
-const Text = z
-  .instanceof(Uint8Array)
-  .nullable()
-  .transform((blob) => (blob ? inflateSync(blob).toString("utf8") : null));
 
 const LaterRow = z.object({
   position: z.number(),
@@ -50,8 +38,8 @@ const ChangeRow = LaterRow.extend({
   operation: Operation,
   undone_at: z.number().nullable(),
   skipped_reason: SkippedReason.nullable(),
-  before: Text,
-  after: Text,
+  before: StoredText,
+  after: StoredText,
   before_mode: z.number().nullable(),
   after_mode: z.number().nullable(),
 });
@@ -171,7 +159,7 @@ function undoFile(db: Db, root: string, file: string, changes: ChangeRow[]): Fil
 
   const reason = changes.find((change) => change.skipped_reason)?.skipped_reason;
   if (reason) return { ...base, action: "keep", kept: reason };
-  if (!isWritable(root, file)) return { ...base, action: "keep", kept: "outside" };
+  if (!placeInProject(root, file)) return { ...base, action: "keep", kept: "outside" };
   const left = stateOf(last, "after");
   const to = stateOf(first, "before");
   // Written back as text, a link would become a file.

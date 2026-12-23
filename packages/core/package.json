@@ -6,6 +6,7 @@
   "license": "MIT",
   "exports": {
     ".": "./src/index.ts",
+    "./authors": "./src/authors.ts",
     "./decisions": "./src/decisions.ts",
     "./protocol": "./src/protocol.ts",
     "./client": "./src/client.ts"

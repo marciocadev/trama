@@ -6,6 +6,7 @@ Trama is a desktop app for Claude Code. You write a prompt, see how Claude split
 
 - **See the plan before the code.** Each step shows which part of your prompt it comes from, or that Claude inferred it, and why.
 - **Decide before Claude edits.** Approve everything or only some steps, ask for changes, or reject the plan. Shell commands ask for your permission on their own.
+- **Read the code without leaving.** The **Code** tab has the files of the project, and marks the ones that a prompt changed. Beside each line is the step that wrote it, and on the right, why.
 - **Find out why a file changed.** Each step has the files it wrote, their diffs and how its criteria were checked. Changes outside the plan stand out, and any file opens in your editor at the line that changed.
 - **Undo what you do not want.** Put back a whole step or one of its files. Trama shows what will happen first, and never writes over a file that changed since.
 
@@ -106,7 +107,7 @@ See [docs/architecture.md](docs/architecture.md) for how the parts fit together 
 
 ## Credits
 
-Trama uses [React Flow](https://reactflow.dev), by xyflow, to draw the graph. It is free software too, under the MIT license.
+Trama uses [React Flow](https://reactflow.dev), by xyflow, to draw the graph, and the [Monaco Editor](https://github.com/microsoft/monaco-editor), by Microsoft, to show the code. Both are free software too, under the MIT license.
 
 The licenses of everything inside the app are in its "…" menu, under **Licenses…**, and in the file `THIRD_PARTY_LICENSES.txt` that is installed with it. The plugin has [its own](plugin/THIRD_PARTY_LICENSES.txt).
 

@@ -14,7 +14,7 @@ export type Package = {
   texts: readonly string[];
 };
 
-const LICENSE_FILE = /^(licen[cs]e|copying|copyright|notice|unlicense)/i;
+const LICENSE_FILE = /^(licen[cs]e|copying|copyright|notice|unlicense|third.?party)/i;
 
 const Manifest = z.object({
   name: z.string(),

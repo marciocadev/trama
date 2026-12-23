@@ -138,6 +138,8 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
         "undo.preview": ({ changeIds }) => project.previewUndo(changeIds),
         "undo.apply": ({ changeIds }) => project.undo(changeIds),
         "files.search": ({ query }) => project.search(query),
+        "files.list": () => ({ files: project.files(), truncated: false }),
+        "file.read": ({ file }) => project.read(file),
       };
       // The key and the request always belong to the same operation.
       const handle = handlers[request.op] as (request: Request) => unknown;

@@ -3,6 +3,8 @@ import type {
   ChangeContent,
   Event,
   ExternalStep,
+  FileList,
+  FileText,
   Graph,
   ProjectView,
   PromptGraph,
@@ -36,6 +38,10 @@ export type ProjectState = {
   externals: Readonly<Record<string, ExternalStep>>;
   live: Readonly<Record<string, Live>>;
   selectedId: string | null;
+  /** Null until the Code tab asks for them. */
+  files: FileList | null;
+  /** Grows when the files may not be what was read before. */
+  filesVersion: number;
 };
 
 export const EMPTY: ProjectState = {
@@ -49,6 +55,8 @@ export const EMPTY: ProjectState = {
   externals: {},
   live: {},
   selectedId: null,
+  files: null,
+  filesVersion: 0,
 };
 
 type Listener = (project: Project, prompt: PromptGraph, news: News) => void;
@@ -139,6 +147,7 @@ export class Project {
     const client = this.#connected;
     const view = await client.request("project.open", {});
     this.store.update({ connection: "ready", problem: null, view });
+    this.markFilesStale();
     if (!view.enabled) return;
     const { prompts, nextCursor } = await client.request("prompt.list", {});
     this.store.update({
@@ -224,6 +233,22 @@ export class Project {
 
   async searchFiles(query: string): Promise<string[]> {
     return (await this.#connected.request("files.search", { query })).files;
+  }
+
+  /** Reads the names of all the files. The list on screen stays the same when nothing changed. */
+  async readFiles(): Promise<void> {
+    const files = await this.#connected.request("files.list", {});
+    const before = this.store.get().files;
+    if (JSON.stringify(before) !== JSON.stringify(files)) this.store.update({ files });
+  }
+
+  /** Whoever shows files reads them again. */
+  markFilesStale(): void {
+    this.store.update({ filesVersion: this.store.get().filesVersion + 1 });
+  }
+
+  readFile(file: string): Promise<FileText> {
+    return this.#connected.request("file.read", { file });
   }
 
   select(promptId: string): void {
@@ -353,6 +378,9 @@ export class Project {
       prompts,
       read.filter(({ id }) => id >= oldest),
     );
+    if (read.some((prompt) => whatChanged(prompt) !== whatChanged(graphs[prompt.id]))) {
+      this.markFilesStale();
+    }
     this.store.update({
       // The first prompt of a project may come from a terminal, and nobody selects it.
       selectedId: this.store.get().selectedId ?? listed[0]?.id ?? null,
@@ -365,6 +393,11 @@ export class Project {
       live: Object.fromEntries(Object.entries(live).filter(([id]) => !over.has(id))),
     });
   }
+}
+
+/** Differs when the prompt wrote to a file, or something of it was undone. */
+function whatChanged(prompt: PromptGraph | undefined): string {
+  return (prompt?.changes ?? []).map(({ id, undone }) => `${id}${undone}`).join();
 }
 
 /** Adds or replaces prompts, newest first. */

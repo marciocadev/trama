@@ -65,13 +65,14 @@ export function projectPath(root: string, file: string): string | null {
 }
 
 /**
- * Whether Trama may write to a file: it is in the project, and not in `.trama`. A link counts by the
- * place where it is, because it can be replaced without touching what it leads to.
+ * Where a file of the user is, relative to the project, or null outside of it and in `.trama`. A
+ * link counts by its own place and not by what it leads to: Trama can show where it leads, or put
+ * something else there, without touching the other side.
  */
-export function isWritable(root: string, file: string): boolean {
+export function placeInProject(root: string, file: string): string | null {
   const path = resolve(root, file);
   const real = pathWithin(root, join(realPath(dirname(path)), basename(path)));
-  return real !== null && real !== "" && !isTramaPath(real);
+  return real && !isTramaPath(real) ? real : null;
 }
 
 /** Empty for the project itself, and null outside. `path` has no links. */

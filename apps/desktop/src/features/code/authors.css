@@ -1,0 +1,39 @@
+/* The marks of who wrote each line. Monaco draws them and only takes the names of classes. */
+.author-asked {
+  --author: var(--asked);
+}
+.author-inferred {
+  --author: var(--inferred);
+}
+.author-constraint {
+  --author: var(--constraint);
+}
+.author-none {
+  --author: var(--link);
+}
+
+/* It fills the space between the number and the code, so all of that shows the name. */
+.author-bar::after {
+  position: absolute;
+  inset: 0 10px 0 auto;
+  width: 3px;
+  background: var(--author);
+  content: "";
+}
+
+.author-label::before {
+  position: absolute;
+  right: 16px;
+  left: 5px;
+  overflow: hidden;
+  color: var(--author);
+  font: 600 10px / 20px var(--font);
+  text-align: center;
+}
+.author-label.author-none::before {
+  color: var(--ink-3);
+}
+
+.author-chosen {
+  background: color-mix(in srgb, var(--author) 11%, transparent);
+}

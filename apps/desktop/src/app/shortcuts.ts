@@ -4,6 +4,7 @@ import { type Controller, useController } from "./controller.ts";
 const ACTIONS: Record<string, (controller: Controller) => void> = {
   "1": (controller) => controller.setTab("prompt"),
   "2": (controller) => controller.setTab("graph"),
+  "3": (controller) => controller.setTab("code"),
   n: (controller) => controller.newPrompt(),
   o: (controller) => void controller.pickProject(),
   // A Mac closes the window with it before the page knows.

@@ -18,6 +18,32 @@ export type GraphView = {
   reply: string;
 };
 
+/** What the user is reading in the Code tab of one project. It is lost when the app closes too. */
+export type CodeView = {
+  file: string | null;
+  /** A line to go to when the file is on screen. */
+  line: number | null;
+  /** Whether the panel that says why the file changed is there. */
+  why: boolean;
+  /** Whether the explorer has only what the selected prompt changed. */
+  changedOnly: boolean;
+  /** Folders that the user opened, and the ones they closed where all of them start open. */
+  opened: readonly string[];
+  closed: readonly string[];
+  /** The name that the user looks for. Null while they are not. */
+  query: string | null;
+};
+
+export const NEW_CODE: CodeView = {
+  file: null,
+  line: null,
+  why: true,
+  changedOnly: false,
+  opened: [],
+  closed: [],
+  query: null,
+};
+
 export const NEW_VIEW: GraphView = {
   open: PROMPT_NODE,
   file: null,

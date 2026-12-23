@@ -1,5 +1,6 @@
 import type { PromptGraph, UndoPlan } from "@trama/core/protocol";
 import { createContext, use } from "react";
+import { foldersOf } from "../features/code/tree.ts";
 import { firstChangedLine } from "../features/detail/diff.ts";
 import { approvalOf, stepsToReview, toggleStep } from "../features/plan/review.ts";
 import type { Backend } from "../lib/backend.ts";
@@ -18,15 +19,15 @@ import { Store, useStore } from "../lib/store.ts";
 import type { Theme } from "../lib/theme.ts";
 import { describeNews, type News } from "./news.ts";
 import { EMPTY, Project, type ProjectState, problemOf } from "./project.ts";
-import { type GraphView, NEW_VIEW } from "./view.ts";
+import { type CodeView, type GraphView, NEW_CODE, NEW_VIEW } from "./view.ts";
 
-export type Tab = "prompt" | "graph";
+export type Tab = "prompt" | "graph" | "code";
 export type Viewport = { x: number; y: number; zoom: number };
 /** `prompts` are the numbers of the ones that are not finished. */
 export type Closing = { root: string; name: string; prompts: readonly number[] };
 
-/** A file of the project, and the change that says which line to show. */
-export type FileToOpen = { file: string; changeId: string };
+/** A file of the project, and the line to show, or the change that says which one. */
+export type FileToOpen = { file: string } & ({ line: number } | { changeId: string });
 
 /** The question before an undo. */
 export type Undoing = {
@@ -46,6 +47,8 @@ export type AppState = {
   scope: "prompt" | "all";
   /** By prompt. A prompt that the user did not touch is not here. */
   views: Readonly<Record<string, GraphView>>;
+  /** The Code tab, by the folder of the project. */
+  code: Readonly<Record<string, CodeView>>;
   settings: Settings;
   project: Project | null;
   /** A folder that waits for the user to say whether they trust it. */
@@ -96,6 +99,7 @@ export class Controller {
       tab: "prompt",
       scope: "prompt",
       views: {},
+      code: {},
       settings: loadSettings(storage),
       project: null,
       untrusted: null,
@@ -166,8 +170,45 @@ export class Controller {
 
   /** Selects the prompt before (-1) or after (+1) the current one. */
   readonly step = (offset: -1 | 1): void => {
-    const target = neighbour(this.store.get().project?.store.get() ?? null, offset);
-    if (target) this.showPrompt(target);
+    const { project, tab } = this.store.get();
+    const target = neighbour(project?.store.get() ?? null, offset);
+    if (!target) return;
+    // The Code tab marks what the selected prompt changed, so it has something to show too.
+    if (tab === "code") project?.select(target);
+    else this.showPrompt(target);
+  };
+
+  readonly codeView = (): CodeView =>
+    this.store.get().code[this.store.get().project?.root ?? ""] ?? NEW_CODE;
+
+  readonly changeCode = (change: Partial<CodeView>): void => {
+    const { project, code } = this.store.get();
+    if (!project) return;
+    this.store.update({ code: { ...code, [project.root]: { ...this.codeView(), ...change } } });
+  };
+
+  /** Shows a file in the Code tab, with its folders open. */
+  readonly readFile = (file: string, line: number | null = null): void => {
+    const { opened, closed } = this.codeView();
+    const folders = foldersOf(file);
+    this.changeCode({
+      file,
+      line,
+      query: null,
+      opened: [...new Set([...opened, ...folders])],
+      closed: closed.filter((folder) => !folders.includes(folder)),
+    });
+    this.store.update({ tab: "code" });
+  };
+
+  /** Shows a file in the Code tab where a change begins. */
+  readonly readChanged = (file: string, changeId: string): Promise<void> =>
+    this.#attempt(async () => this.readFile(file, await this.#lineOf({ file, changeId })));
+
+  /** Shows in the graph what a node changed in a file. */
+  readonly showDiff = (promptId: string, node: string, file: string): void => {
+    this.showPrompt(promptId);
+    this.changeView(promptId, { open: node, file });
   };
 
   /** Puts the text of an earlier prompt back in the box. */
@@ -410,9 +451,8 @@ export class Controller {
         this.askForEditor(next);
         return;
       }
-      const { patch } = await project.readChange(next.changeId);
+      const line = await this.#lineOf(next);
       try {
-        const line = patch === null ? 1 : firstChangedLine(patch);
         await this.backend.openFile(project.root, next.file, line, editor);
       } catch (error) {
         if (problemOf(error).code !== "editor_missing") throw error;
@@ -513,6 +553,12 @@ export class Controller {
     if (this.store.get().undoing === asked) this.store.update({ undoing: next });
     // The user closed the question meanwhile, but still has to know what went wrong.
     else if (next?.problem) this.store.update({ error: next.problem });
+  }
+
+  async #lineOf(target: FileToOpen): Promise<number> {
+    if ("line" in target) return target.line;
+    const content = await this.store.get().project?.readChange(target.changeId);
+    return content?.patch ? firstChangedLine(content.patch) : 1;
   }
 
   #graph(promptId: string): PromptGraph | undefined {
@@ -617,6 +663,11 @@ export function useProject<S>(select: (state: ProjectState) => S): S;
 export function useProject<S>(select?: (state: ProjectState) => S): ProjectState | S {
   const store = useApp(({ project }) => project?.store) ?? NO_PROJECT;
   return useStore<ProjectState, ProjectState | S>(store, select ?? identity);
+}
+
+/** What the Code tab shows of the project on screen. */
+export function useCode(): CodeView {
+  return useApp(({ code, project }) => code[project?.root ?? ""] ?? NEW_CODE);
 }
 
 export function useView(promptId: string): GraphView {
