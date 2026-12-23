@@ -1,5 +1,6 @@
 import { GraphTab } from "../features/graph/GraphTab.tsx";
 import { PromptTab } from "../features/prompt/PromptTab.tsx";
+import { ThemePanel } from "../features/theme/ThemePanel.tsx";
 import { useApp } from "./controller.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { HistoryPanel } from "./HistoryPanel.tsx";
@@ -8,14 +9,16 @@ import { RecentPrompts } from "./RecentPrompts.tsx";
 import { useShortcuts } from "./shortcuts.ts";
 import { TitleBar } from "./TitleBar.tsx";
 import { TrustDialog } from "./TrustDialog.tsx";
+import { useTheme } from "./theme.ts";
 
 export function App() {
   const { tab, settings } = useApp();
   useShortcuts();
+  useTheme();
   return (
-    <div className="flex h-full flex-col bg-linear-to-b from-frame-a to-frame-b px-[9px] pb-[9px]">
+    <div className="flex h-full flex-col bg-(image:--frame-fill) px-[9px] pb-[9px]">
       <TitleBar />
-      <div className="flex min-h-0 flex-1 flex-col bg-linear-to-b from-page-a to-page-b">
+      <div className="flex min-h-0 flex-1 flex-col bg-(image:--page-fill)">
         <NavigationBar />
         <RecentPrompts />
         <div className="flex min-h-0 flex-1">
@@ -31,6 +34,7 @@ export function App() {
         </div>
       </div>
       <ErrorMessage />
+      <ThemePanel />
       <TrustDialog />
     </div>
   );

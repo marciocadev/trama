@@ -1,4 +1,4 @@
-import { ArrowUpRight, ChevronDown, CornerDownLeft, Folder, PencilLine } from "lucide-react";
+import { AtSign, ChevronDown, CornerDownLeft, Folder, PencilLine } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useApp, useController, useProject } from "../../app/controller.ts";
 import { folderName } from "../../app/project.ts";
@@ -91,20 +91,20 @@ export function PromptBox() {
 
   const empty = draft.trim() === "";
   return (
-    <div className="relative w-[652px] max-w-full rounded-hero border border-line bg-raised px-3.5 pb-[18px]">
+    <div className="relative w-[652px] max-w-full rounded-hero border border-line bg-raised p-3.5 pt-0">
       <PencilLine
         size={18}
         aria-hidden="true"
-        className="pointer-events-none absolute top-[22px] left-[22px] text-ink-3"
+        className="pointer-events-none absolute top-6 left-[22px] text-ink-3"
       />
       {/* The space above and below stays outside the area that scrolls. */}
-      <div className="relative py-[19px]">
+      <div className="relative py-[21px]">
         <textarea
           ref={input}
           rows={1}
           value={draft}
           aria-label="What do you want to build?"
-          placeholder="What do you want to build?"
+          placeholder="Describe a change, or ask about the code"
           role="combobox"
           aria-autocomplete="list"
           aria-expanded={open}
@@ -123,7 +123,7 @@ export function PromptBox() {
       </div>
       <div className="flex gap-2">
         <Pill onClick={addFile} disabled={!project || connection !== "ready"}>
-          <ArrowUpRight size={14} aria-hidden="true" />
+          <AtSign size={14} aria-hidden="true" />
           Add a file
         </Pill>
         <ProjectMenu />

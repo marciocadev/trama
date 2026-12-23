@@ -6,7 +6,8 @@ mod wsl;
 
 use engine::{Engines, Error, Output};
 use serde_json::Value;
-use tauri::{AppHandle, Manager, State, ipc::Channel};
+use std::{thread, time::Duration};
+use tauri::{AppHandle, Manager, State, ipc::Channel, webview::PageLoadEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 
@@ -72,6 +73,20 @@ pub fn run() {
                 }
             })?;
             Ok(())
+        })
+        // The window starts hidden, and the page shows it with the colours of the user. A page that
+        // fails cannot do it, and nobody would know that Trama is open.
+        .on_page_load(|webview, page| {
+            if page.event() != PageLoadEvent::Finished {
+                return;
+            }
+            let window = webview.window();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_secs(3));
+                if !window.is_visible().unwrap_or(false) {
+                    let _ = window.show();
+                }
+            });
         })
         .manage(Engines::default())
         .invoke_handler(tauri::generate_handler![

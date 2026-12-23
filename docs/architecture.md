@@ -96,6 +96,19 @@ They have no background, so each one is only threads on whatever is behind it. T
 
 Do not run `tauri icon` on `icon.svg` over this folder: it makes every size from one drawing, without the small one and without the margin. To draw a size again, run it with `--png <size>` and `-o` for another folder.
 
+### The theme
+
+"Theme…" in the menu of the title bar opens an editor with one to three colours, their intensity and grain. `src/lib/theme.ts` turns that into values for the tokens of `tokens.css`, and `src/app/theme.ts` writes them on the root element.
+
+- **Without a theme nothing is written**, so the window is the one of `tokens.css`, pixel by pixel.
+- **The look without a theme is the pink swatch at 60% of intensity**, so that is what the editor shows after "Reset". Below it the colours are muted, and above it they get vivid. The surfaces were measured at 0%, 60% and 100% on pictures of the reference, and the values between them are worked out.
+- **The colours go from top to bottom of the frame and of the page**, the only two surfaces with a gradient. The first colour also gives a hint to the lines, the grey texts and the main button.
+- **The cards stay neutral, and what carries meaning never changes**: the colours of the kinds and of the states, the white text and the mark.
+- **Text stays readable by construction.** No surface gets lighter than a limit, and the grey texts get lighter until they have enough contrast. The frame gets much lighter than the page, so what is on it has its own greys (`on-frame` in `index.css`). The test measures every swatch and the whole pad.
+- **A drag changes the tokens and does not draw the components again.** What is on screen is in `controller.theme`, apart from the rest of the state, and is saved when the user stops for 0.2 s.
+- **Grain is a file**, `src/styles/grain.png`, because the content policy has no `data:`. `scripts/draw-grain.mjs` draws it. A background image has no opacity of its own, so the gradient is drawn again over the texture, more or less transparent.
+- **The window starts hidden**, and the page shows it after it has its colours. If the page fails, Rust shows it 3 s after it loads.
+
 ## Where the engine runs
 
 The engine always runs in the same system as the project, and so do Claude and the database.
@@ -219,7 +232,7 @@ Measured on 2026-12-22 on Ubuntu 26.04 in WSL2, with the real window on a virtua
 | Does closing the window end the engine and Claude during a run?      | Yes, in about a second                          |
 | Do moving, resizing, the minimum size, maximizing and minimizing work without a native frame? | Yes            |
 
-The Prompt tab was measured against `docs/design/trama-visual.html` at 1280 × 820. The box, the tabs, the bars and the page have the same size and height. Two things came after these captures: the window buttons became smaller, one every 16 px with icons of 7 px, and the selected tab curves into the page (`tab-feet` in `index.css`). Captures: [1280 × 820](design/phase-2/prompt-1280x820.png) and [880 × 600](design/phase-2/prompt-880x600.png).
+The Prompt tab was measured against `docs/design/trama-visual.html` at 1280 × 820. The box, the tabs, the bars and the page have the same size and height. Three things came after these captures: the window buttons became smaller, one every 16 px with icons of 7 px; the selected tab curves into the page (`tab-feet` in `index.css`); and the mark is whole, above a title and the box, instead of half hidden behind it. Captures: [1280 × 820](design/phase-2/prompt-1280x820.png) and [880 × 600](design/phase-2/prompt-880x600.png).
 
 All tests also pass on Node 22.24.0 in a clean copy. With Volta, `pnpm` picks its own Node whatever comes first on the `PATH`: `pnpm exec node -v` tells which one it is.
 
@@ -294,3 +307,20 @@ Not tested yet: a prompt with the real Claude on macOS, the warnings that each s
 - **Two processes could not create the database together.** One of them failed at once with "database is locked", because SQLite ignores `busy_timeout` while a file changes to WAL. `openDb` tries again for up to 5 seconds. A Windows runner found it.
 - **The first prompt from a terminal was stuck at "Loading…" in the app.** Nobody selected it. And an app that was already open did not notice `/trama:on`. The engine now looks for `.trama/` until the project is on, and announces the prompts it finds.
 - **GitHub may have no Mac to give.** It cancels a job that waited for 15 minutes. Nothing is published then, and "Re-run failed jobs" goes on from there.
+
+## Theme results
+
+Measured on 2026-12-23 in the real window on Linux (WSL2 without a graphics card, on a virtual display) and in headless Chromium.
+
+| Question                                                             | Result                                          |
+| -------------------------------------------------------------------- | ----------------------------------------------- |
+| Is the window without a theme the same as before?                    | Yes. No pixel is different in Chromium, on both tabs, at 100%, 110%, 125% and 150% |
+| Does the theme come back, without a flash of the old colours?        | Yes. The first colour that the window shows on the screen is already the one of the theme |
+| Is a drag smooth?                                                    | In Chromium, 60 frames per second with 60 steps, the same as moving the graph. In the Linux window without a graphics card, 10 to 18 with 20 steps, and 7 to 13 with grain |
+| Does grain change how light a surface is?                            | No. At the most, the mean of a channel changes by 3 of 255 |
+
+Every change of a theme draws the whole window again, which is what takes the time without a graphics card.
+
+Captures: [one colour, in Chromium](design/theme/one-colour-1280x820.png) and [three colours with grain, in the Linux window](design/theme/linux-1280x820.png).
+
+Not tested yet: Windows and macOS.

@@ -143,5 +143,7 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
       listener(maximized);
     },
     close: () => {},
+    setBackground: () => {},
+    show: () => {},
   };
 }

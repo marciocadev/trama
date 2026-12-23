@@ -13,6 +13,7 @@
         "preventOverflow": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
+        "visible": false,
         "backgroundColor": "#231b1d"
       }
     ]

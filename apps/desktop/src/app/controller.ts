@@ -12,6 +12,7 @@ import {
   withLayout,
 } from "../lib/settings.ts";
 import { Store, useStore } from "../lib/store.ts";
+import type { Theme } from "../lib/theme.ts";
 import { EMPTY, type Need, Project, type ProjectState, problemOf } from "./project.ts";
 import { type GraphView, NEW_VIEW } from "./view.ts";
 
@@ -31,16 +32,23 @@ export type AppState = {
   /** Whether a project that is turned on now keeps its history in git. */
   keepHistory: boolean;
   maximized: boolean;
+  /** Whether the panel that changes the theme is open. */
+  themeOpen: boolean;
   /** Grows when the prompt box must take the focus. */
   focus: number;
   /** The last action that failed, until the user acts again. */
   error: string | null;
 };
 
+/** A theme is saved when the user stops for this long, and not at each step of a drag. */
+const SAVE_THEME_MS = 200;
+
 /** Every action of the user. Components call it and follow `store`. */
 export class Controller {
   readonly backend: Backend;
   readonly store: Store<AppState>;
+  /** What is on screen now. Apart from `store`, so a drag draws the colours and not the components. */
+  readonly theme: Store<{ current: Theme | null }>;
   readonly #storage: SettingsStorage;
   readonly #projects = new Map<string, Project>();
   /** Where each graph was when it was last on screen. */
@@ -49,6 +57,7 @@ export class Controller {
   #answerTrust: ((trusted: boolean) => void) | null = null;
   #submitting = false;
   #approving = false;
+  #savingTheme: ReturnType<typeof setTimeout> | undefined;
 
   constructor(backend: Backend, storage: SettingsStorage) {
     this.backend = backend;
@@ -62,9 +71,11 @@ export class Controller {
       untrusted: null,
       keepHistory: true,
       maximized: false,
+      themeOpen: false,
       focus: 0,
       error: null,
     });
+    this.theme = new Store({ current: this.store.get().settings.theme });
     backend.followMaximized((maximized) => {
       if (maximized !== this.store.get().maximized) this.store.update({ maximized });
     });
@@ -79,6 +90,15 @@ export class Controller {
   };
 
   readonly setModel = (model: string | null): void => this.#save({ model });
+
+  readonly showTheme = (themeOpen: boolean): void => this.store.update({ themeOpen });
+
+  /** Null is the look without a theme. */
+  readonly setTheme = (theme: Theme | null): void => {
+    this.theme.update({ current: theme });
+    clearTimeout(this.#savingTheme);
+    this.#savingTheme = setTimeout(() => this.#save({ theme }), SAVE_THEME_MS);
+  };
 
   readonly setKeepHistory = (keepHistory: boolean): void => this.store.update({ keepHistory });
 

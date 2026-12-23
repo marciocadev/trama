@@ -1,5 +1,6 @@
 /** What the app remembers between sessions. Everything about prompts lives in the project. */
 import { z } from "zod";
+import { Theme } from "./theme.ts";
 
 const Settings = z.object({
   /** Most recent first. A folder is here only after the user said they trust it. */
@@ -12,6 +13,8 @@ const Settings = z.object({
   layouts: z
     .record(z.string(), z.record(z.string(), z.object({ x: z.number(), y: z.number() })))
     .default({}),
+  /** Null for the look of `tokens.css`. A damaged one must not take the rest of the settings along. */
+  theme: Theme.nullable().catch(null).default(null),
 });
 export type Settings = z.infer<typeof Settings>;
 export type Positions = Readonly<Record<string, { x: number; y: number }>>;
