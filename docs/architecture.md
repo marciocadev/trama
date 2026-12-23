@@ -69,6 +69,8 @@ React page  ──invoke──►  Rust  ──stdin──►  engine (one per o
 - **In a normal browser**, `src/demo` takes the place of Tauri and the engine and speaks the same protocol. `?demo=` opens each situation: `empty`, `new`, `loading`, `missing`, `logged_out`, `already_open`, `stopped`, `no_node`, `running`, `permission`, `done`, `large`.
 - **The page freezes `Object.prototype` itself**, in `main.tsx`, after its libraries load. `freezePrototype` of Tauri does it before, and the graph library cannot start then. That only fails in the packaged app, so the page does the same everywhere.
 - **Notifications** go through a command of Rust, only when the window does not have the focus: when a plan or a permission waits, and when a prompt ends, also one from the terminal. A prompt that the user stopped, or that came from the history, sends none (`src/app/news.ts`). A click on one brings the window back.
+- **"Open in editor"** starts the editor that the user chose, never the default program of the system: the names of the files come from Claude, and Windows runs a `.bat` or a `.js` that is opened. `src/lib/editors.ts` has the editors and their options, taken from the documentation of each one. `src-tauri/src/editor.rs` finds the program and starts it without a shell, with the full path of the file as an argument. It refuses a `.cmd`, which `cmd.exe` would read, and a file that is outside the project after links are followed.
+- **Files of a project in WSL** open on Windows by their `\\wsl.localhost\` path, which every editor accepts. Windows cannot follow the links inside a distribution, so a file behind one counts as missing.
 
 ### The graph
 

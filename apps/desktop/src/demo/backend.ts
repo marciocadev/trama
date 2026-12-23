@@ -132,6 +132,16 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
       answer({ ok: true, data: handle(request) });
     },
 
+    // Three editors, and the first place of each. Nothing opens.
+    findPrograms: async (groups) =>
+      groups.map((places) =>
+        /(?:^|[\\/])(?:code|cursor|webstorm(?:64)?|mate)(?:\.exe)?$/i.test(places[0] ?? "")
+          ? (places[0] ?? null)
+          : null,
+      ),
+    checkFile: async () => {},
+    openFile: async () => {},
+
     readLicenses: async () => "The app has the licenses. This demonstration does not.",
     notify: (title, body) => console.info(`Notification: ${title}. ${body}`),
     minimize: () => {},

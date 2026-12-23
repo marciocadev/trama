@@ -36,6 +36,18 @@ export function parseDiff(patch: string): DiffLine[] {
   return lines.map((line) => ({ ...line, text: line.text.replace(/\r$/, "") }));
 }
 
+/** Where to look in the file as it is after the change. */
+export function firstChangedLine(patch: string): number {
+  let next = 1;
+  for (const line of parseDiff(patch)) {
+    if (line.kind === "hunk") next = Number(HUNK.exec(line.text)?.[2]);
+    else if (line.kind === "same") next++;
+    else if (line.kind !== "note") break;
+  }
+  // An empty file starts at 0 in a diff.
+  return Math.max(next, 1);
+}
+
 /** Control and invisible characters, and the ones that change the direction of the text. */
 const HIDDEN = /(?!\t|\n|\ufe0f)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
 

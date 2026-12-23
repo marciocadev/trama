@@ -40,6 +40,9 @@ function createBackend(root: string) {
       if (!engine) throw new BackendError("not_running", "The engine is not running.");
       engine.stdin?.write(`${JSON.stringify(request)}\n`);
     },
+    findPrograms: async (groups) => groups.map(() => null),
+    checkFile: async () => {},
+    openFile: async () => {},
     readLicenses: async () => "",
     notify: (title) => void notified.push(title),
     minimize: () => {},

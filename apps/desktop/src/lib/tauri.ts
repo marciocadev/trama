@@ -29,6 +29,10 @@ export function createTauriBackend(): Backend {
     startEngine: (root, onOutput) =>
       call<void>("engine_start", { root, output: new Channel<EngineOutput>(onOutput) }),
     send: (root, request) => call<void>("engine_send", { root, request }),
+    findPrograms: (groups) => call<(string | null)[]>("find_programs", { groups }),
+    checkFile: (root, file) => call<void>("file_check", { root, file }),
+    openFile: (root, file, line, { program, args }) =>
+      call<void>("file_open", { root, file, line, program, args }),
     readLicenses: () => call<string>("licenses"),
     notify: (title, body) => {
       if (document.hasFocus()) return;

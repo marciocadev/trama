@@ -1,5 +1,5 @@
 import type { ChangeContent, ChangeView, PromptGraph } from "@trama/core/protocol";
-import { Check, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, SquarePen, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useApp, useController } from "../../app/controller.ts";
 import { problemOf } from "../../app/project.ts";
@@ -56,12 +56,13 @@ export function DiffView({
       aria-label={`Changes in ${file}`}
       className="absolute inset-0 z-10 flex flex-col bg-page-b focus:outline-none"
     >
-      <header className="flex shrink-0 items-center gap-1 border-b border-line-soft py-2 pr-2 pl-[18px]">
+      <header className="@container flex shrink-0 items-center gap-1 border-b border-line-soft py-2 pr-2 pl-[18px]">
         <h2 title={file} className="min-w-0 truncate font-mono text-small select-text">
           {revealHidden(file)}
         </h2>
-        <span className="px-2 text-small">{lines && <Lines {...lines} />}</span>
+        <span className="shrink-0 px-2 text-small">{lines && <Lines {...lines} />}</span>
         <span className="flex-1" />
+        <OpenInEditor key={file} file={file} changeId={changes.at(-1)?.id ?? ""} />
         <Pill
           aria-pressed={reviewed}
           onClick={() =>
@@ -108,6 +109,42 @@ export function DiffView({
         ))}
       </div>
     </section>
+  );
+}
+
+/** The last change has the line numbers of the file as it is now. */
+function OpenInEditor({ file, changeId }: { file: string; changeId: string }) {
+  const controller = useController();
+  const project = useApp((state) => state.project);
+  const editor = useApp((state) => state.settings.editor);
+  const [problem, setProblem] = useState<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new change may have deleted the file
+  useEffect(() => {
+    if (!project) return;
+    let current = true;
+    const check = () =>
+      controller.backend.checkFile(project.root, file).then(
+        () => current && setProblem(null),
+        (reason: unknown) => current && setProblem(problemOf(reason).message),
+      );
+    void check();
+    // The user may delete the file, or bring it back, in another window.
+    window.addEventListener("focus", check);
+    return () => {
+      current = false;
+      window.removeEventListener("focus", check);
+    };
+  }, [controller, project, file, changeId]);
+  return (
+    <Pill
+      disabled={problem !== null}
+      title={problem ?? `Open in ${editor?.name ?? "editor"}`}
+      className="shrink-0"
+      onClick={() => void controller.openInEditor({ file, changeId })}
+    >
+      <SquarePen size={14} aria-hidden="true" />
+      <span className="@max-[600px]:sr-only">Open in editor</span>
+    </Pill>
   );
 }
 

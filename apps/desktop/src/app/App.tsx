@@ -2,6 +2,7 @@ import { GraphTab } from "../features/graph/GraphTab.tsx";
 import { PromptTab } from "../features/prompt/PromptTab.tsx";
 import { ThemePanel } from "../features/theme/ThemePanel.tsx";
 import { useApp } from "./controller.ts";
+import { EditorDialog } from "./EditorDialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { HistoryPanel } from "./HistoryPanel.tsx";
 import { LicensesDialog } from "./LicensesDialog.tsx";
@@ -37,6 +38,7 @@ export function App() {
       <ErrorMessage />
       <ThemePanel />
       <LicensesDialog />
+      <EditorDialog />
       <TrustDialog />
     </div>
   );

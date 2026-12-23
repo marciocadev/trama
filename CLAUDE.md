@@ -20,6 +20,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
   - `src/app/controller.ts` has every action of the user; components call it and follow its store.
   - `src/features/graph` draws the graph, `plan` approves it, `detail` shows steps, diffs and permissions.
   - `src-tauri/src/wsl.rs` starts the engine inside WSL, and `login.sh` finds the user's `PATH`.
+  - `src/lib/editors.ts` knows how each editor opens a file, and `src-tauri/src/editor.rs` starts it.
   - `src/lib/theme.ts` turns the theme of the user into tokens, and `src/features/theme` edits it.
   - `src/demo` replaces Tauri and the engine in a normal browser. `?demo=` opens each situation.
 

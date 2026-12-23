@@ -50,6 +50,14 @@ pub enum Error {
     NotRunning,
     #[error("This operation is not in the protocol.")]
     UnknownOperation,
+    #[error("This file is no longer in the project.")]
+    FileMissing,
+    #[error("This file is outside the project, so Trama does not open it.")]
+    FileOutside,
+    #[error("Trama did not find the editor.")]
+    EditorMissing,
+    #[error("The editor stopped with an error ({0}).")]
+    EditorFailed(ExitStatus),
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -59,12 +67,16 @@ pub enum Error {
 }
 
 impl Error {
-    fn code(&self) -> &'static str {
+    pub(crate) fn code(&self) -> &'static str {
         match self {
             Self::NotAFolder => "not_a_folder",
             Self::NodeMissing => "node_missing",
             Self::NodeOutdated(_) => "node_outdated",
             Self::NotRunning => "not_running",
+            Self::FileMissing => "file_missing",
+            Self::FileOutside => "file_outside",
+            Self::EditorMissing => "editor_missing",
+            Self::EditorFailed(_) => "editor_failed",
             Self::UnknownOperation | Self::Io(_) | Self::Tauri(_) | Self::Notification(_) => {
                 "internal"
             }
@@ -177,7 +189,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The engine runs where the project is: in WSL, or here with the Node that comes with the app.
 fn engine_command(root: &str, engine: &Path, plugin: &Path) -> io::Result<Command> {
-    #[allow(unused_mut)]
     let mut command = match WslFolder::parse(root) {
         Some(folder) if cfg!(windows) => folder.engine(engine, plugin),
         _ => {
@@ -190,14 +201,20 @@ fn engine_command(root: &str, engine: &Path, plugin: &Path) -> io::Result<Comman
             command
         }
     };
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    hide_console(&mut command);
     Ok(command)
 }
+
+/// Windows opens a console for a program that has no window of its own.
+#[cfg(windows)]
+pub fn hide_console(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(unix)]
+pub fn hide_console(_: &mut Command) {}
 
 /// `scripts/prepare-sidecar.mjs` downloads it, and the bundle puts it next to the app.
 fn own_node() -> io::Result<PathBuf> {
@@ -207,13 +224,13 @@ fn own_node() -> io::Result<PathBuf> {
 
 /// Windows gives every program the same environment.
 #[cfg(windows)]
-fn with_login(program: &Path) -> Command {
+pub fn with_login(program: &Path) -> Command {
     Command::new(program)
 }
 
 /// An app that starts from an icon does not have the PATH of a terminal, where Claude Code may be.
 #[cfg(unix)]
-fn with_login(program: &Path) -> Command {
+pub fn with_login(program: &Path) -> Command {
     const SCRIPT: &str = concat!(include_str!("login.sh"), "exec \"$@\"\n");
     let mut command = Command::new("/bin/sh");
     command.args(["-c", SCRIPT, "sh"]).arg(program);

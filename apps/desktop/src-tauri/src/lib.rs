@@ -1,12 +1,13 @@
 //! The window. It starts the engine, passes messages on and opens native dialogs.
 //! Rules live in `packages/core`, never here.
 
+mod editor;
 mod engine;
 mod wsl;
 
 use engine::{Engines, Error, Output};
 use serde_json::Value;
-use std::{fs, thread, time::Duration};
+use std::{fs, path::PathBuf, thread, time::Duration};
 use tauri::{AppHandle, Manager, State, ipc::Channel, path::BaseDirectory, webview::PageLoadEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
@@ -43,6 +44,30 @@ fn engine_start(
 #[tauri::command(async)]
 fn engine_send(engines: State<'_, Engines>, root: &str, request: Value) -> Result<(), Error> {
     engines.send(root, &request)
+}
+
+/// Which of these programs are on this computer. The page knows the editors and where they are.
+#[tauri::command(async)]
+fn find_programs(groups: Vec<Vec<String>>) -> Vec<Option<PathBuf>> {
+    editor::find(&groups)
+}
+
+/// Fails when `file_open` would not open the file, and says why.
+#[tauri::command(async)]
+fn file_check(root: &str, file: &str) -> Result<(), Error> {
+    editor::file_of(root, file).map(drop)
+}
+
+/// Opens a file of the project in the editor of the user.
+#[tauri::command(async)]
+fn file_open(
+    root: &str,
+    file: &str,
+    line: u32,
+    program: &str,
+    args: Vec<String>,
+) -> Result<(), Error> {
+    editor::open(root, file, line, program, &args)
 }
 
 /// The licenses of the software inside the app. `apps/desktop/resources.ts` writes the file.
@@ -102,6 +127,9 @@ pub fn run() {
             pick_folder,
             engine_start,
             engine_send,
+            find_programs,
+            file_check,
+            file_open,
             licenses,
             notify
         ])
