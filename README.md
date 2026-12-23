@@ -105,7 +105,7 @@ See [docs/architecture.md](docs/architecture.md) for how the parts fit together 
 
 ## Credits
 
-The graph is drawn with [React Flow](https://reactflow.dev), by xyflow.
+Trama uses [React Flow](https://reactflow.dev), by xyflow, to draw the graph. It is free software too, under the MIT license.
 
 ## License
 
