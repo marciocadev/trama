@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { text } from "node:stream/consumers";
+import { Worker } from "node:worker_threads";
 import { expect, test } from "vitest";
 import {
   dataVersion,
@@ -74,6 +76,31 @@ test("processes that start together create the database once and number prompts 
   const row = db.prepare("SELECT count(*) AS n, max(number) AS last FROM prompts").get();
   db.close();
   expect({ ...row }).toEqual({ n: 20, last: 20 });
+});
+
+test("two processes can create the same database at the same instant", async () => {
+  const folder = createFolder();
+  const script = `
+    const { workerData: { source, folder, arrived } } = require("node:worker_threads");
+    import(source).then(({ openDb }) => {
+      for (let round = 0; round < arrived.length; round += 1) {
+        Atomics.add(arrived, round, 1);
+        while (Atomics.load(arrived, round) < 2);
+        openDb(folder + "/" + round + ".db").close();
+      }
+    });`;
+  const workerData = {
+    source: new URL("../src/db.ts", import.meta.url).href,
+    folder,
+    arrived: new Int32Array(new SharedArrayBuffer(4 * 40)),
+  };
+  const workers = [1, 2].map(() => new Worker(script, { eval: true, workerData }));
+  try {
+    await Promise.all(workers.map((worker) => once(worker, "exit")));
+  } finally {
+    // When one fails, the other would wait for it forever.
+    await Promise.all(workers.map((worker) => worker.terminate()));
+  }
 });
 
 test("a write from another process says which prompt changed", () => {

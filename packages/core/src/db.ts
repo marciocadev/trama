@@ -3,17 +3,39 @@ import { MIGRATIONS } from "./migrations.ts";
 
 export type Db = DatabaseSync;
 
+const BUSY_TIMEOUT = 5000;
+
 export function openDb(path: string): Db {
   const db = new DatabaseSync(path);
   try {
     // Hooks, the MCP server and the engine write from separate processes.
-    db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT}; PRAGMA foreign_keys = ON;`);
+    useWal(db);
     migrate(db);
     return db;
   } catch (error) {
     db.close();
     throw error;
   }
+}
+
+/** SQLite fails at once, whatever `busy_timeout` says, when two processes turn WAL on together. */
+function useWal(db: Db): void {
+  const end = Date.now() + BUSY_TIMEOUT;
+  while (true) {
+    try {
+      db.exec("PRAGMA journal_mode = WAL");
+      return;
+    } catch (error) {
+      if (!isBusy(error) || Date.now() > end) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+}
+
+function isBusy(error: unknown): boolean {
+  // The low byte is SQLITE_BUSY; the others say why it was busy.
+  return error instanceof Error && "errcode" in error && (Number(error.errcode) & 0xff) === 5;
 }
 
 const inTransaction = new WeakSet<Db>();
