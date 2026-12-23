@@ -4,12 +4,13 @@ import { join } from "node:path";
 import {
   beat,
   createAppPrompt,
+  finishPrompt,
   getPrompt,
   getSession,
   openProjectDb,
   readGraph,
 } from "@trama/core";
-import { decidePermission } from "@trama/core/decisions";
+import { decidePermission, undoChanges } from "@trama/core/decisions";
 import { describe, expect, test } from "vitest";
 import {
   createFolder,
@@ -88,6 +89,33 @@ describe("prompts", () => {
     const { additionalContext } = (await next()).output.hookSpecificOutput;
     expect(additionalContext).toContain("The user approved it");
     expect(additionalContext).toContain(plan.id("Login route"));
+    expect((await next()).output).toBeNull();
+  });
+
+  test("what the user undid arrives with the next prompt, once", async () => {
+    const project = createProject();
+    const { root, db } = project;
+    const { promptId, stepId } = project.work();
+    await hook(root, "pre-tool-use", write(root, "a.txt"));
+    writeFile(root, "a.txt", "hi\n");
+    await hook(root, "post-tool-use", write(root, "a.txt"));
+    finishPrompt(db, promptId, { kind: "interrupted" });
+    undoChanges(
+      db,
+      root,
+      changes(project).map(({ id }) => id),
+    );
+    const next = () => hook(root, "user-prompt-submit", { prompt: "Go on" });
+    const { additionalContext } = (await next()).output.hookSpecificOutput;
+    expect(additionalContext).toContain("the user undid work of yours");
+    const work = JSON.parse(additionalContext.split("\n").at(-1) ?? "");
+    expect(work).toEqual([
+      {
+        prompt: "P1",
+        step: { id: stepId, title: "work" },
+        files: [{ file: "a.txt", now: "deleted" }],
+      },
+    ]);
     expect((await next()).output).toBeNull();
   });
 });

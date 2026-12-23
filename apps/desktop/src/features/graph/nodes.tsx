@@ -133,12 +133,16 @@ const StepNode = memo(({ id, data }: NodeProps<Node<StepData>>) => {
   );
 });
 
-function Facts({ state, criteria, met, files, lines }: StepData) {
+function Facts({ state, criteria, met, files, undoneFiles, lines }: StepData) {
   const noun = criteria === 1 ? "criterion" : "criteria";
   const judged = state === "done" || state === "failed";
   const facts = [
-    criteria > 0 && (judged ? `${met} of ${criteria} ${noun}` : `${criteria} ${noun}`),
+    // They were checked on code that is gone.
+    criteria > 0 &&
+      state !== "undone" &&
+      (judged ? `${met} of ${criteria} ${noun}` : `${criteria} ${noun}`),
     files > 0 && `${files} ${files === 1 ? "file" : "files"}`,
+    undoneFiles > 0 && undoneFiles < files && `${undoneFiles} undone`,
   ].filter(Boolean);
   return (
     <span className="flex h-[17px] items-center justify-between gap-2">
@@ -149,7 +153,7 @@ function Facts({ state, criteria, met, files, lines }: StepData) {
 }
 
 const ExternalNode = memo(({ data }: NodeProps<Node<ExternalData>>) => {
-  const state = data.status === "proposed" ? "undecided" : data.status;
+  const state = data.undone ? "undone" : data.status === "proposed" ? "undecided" : data.status;
   return (
     <Box label={`P${data.promptNumber} · S${data.ordinal}`} hint="Earlier step" title={data.title}>
       <StateLabel look={lookOf(state)} />
@@ -164,7 +168,7 @@ const OutsideNode = memo(({ data }: NodeProps<Node<OutsideData>>) => {
   return (
     <Box
       label={
-        <span className="flex items-center gap-1.5 text-alert">
+        <span className={classes("flex items-center gap-1.5", !data.undone && "text-alert")}>
           <TriangleAlert size={12} aria-hidden="true" />
           Outside the plan
         </span>
@@ -172,9 +176,9 @@ const OutsideNode = memo(({ data }: NodeProps<Node<OutsideData>>) => {
       hint=""
       title={`${data.files} ${data.files === 1 ? "file" : "files"} changed without a step`}
       open={open}
-      tone="border-alert/60 hover:border-alert"
+      tone={!data.undone && "border-alert/60 hover:border-alert"}
     >
-      <span className="h-[17px]" />
+      <span className="h-[17px]">{data.undone && <StateLabel look={lookOf("undone")} />}</span>
       <span className="h-[17px]">{data.lines && <Lines {...data.lines} />}</span>
     </Box>
   );

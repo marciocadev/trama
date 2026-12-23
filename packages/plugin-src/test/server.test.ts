@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -13,6 +14,7 @@ import {
   step,
   type TestProject,
 } from "../../core/test/project.ts";
+import { bundlePlugin } from "../build.ts";
 import { createServer } from "../src/server.ts";
 import { pollUntil } from "../src/wait.ts";
 
@@ -64,6 +66,18 @@ test("the published server offers five tools, and none of them decides", async (
   const { tools } = await client.listTools();
   await client.close();
   expect(tools.map(({ name }) => name).sort()).toEqual(TOOLS);
+});
+
+test("nothing that Claude can call has the decisions of the user inside", async () => {
+  const { bundles, inputs } = await bundlePlugin();
+  expect(inputs.map((path) => basename(path))).toContain("changes.ts");
+  expect(inputs.filter((path) => /core.src.(?:decisions|undo)\.ts$/.test(path))).toEqual([]);
+  // The published files too, whatever built them.
+  const published = bundles.map(({ path }) => readFileSync(path, "utf8"));
+  expect(published).toHaveLength(2);
+  // The hooks tell Claude about an undo, but cannot do one.
+  expect(published.some((code) => code.includes("undone_at IS NOT NULL"))).toBe(true);
+  expect(published.some((code) => /SET (?:undone_at|reviewed_at)/.test(code))).toBe(false);
 });
 
 test("a plan goes from proposal to evidence", async () => {

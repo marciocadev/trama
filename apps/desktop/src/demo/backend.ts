@@ -125,6 +125,8 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
         "change.content": ({ changeId }) => project.content(changeId),
         "change.review": ({ changeIds, reviewed }) => project.review(changeIds, reviewed),
         "change.assign": ({ changeId, stepId }) => project.assign(changeId, stepId),
+        "undo.preview": ({ changeIds }) => project.previewUndo(changeIds),
+        "undo.apply": ({ changeIds }) => project.undo(changeIds),
         "files.search": ({ query }) => project.search(query),
       };
       // The key and the request always belong to the same operation.

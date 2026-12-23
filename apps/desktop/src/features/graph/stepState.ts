@@ -10,9 +10,11 @@ import {
   LoaderCircle,
   RefreshCw,
   ShieldCheck,
+  Undo2,
 } from "lucide-react";
 import { isActive } from "../../app/controller.ts";
 import type { Look } from "../../ui/Status.tsx";
+import { isUndone } from "../detail/files.ts";
 
 const LOOKS = {
   proposed: { label: "Proposed", Icon: Hand, tone: "text-inferred" },
@@ -26,13 +28,16 @@ const LOOKS = {
   done: { label: "Done", Icon: CircleCheck, tone: "text-done" },
   skipped: { label: "Left out", Icon: CircleSlash, tone: "text-ink-3" },
   failed: { label: "Failed", Icon: CircleX, tone: "text-alert" },
+  undone: { label: "Undone", Icon: Undo2, tone: "text-ink-3" },
 } as const satisfies Record<string, Look>;
 export type StepState = keyof typeof LOOKS;
 
 export const lookOf = (state: StepState): Look => LOOKS[state];
 
 /** What the state of a step means, given what happened to its plan and to its prompt. */
-export function stateOf(step: StepView, { status, plans }: PromptGraph): StepState {
+export function stateOf(step: StepView, { status, plans, changes }: PromptGraph): StepState {
+  const isOver = step.status !== "running";
+  if (isOver && isUndone(changes.filter(({ stepId }) => stepId === step.id))) return "undone";
   if (step.status === "proposed") {
     const plan = plans.find(({ id }) => id === step.planId)?.status;
     if (plan === "rejected") return "rejected";

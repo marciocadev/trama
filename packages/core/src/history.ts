@@ -55,6 +55,8 @@ const HistoryChange = z.object({
   /** Null when no step accounts for the change. */
   step: Id.nullable(),
   outOfScope: z.boolean(),
+  /** Only there when it is true. Versions before 0.3.0 ignore it. */
+  undone: z.literal(true).optional(),
   added: Count,
   removed: Count,
 });
@@ -181,23 +183,28 @@ const ChangeRow = z.object({
   operation: Operation,
   step_id: z.string().nullable(),
   out_of_scope: z.number(),
+  undone_at: z.number().nullable(),
   added: z.number().nullable(),
   removed: z.number().nullable(),
 });
 
-/** One entry for each file of a step, however many times Claude edited it. */
+/**
+ * One entry for each file of a step, however many times Claude edited it. What the user undid is
+ * apart from what is still there.
+ */
 function changesByFile(db: Db, promptId: string): HistoryChange[] {
   const rows = z.array(ChangeRow).parse(
     db
       .prepare(
-        `SELECT file, operation, step_id, out_of_scope, added, removed FROM changes
+        `SELECT file, operation, step_id, out_of_scope, undone_at, added, removed FROM changes
          WHERE prompt_id = ? ORDER BY rowid`,
       )
       .all(promptId),
   );
   const files = new Map<string, HistoryChange>();
   for (const row of rows) {
-    const key = JSON.stringify([row.step_id, row.file]);
+    const isUndone = row.undone_at !== null;
+    const key = JSON.stringify([row.step_id, row.file, isUndone]);
     const before = files.get(key);
     const isNew = before?.operation === "created" && row.operation === "modified";
     files.set(key, {
@@ -205,6 +212,7 @@ function changesByFile(db: Db, promptId: string): HistoryChange[] {
       operation: isNew ? "created" : row.operation,
       step: row.step_id,
       outOfScope: row.out_of_scope === 1,
+      ...(isUndone ? { undone: true as const } : {}),
       added: sum(before, before?.added, row.added),
       removed: sum(before, before?.removed, row.removed),
     });
@@ -255,8 +263,8 @@ function insertPrompt(db: Db, prompt: HistoryPrompt): void {
     const id = ulid();
     db.prepare(
       `INSERT INTO changes (id, prompt_id, step_id, session_id, file, operation, added, removed,
-         out_of_scope, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         out_of_scope, undone_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       prompt.id,
@@ -267,6 +275,7 @@ function insertPrompt(db: Db, prompt: HistoryPrompt): void {
       change.added,
       change.removed,
       change.outOfScope ? 1 : 0,
+      change.undone ? prompt.finishedAt : null,
       prompt.finishedAt,
     );
     db.prepare(

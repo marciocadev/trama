@@ -5,7 +5,7 @@ Trama has two parts that meet in one SQLite file, `.trama/local/trama.db`, insid
 - **Plugin** (`plugin/`, sources in `packages/plugin-src`): runs inside Claude Code. The MCP server receives the plan and waits for the user. The hooks block edits that have no approved step and record the ones that happen.
 - **App**: the engine (`packages/engine`) is a Node process per open project. It starts Claude, writes the user's decisions and reports what changes. The window (`apps/desktop`) talks to it with the [protocol](protocol.md).
 
-`packages/core` holds the schema, the rules and all the SQL. Plugin and engine bundle it. The user's decisions live apart, in `@trama/core/decisions`. The build of the plugin fails if that module ends up in its bundle, so nothing Claude can call is able to approve.
+`packages/core` holds the schema, the rules and all the SQL. Plugin and engine bundle it. The user's decisions live apart, in `@trama/core/decisions`. The build of the plugin fails if that module, or `undo.ts` behind it, ends up in its bundle, so nothing Claude can call is able to approve or undo.
 
 ## How a prompt runs
 
@@ -37,6 +37,24 @@ Hooks and server are other processes. Triggers in the database give each prompt 
 Two sessions in the same folder do not record each other's edits, but git cannot tell which of two shell commands that ran at the same moment changed a file.
 
 Text is stored compressed. It is left out for binary files, files over 2 MB, sensitive names (`isSensitive` in `packages/core/src/contents.ts`), and past the first 200 files of one command. Permission requests hide the text of sensitive files too.
+
+The permissions of the file are stored with its text, and whether it was a link.
+
+**A file only counts as new when that is certain**, because undoing its change deletes it. When git does not answer in time, the hook fails and the next one records the change. A file that git cannot read from the commit, or that it ignored until now, is recorded without its text.
+
+### How an undo works
+
+`packages/core/src/undo.ts` puts files back as they were before the changes of a step, of one of its files, or outside the plan.
+
+- **Only a file that is still as the change left it goes back.** If it is not, nothing of that undo is written. When later work of Claude is the reason, the user can undo both together.
+- **All or none.** The files are written inside the transaction of the database. If one fails, the ones before it return to what they were.
+- **Nothing is undone while a prompt runs**, also one from the terminal. A terminal that ended by force leaves its prompt open, so the user can close it from the app.
+- **Some files stay:** the ones without stored text from before, the ones outside the project, also through a link, and what may be a link in a change recorded by version 0.2.0 or earlier, which did not store that. The user sees them, with the reason, before confirming.
+- **An undo is one more row in `changes`**, with the session `undo` and no prompt. That is how the next change of the file starts from the right text. The changes that went back get `undone_at` and keep their diffs.
+- **Claude hears about it** at the next prompt of the conversation, through `UserPromptSubmit`, with the files of each step. `changes.undo_delivered_at` says that it was told.
+- **A step whose changes all went back** cannot be a dependency of a new plan.
+- **Permissions:** only the right to execute goes back, and only when the change touched it. A file that is created again gets all of them.
+- **Not undone:** commits and the index of git, empty folders that are left, and the line endings of a file that a shell command deleted when git had not seen it change. That one returns as git would check it out.
 
 ### Rules the specification leaves open
 
@@ -138,6 +156,7 @@ The engine always runs in the same system as the project, and so do Claude and t
 `packages/core/src/history.ts` writes one `.trama/history/<id>.json` for each prompt that ended, and reads the ones that are not in the database when a project opens. Engine and hooks both write, so prompts from the terminal are there too.
 
 - **In the file:** the text of the prompt, its plans with steps, dependencies, scopes, criteria and states, and for each step the files with lines added and removed.
+- **An undo** writes the file again, with `undone: true` in each change that went back. Versions that do not know the mark read the rest.
 - **Not in the file:** code, patches, answers, command output, the evidence of the criteria, the summary of a plan and what the user asked to change. The descriptions of the steps are there, and Claude writes them.
 - **Turning it off** applies to new prompts, and the ones that ended while it was off do not go in later. A `config.json` that cannot be read counts as off.
 - **Nothing in a file authorises an edit.** Anyone who can commit could write "approved" in one. Steps that were imported cannot start, whatever they say, and new plans can only depend on the ones that are done.

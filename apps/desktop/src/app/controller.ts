@@ -1,4 +1,4 @@
-import type { PromptGraph } from "@trama/core/protocol";
+import type { PromptGraph, UndoPlan } from "@trama/core/protocol";
 import { createContext, use } from "react";
 import { firstChangedLine } from "../features/detail/diff.ts";
 import { approvalOf, stepsToReview, toggleStep } from "../features/plan/review.ts";
@@ -25,6 +25,18 @@ export type Viewport = { x: number; y: number; zoom: number };
 /** A file of the project, and the change that says which line to show. */
 export type FileToOpen = { file: string; changeId: string };
 
+/** The question before an undo. */
+export type Undoing = {
+  /** What the user asked to undo, such as "S2". */
+  what: string;
+  /** Later work that goes back together with it. */
+  also: readonly string[];
+  changeIds: string[];
+  plan: UndoPlan;
+  problem: string | null;
+  busy: boolean;
+};
+
 export type AppState = {
   tab: Tab;
   /** Whether the graph shows the selected prompt or how all of them are linked. */
@@ -44,6 +56,7 @@ export type AppState = {
   licensesOpen: boolean;
   /** The question for an editor: which file waits for the answer, and why the last one failed. */
   choosingEditor: { next: FileToOpen | null; problem: string | null } | null;
+  undoing: Undoing | null;
   /** Grows when the prompt box must take the focus. */
   focus: number;
   /** The last action that failed, until the user acts again. */
@@ -84,6 +97,7 @@ export class Controller {
       themeOpen: false,
       licensesOpen: false,
       choosingEditor: null,
+      undoing: null,
       focus: 0,
       error: null,
     });
@@ -299,6 +313,43 @@ export class Controller {
   readonly review = (changeIds: string[], reviewed: boolean): Promise<void> =>
     this.#attempt(async () => this.store.get().project?.review(changeIds, reviewed));
 
+  /** Shows what an undo would do. Nothing is written before `undo`. */
+  readonly askToUndo = (what: string, changeIds: string[]): Promise<void> =>
+    this.#attempt(async () => {
+      this.store.update({ undoing: await this.#previewUndo({ what, also: [], changeIds }) });
+    });
+
+  /** Adds the work that changed the same files later, because it is in the way. */
+  readonly undoLaterToo = (): Promise<void> =>
+    this.#whileUndoing(({ what, also, changeIds, plan }) =>
+      this.#previewUndo({
+        what,
+        also: [...also, ...plan.later.map(nameOfLater)],
+        changeIds: [...changeIds, ...plan.later.flatMap((later) => later.changeIds)],
+      }),
+    );
+
+  /** The user says that a prompt of a terminal is over. */
+  readonly closeRunning = (): Promise<void> =>
+    this.#whileUndoing(async (undoing) => {
+      const { running } = undoing.plan;
+      if (running) await this.store.get().project?.cancel(running.id);
+      return this.#previewUndo(undoing);
+    });
+
+  readonly undo = (): Promise<void> =>
+    this.#whileUndoing(async (undoing) => {
+      try {
+        await this.store.get().project?.undo(undoing.plan.changeIds);
+        return null;
+      } catch (error) {
+        // Something changed since the user read the list, so they get to read it again.
+        return this.#previewUndo(undoing, problemOf(error).message);
+      }
+    });
+
+  readonly dismissUndo = (): void => this.store.update({ undoing: null });
+
   /** Opens a file in the editor of the user, and asks for one when there is none that works. */
   readonly openInEditor = (next: FileToOpen): Promise<void> =>
     this.#attempt(async () => {
@@ -390,6 +441,30 @@ export class Controller {
     this.backend.notify(message.title + where, message.body);
   };
 
+  async #previewUndo(
+    { what, also, changeIds }: Pick<Undoing, "what" | "also" | "changeIds">,
+    problem: string | null = null,
+  ): Promise<Undoing | null> {
+    const plan = await this.store.get().project?.previewUndo(changeIds);
+    return plan ? { what, also, changeIds, plan, problem, busy: false } : null;
+  }
+
+  /** Shows what the action returns: another question, or none. */
+  async #whileUndoing(action: (undoing: Undoing) => Promise<Undoing | null>): Promise<void> {
+    const { undoing } = this.store.get();
+    if (!undoing || undoing.busy) return;
+    const asked = { ...undoing, busy: true };
+    this.store.update({ undoing: asked });
+    const next = await action(undoing).catch((error: unknown) => ({
+      ...undoing,
+      problem: problemOf(error).message,
+      busy: false,
+    }));
+    if (this.store.get().undoing === asked) this.store.update({ undoing: next });
+    // The user closed the question meanwhile, but still has to know what went wrong.
+    else if (next?.problem) this.store.update({ error: next.problem });
+  }
+
   #graph(promptId: string): PromptGraph | undefined {
     return this.store.get().project?.store.get().graphs[promptId];
   }
@@ -430,6 +505,12 @@ export class Controller {
     this.store.update({ settings });
     saveSettings(this.#storage, settings);
   }
+}
+
+/** "S2 of P7", or what there is to say about a change that no step accounts for. */
+export function nameOfLater({ promptNumber, step }: UndoPlan["later"][number]): string {
+  const what = step ? `S${step.ordinal}` : "a change outside the plan";
+  return promptNumber === null ? what : `${what} of P${promptNumber}`;
 }
 
 /** The selected prompt if it can be cancelled, or else the one that is running. */

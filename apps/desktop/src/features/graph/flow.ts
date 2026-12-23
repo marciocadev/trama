@@ -2,7 +2,7 @@ import type { ExternalStep, PromptGraph, StepView } from "@trama/core/protocol";
 import type { Edge, Node } from "@xyflow/react";
 import { OUTSIDE_NODE, PROMPT_NODE } from "../../app/view.ts";
 import { newestFirst } from "../../lib/order.ts";
-import { countLines, type LineCount } from "../detail/files.ts";
+import { countLines, groupByFile, type LineCount } from "../detail/files.ts";
 import { leftOut, stepsToReview } from "../plan/review.ts";
 import type { Shape } from "./layout.ts";
 import { type StepState, stateOf } from "./stepState.ts";
@@ -30,6 +30,7 @@ export type StepData = {
   criteria: number;
   met: number;
   files: number;
+  undoneFiles: number;
   lines: LineCount | null;
   outOfScope: boolean;
 };
@@ -39,8 +40,9 @@ export type ExternalData = {
   ordinal: number;
   title: string;
   status: ExternalStep["status"];
+  undone: boolean;
 };
-export type OutsideData = { files: number; lines: LineCount | null };
+export type OutsideData = { files: number; undone: boolean; lines: LineCount | null };
 
 export type FlowNode =
   | Node<PromptData, "prompt">
@@ -111,7 +113,8 @@ export function promptFlow(
       }),
     ),
     ...steps.map((step): FlowItem => {
-      const mine = changes.filter(({ stepId }) => stepId === step.id);
+      const files = groupByFile(changes.filter(({ stepId }) => stepId === step.id));
+      const mine = changes.filter(({ stepId, undone }) => stepId === step.id && !undone);
       return {
         id: step.id,
         type: "step",
@@ -125,7 +128,8 @@ export function promptFlow(
           included: reviewed.has(step.id) ? !out.has(step.id) : null,
           criteria: step.criteria.length,
           met: step.criteria.filter(({ met }) => met).length,
-          files: new Set(mine.map(({ file }) => file)).size,
+          files: files.length,
+          undoneFiles: files.filter(({ undone }) => undone).length,
           lines: countLines(mine),
           outOfScope: mine.some(({ outOfScope }) => outOfScope),
         },
@@ -146,16 +150,23 @@ export function promptFlow(
     return [fromPrompt, ...sources.map((from) => ({ from, to: id }))];
   });
   if (outside.length > 0) {
+    const files = groupByFile(outside);
+    const left = files.filter(({ undone }) => !undone);
     items.push({
       id: OUTSIDE_NODE,
       type: "outside",
       ariaLabel: "Outside the plan",
       data: {
-        files: new Set(outside.map(({ file }) => file)).size,
-        lines: countLines(outside),
+        files: left.length || files.length,
+        undone: left.length === 0,
+        lines: countLines(outside.filter(({ undone }) => !undone)),
       },
     });
-    links.push({ from: PROMPT_NODE, to: OUTSIDE_NODE, className: ALERT });
+    links.push({
+      from: PROMPT_NODE,
+      to: OUTSIDE_NODE,
+      className: left.length > 0 ? ALERT : DASHED,
+    });
   }
   return toFlow(items, links);
 }
@@ -211,6 +222,6 @@ function promptData(prompt: PromptGraph): PromptData {
     asks: permissions.length > 0,
     steps: status === "awaiting_approval" ? steps.length : accepted.length,
     done: accepted.filter((step) => step.status === "done").length,
-    lines: countLines(changes),
+    lines: countLines(changes.filter(({ undone }) => !undone)),
   };
 }

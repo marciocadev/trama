@@ -10,6 +10,8 @@ export type FileChanges = {
   lines: LineCount | null;
   outOfScope: boolean;
   reviewed: boolean;
+  /** Whether nothing of what the node did to the file is left. */
+  undone: boolean;
 };
 
 export function groupByFile(changes: readonly ChangeView[]): FileChanges[] {
@@ -17,14 +19,32 @@ export function groupByFile(changes: readonly ChangeView[]): FileChanges[] {
   for (const change of changes) files.set(change.file, [...(files.get(change.file) ?? []), change]);
   return [...files]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([file, group]) => ({
-      file,
-      changes: group,
-      operation: operationOf(group),
-      lines: countLines(group),
-      outOfScope: group.some((change) => change.outOfScope),
-      reviewed: group.every((change) => change.reviewed),
-    }));
+    .map(([file, group]) => {
+      const undone = isUndone(group);
+      // The diff of what was undone stays, so the row still says what it was.
+      const shown = undone ? group : group.filter((change) => !change.undone);
+      return {
+        file,
+        changes: group,
+        operation: operationOf(shown),
+        lines: countLines(shown),
+        outOfScope: shown.some((change) => change.outOfScope),
+        reviewed: shown.every((change) => change.reviewed),
+        undone,
+      };
+    });
+}
+
+export const isUndone = (changes: readonly ChangeView[]) =>
+  changes.length > 0 && changes.every(({ undone }) => undone);
+
+/**
+ * What an undo is asked for. The files without stored text go along, so that the question can say
+ * that they stay, but there is nothing to ask when they are all that is left.
+ */
+export function undoable(changes: readonly ChangeView[]): ChangeView[] {
+  const left = changes.filter(({ undone }) => !undone);
+  return left.some(({ skippedReason }) => skippedReason === null) ? left : [];
 }
 
 /** Null when Trama has the text of none of the files. */

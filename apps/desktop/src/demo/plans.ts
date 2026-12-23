@@ -282,10 +282,24 @@ export const resetPlan = (mailer: string): PlannedStep[] => [
     description: "An address can ask for three links in an hour.",
     kind: "inferred",
     reason: "Without it, anyone could fill the inbox of someone else.",
-    scope: ["src/reset/**"],
+    scope: ["src/reset/**", "src/routes/**"],
     dependsOn: [2],
     criteria: [{ text: "The fourth request sends nothing", evidence: "test/reset.test.ts:40" }],
-    files: [],
+    files: [
+      {
+        file: "src/routes/reset.ts",
+        operation: "modified",
+        patch: `--- a/src/routes/reset.ts
++++ b/src/routes/reset.ts
+@@ -1,3 +1,4 @@
+ export function resetRoute(app: FastifyInstance): void {
+-  app.post("/reset", async ({ body }) => sendLink(body.address));
++  const limit = perAddress({ max: 3, minutes: 60 });
++  app.post("/reset", { preHandler: limit }, async ({ body }) => sendLink(body.address));
+ }
+`,
+      },
+    ],
   },
 ];
 
@@ -399,6 +413,7 @@ export function toChange(
       removed: count("-"),
       outOfScope,
       reviewed: false,
+      undone: false,
       skippedReason,
       createdAt: Date.now(),
     },

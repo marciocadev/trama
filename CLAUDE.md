@@ -5,7 +5,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 ## Packages
 
 - `packages/core`: schema, database and rules. Source TypeScript, imported without a build.
-  - `@trama/core/decisions` holds the user's decisions. Only the app side may import it.
+  - `@trama/core/decisions` holds the user's decisions, and `undo.ts` behind it. Only the app side may import it.
   - `history.ts` writes and reads `.trama/history`. What it imports never authorises an edit.
 - `packages/plugin-src`: sources of the MCP server (`mcp.ts`) and of the hooks (`hook.ts`).
 - `plugin`: the published plugin. `plugin/dist` is generated and committed.
@@ -39,7 +39,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 
 - SQL only in `packages/core`; `invoke` only in `apps/desktop/src/lib/tauri.ts`.
 - Rust holds no business rules.
-- Never expose approve, reject or review to the model.
+- Never expose approve, reject, review or undo to the model.
 - Rebuild `plugin/dist` after changing `core` or `plugin-src`.
 - No literal colours in components; use the tokens.
 - Read the React Flow 13 migration guide before touching the graph.

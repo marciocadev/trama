@@ -6,7 +6,11 @@ import type {
   ProjectView,
   PromptGraph,
   Request,
+  UndoFile,
+  UndoPlan,
 } from "@trama/core/protocol";
+import { isActive } from "../app/controller.ts";
+import { groupByFile, isUndone } from "../features/detail/files.ts";
 import { FILES, PAST_PROMPTS } from "./data.ts";
 import {
   LOGIN_PLAN,
@@ -98,6 +102,7 @@ export class DemoProject {
           ordinal,
           title,
           status,
+          undone: isUndone(this.#changesOf(id)),
         })),
     );
     return structuredClone({ prompts, externalSteps });
@@ -152,6 +157,64 @@ export class DemoProject {
   assign(changeId: string, stepId: string) {
     this.#changeChanges([changeId], { stepId, outOfScope: true });
     return {};
+  }
+
+  /** By the rules of the engine, except that nobody edits these files outside the demonstration. */
+  previewUndo(changeIds: readonly string[]): UndoPlan {
+    const all = this.#prompts.flatMap(({ number, steps, changes }) =>
+      changes.map((change) => ({
+        change,
+        number,
+        step: steps.find(({ id }) => id === change.stepId) ?? null,
+      })),
+    );
+    const chosen = all.filter(({ change }) => changeIds.includes(change.id));
+    const running = this.#prompts.find(({ status }) => isActive(status));
+    type File = UndoFile & { later: typeof all };
+    const files = groupByFile(chosen.map(({ change }) => change)).map(({ file, changes }): File => {
+      const first = all.findIndex(({ change }) => change.id === changes[0]?.id);
+      const later = all
+        .slice(first)
+        .filter(
+          ({ change }) => change.file === file && !change.undone && !changeIds.includes(change.id),
+        );
+      const kept = changes.find(({ skippedReason }) => skippedReason)?.skippedReason ?? null;
+      const conflict = kept === null && later.length > 0 ? ("later" as const) : null;
+      const action = kept || conflict ? "keep" : GOES_BACK[changes[0]?.operation ?? "modified"];
+      return { file, action, kept, conflict, later };
+    });
+    const later = new Map(
+      files.flatMap((file) =>
+        file.conflict
+          ? file.later.map(({ step, number }) => [step?.id ?? number, { step, number }])
+          : [],
+      ),
+    );
+    return {
+      running: running ? { id: running.id, number: running.number, source: running.source } : null,
+      files: files.map(({ later: _, ...file }) => file),
+      changeIds: chosen
+        .filter(({ change }) => change.skippedReason === null)
+        .map(({ change }) => change.id),
+      later: [...later.values()].map(({ step, number }) => ({
+        promptNumber: number,
+        step: step && { ordinal: step.ordinal, title: step.title },
+        changeIds: all
+          .filter((other) => other.number === number && other.step === step && !other.change.undone)
+          .map(({ change }) => change.id),
+      })),
+    };
+  }
+
+  undo(changeIds: readonly string[]) {
+    this.#changeChanges(changeIds, { undone: true });
+    return {};
+  }
+
+  #changesOf(stepId: string): PromptGraph["changes"] {
+    return this.#prompts.flatMap(({ changes }) =>
+      changes.filter((change) => change.stepId === stepId),
+    );
   }
 
   #changeChanges(ids: readonly string[], change: Partial<PromptGraph["changes"][number]>): void {
@@ -473,6 +536,8 @@ export class DemoProject {
     });
   }
 }
+
+const GOES_BACK = { created: "delete", modified: "restore", deleted: "create" } as const;
 
 const planIdOf = (promptId: string, revision: number) => `${promptId}-plan-${revision}`;
 

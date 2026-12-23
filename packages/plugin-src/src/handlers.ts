@@ -12,6 +12,7 @@ import {
   isRunClosed,
   isTramaPath,
   markDelivered,
+  markUndosDelivered,
   projectPath,
   readPermission,
   recordCutOffTools,
@@ -25,7 +26,9 @@ import {
   snapshotFile,
   snapshotGit,
   snapshotPrompt,
+  type UndoReport,
   undeliveredPlans,
+  undeliveredUndos,
   unfinishedSteps,
 } from "@trama/core";
 import { z } from "zod";
@@ -101,6 +104,11 @@ function userPromptSubmit({ db, root, input, runId }: Context): Output {
       `While you were not waiting, the user decided on a plan. ${NEXT_AFTER_DECISION[plan.status]}\n${JSON.stringify(plan)}`,
     );
     markDelivered(db, plan.plan_id);
+  }
+  const undone = undeliveredUndos(db, input.session_id);
+  if (undone.length > 0) {
+    context.push(describeUndos(undone));
+    markUndosDelivered(db, input.session_id);
   }
   return context.length > 0 ? addContext("UserPromptSubmit", context.join("\n\n")) : null;
 }
@@ -209,6 +217,18 @@ function sessionEnd({ db, root, input, runId }: Context): Output {
   if (runId === null) interruptUnfinished(db, input.session_id);
   closeSession(db, input.session_id);
   return null;
+}
+
+/** A command may have changed hundreds of files. */
+const MAX_UNDONE_FILES = 50;
+
+function describeUndos(undone: UndoReport[]): string {
+  const work = undone.map(({ files, ...step }) => ({
+    ...step,
+    files: files.slice(0, MAX_UNDONE_FILES),
+    ...(files.length > MAX_UNDONE_FILES ? { more_files: files.length - MAX_UNDONE_FILES } : {}),
+  }));
+  return `Since your last turn, the user undid work of yours in Trama. These files are as they were before it, so do not count on that code, and read a file again before you change it. Do not do that work again unless the user asks for it. If they do, propose it in a new plan.\n${JSON.stringify(work)}`;
 }
 
 function editedFile(input: Input): string {

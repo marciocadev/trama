@@ -1,3 +1,4 @@
+import { UndoDialog } from "../features/detail/UndoDialog.tsx";
 import { GraphTab } from "../features/graph/GraphTab.tsx";
 import { PromptTab } from "../features/prompt/PromptTab.tsx";
 import { ThemePanel } from "../features/theme/ThemePanel.tsx";
@@ -39,6 +40,7 @@ export function App() {
       <ThemePanel />
       <LicensesDialog />
       <EditorDialog />
+      <UndoDialog />
       <TrustDialog />
     </div>
   );

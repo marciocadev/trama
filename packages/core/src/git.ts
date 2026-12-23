@@ -11,6 +11,14 @@ function git(root: string, args: readonly string[]): Buffer {
   });
 }
 
+/**
+ * Git did not answer in time, on a busy computer. That is not a "no": the caller has to fail and be
+ * tried again, or a file that was there all along would count as new.
+ */
+function throwTimeout(error: unknown): void {
+  if (error instanceof Error && "code" in error && error.code === "ETIMEDOUT") throw error;
+}
+
 const paths = (output: Buffer) => output.toString("utf8").split("\0").filter(Boolean);
 
 export function isGitProject(root: string): boolean {
@@ -25,7 +33,8 @@ export function isGitProject(root: string): boolean {
 export function headCommit(root: string): string | null {
   try {
     return git(root, ["rev-parse", "--verify", "--quiet", "HEAD"]).toString().trim();
-  } catch {
+  } catch (error) {
+    throwTimeout(error);
     return null;
   }
 }
@@ -47,11 +56,44 @@ export function filesChangedBetween(root: string, from: string, to: string): str
   return paths(git(root, ["diff", "--name-only", "--no-renames", "--relative", "-z", from, to]));
 }
 
-/** Content of a file in a commit as git would check it out, or null when it is not there. */
+/**
+ * Type and permissions in a commit of the files that are not as they were there. Null when git
+ * cannot tell, for example because the commit is gone.
+ */
+export function modesAtCommit(root: string, commit: string): Map<string, number> | null {
+  const modes = new Map<string, number>();
+  let entries: string[];
+  try {
+    entries = paths(git(root, ["diff-index", "-z", "--no-renames", "--relative", commit]));
+  } catch (error) {
+    throwTimeout(error);
+    return null;
+  }
+  // Each file is two entries: ":100755 100644 <hash> <hash> M", and its name.
+  for (let index = 0; index + 1 < entries.length; index += 2) {
+    const mode = Number.parseInt(entries[index]?.slice(1, 7) ?? "", 8);
+    if (mode) modes.set(entries[index + 1] ?? "", mode);
+  }
+  return modes;
+}
+
+/** On Windows, git usually writes a link as a file with the path that it leads to. */
+export function hasLinks(root: string): boolean {
+  try {
+    const value = git(root, ["config", "--type=bool", "--get", "core.symlinks"]);
+    return value.toString().trim() !== "false";
+  } catch {
+    // It is not set.
+    return true;
+  }
+}
+
+/** Content of a file in a commit as git would check it out, or null when it cannot be read. */
 export function fileAtCommit(root: string, commit: string, path: string): Buffer | null {
   try {
     return git(root, ["cat-file", "--filters", `${commit}:./${path}`]);
-  } catch {
+  } catch (error) {
+    throwTimeout(error);
     return null;
   }
 }

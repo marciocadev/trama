@@ -30,7 +30,14 @@ export const Operation = z.enum(["created", "modified", "deleted"]);
 export type Operation = z.infer<typeof Operation>;
 
 /** Why the text of a changed file was not stored. */
-export const SkippedReason = z.enum(["sensitive", "binary", "too_large", "too_many", "imported"]);
+export const SkippedReason = z.enum([
+  "sensitive",
+  "binary",
+  "too_large",
+  "too_many",
+  "unknown",
+  "imported",
+]);
 export type SkippedReason = z.infer<typeof SkippedReason>;
 
 export const Failure = z.object({
