@@ -45,6 +45,8 @@ function createBackend(root: string) {
     toggleMaximize: () => {},
     followMaximized: () => {},
     close: () => {},
+    setBackground: () => {},
+    show: () => {},
   };
   const stop = async (signal?: NodeJS.Signals) => {
     const child = engine;

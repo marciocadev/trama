@@ -22,6 +22,10 @@ export type Backend = {
   /** Says whether the window is maximized: now, and each time it changes. */
   followMaximized: (listener: (maximized: boolean) => void) => void;
   close: () => void;
+  /** What shows before the page is drawn, and at the edges while the window grows. */
+  setBackground: (colour: string) => void;
+  /** The window starts hidden, until the page has the colours of the user. */
+  show: () => void;
 };
 
 export class BackendError extends Error {

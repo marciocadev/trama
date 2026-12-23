@@ -32,7 +32,7 @@ export function TitleBar() {
   const { prompts } = useProject();
   const shortcut = useShortcutLabel();
   return (
-    <header data-tauri-drag-region className="flex h-[42px] shrink-0 items-end gap-[5px]">
+    <header data-tauri-drag-region className="on-frame flex h-[42px] shrink-0 items-end gap-[5px]">
       <WindowControls />
       <PinnedProjects />
       <Tabs />
@@ -113,6 +113,7 @@ function WindowControls() {
             hint: shortcut("B"),
             onSelect: controller.toggleHistory,
           },
+          { key: "theme", label: "Theme…", onSelect: () => controller.showTheme(true) },
           {
             key: "cancel",
             label: "Cancel the run",
@@ -252,7 +253,9 @@ function Tabs() {
           onClick={() => controller.setTab(id)}
           className={classes(
             "flex h-[39px] w-[200px] min-w-24 shrink items-center gap-2 rounded-t-tab px-3 text-left -outline-offset-2",
-            tab === id ? "tab-feet bg-page-a text-ink" : "text-ink-2 hover:bg-tab-hover",
+            tab === id
+              ? "tab-feet bg-page-a bg-(image:--tab-fill) text-ink"
+              : "text-ink-2 hover:bg-tab-hover",
           )}
         >
           <Icon size={16} aria-hidden="true" className="shrink-0" />

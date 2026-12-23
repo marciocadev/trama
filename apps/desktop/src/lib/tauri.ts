@@ -1,5 +1,6 @@
 /** The only file that calls Tauri. */
 import { Channel, type InvokeArgs, invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { z } from "zod";
 import { type Backend, BackendError, type EngineOutput, type Platform } from "./backend.ts";
@@ -21,6 +22,7 @@ export { isTauri } from "@tauri-apps/api/core";
 
 export function createTauriBackend(): Backend {
   const appWindow = getCurrentWindow();
+  let coloured: Promise<unknown> = Promise.resolve();
   return {
     platform: currentPlatform(),
     pickFolder: () => call<string | null>("pick_folder"),
@@ -41,6 +43,16 @@ export function createTauriBackend(): Backend {
       read();
     },
     close: () => void appWindow.close(),
+    setBackground: (colour) => {
+      if (!/^#[\da-f]{6}$/i.test(colour)) return;
+      const hex = colour as `#${string}`;
+      // Not every system has both. What is missing only shows for a moment.
+      coloured = Promise.allSettled([
+        appWindow.setBackgroundColor(hex),
+        getCurrentWebview().setBackgroundColor(hex),
+      ]);
+    },
+    show: () => void coloured.then(() => appWindow.show()).catch(console.error),
   };
 }
 

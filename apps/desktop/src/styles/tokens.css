@@ -30,6 +30,18 @@
   /* The lines between nodes. */
   --link: #8b8587;
 
+  /* The same as in the page, until a theme makes the frame much lighter. */
+  --frame-ink-2: var(--ink-2);
+  --frame-ink-3: var(--ink-3);
+  --frame-focus: var(--focus);
+
+  /* What covers the frame, the page and the selected tab. A theme adds colours and grain. */
+  --frame-fill: linear-gradient(in oklab, var(--frame-a), var(--frame-b));
+  --page-fill: linear-gradient(in oklab, var(--page-a), var(--page-b));
+  --tab-fill: none;
+  /* Light and dark points that leave the mean colour alone. See scripts/draw-grain.mjs. */
+  --grain: url("./grain.png");
+
   /* The threads of the mark. */
   --thread-1: #ff4d6d;
   --thread-2: #ff9f1c;

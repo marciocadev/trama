@@ -161,6 +161,42 @@
   }
 }
 
+/* What is on the frame takes its own colours, also inside components that know nothing about it. */
+@utility on-frame {
+  --ink-2: var(--frame-ink-2);
+  --ink-3: var(--frame-ink-3);
+  --focus: var(--frame-focus);
+}
+
+/* A grid of dots over the background, for the pad of the theme. */
+@utility dots {
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(var(--line) 1px, transparent 1.5px) center / 14px 14px;
+  }
+}
+
+/* A range that shows only its thumb. What is behind it draws the track. */
+@utility bare-range {
+  appearance: none;
+  background: transparent;
+
+  &::-webkit-slider-runnable-track {
+    background: transparent;
+  }
+
+  &::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px;
+    height: 36px;
+    border-radius: var(--r-pill);
+    background: var(--ink);
+  }
+}
+
 /* Shows that something is alive without moving it, so it also suits reduced motion. */
 @utility animate-breathe {
   animation: breathe 1.6s ease-in-out infinite;
