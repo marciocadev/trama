@@ -68,6 +68,20 @@ To update the plugin later, run `claude plugin update trama@trama`. If something
 
 When a prompt ends, Trama writes its text, its steps and the list of files they changed to `.trama/history/`, so that they can be committed with the project. Code and answers stay on your computer. You can turn this off before the first prompt, or later with `"history": false` in `.trama/config.json`.
 
+## Why "Trama"?
+
+*Trama* is a Portuguese word with two meanings, and both describe what this software does.
+
+The first comes from weaving. The *trama* is the weft: the thread that crosses back and forth through the warp and turns separate strands into fabric. The second comes from storytelling, where the *trama* is the plot: the sequence of connected events that explains how one thing led to another.
+
+A prompt works the same way. It may look like a single block of text, but it carries many threads: requirements, constraints, details and intentions. When an AI coding agent acts on it, those threads spread across files and functions, and it becomes hard to tell which part of the request led to which change.
+
+Trama keeps the threads visible. It takes the steps that Claude split a prompt into, lays them out as a graph, and connects each one to the code changes it produced. You can see how the pieces cross and hold together, and follow the story from what you asked for to what was built.
+
+The icon shows the same idea: colored strands passing over and under each other to form a lattice. Each strand keeps its own color, but the structure exists only because they are woven together.
+
+Trama: follow the thread from prompt to code.
+
 ## Development
 
 You need Node 22.18 or later, pnpm 12, Rust, the [system libraries of Tauri](https://v2.tauri.app/start/prerequisites/) and Claude Code, signed in.

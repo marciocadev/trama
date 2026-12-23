@@ -55,6 +55,8 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
     string,
     { project: DemoProject; output: (output: EngineOutput) => void }
   >();
+  let maximized = false;
+  let tellMaximized: (maximized: boolean) => void = () => {};
   const agent = navigator.userAgent;
   const platform: Platform = agent.includes("Windows")
     ? "windows"
@@ -132,7 +134,14 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
 
     notify: (title, body) => console.info(`Notification: ${title}. ${body}`),
     minimize: () => {},
-    toggleMaximize: () => {},
+    toggleMaximize: () => {
+      maximized = !maximized;
+      tellMaximized(maximized);
+    },
+    followMaximized: (listener) => {
+      tellMaximized = listener;
+      listener(maximized);
+    },
     close: () => {},
   };
 }

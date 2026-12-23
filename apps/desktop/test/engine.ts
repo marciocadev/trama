@@ -43,6 +43,7 @@ function createBackend(root: string) {
     notify: (title) => void notified.push(title),
     minimize: () => {},
     toggleMaximize: () => {},
+    followMaximized: () => {},
     close: () => {},
   };
   const stop = async (signal?: NodeJS.Signals) => {

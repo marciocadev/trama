@@ -86,13 +86,15 @@ PromptGraph  ──flow.ts──►  nodes and lines  ──layout.ts──►  
 
 ### The icons
 
-`apps/desktop/src-tauri/icons` has two drawings. `icon.svg` has six threads, and `icon-small.svg` has four thicker ones that stay legible up to 32 px. `src/ui/Mark.tsx` draws the threads of `icon.svg` without the background.
+`apps/desktop/src-tauri/icons` has two drawings. `icon.svg` has six threads, and `icon-small.svg` has four thicker ones that stay legible up to 32 px. `src/ui/Mark.tsx` draws the threads of `icon.svg` too.
+
+They have no background, so each one is only threads on whatever is behind it. The threads fill 95% of the drawing, and 80% on macOS.
 
 - **Windows:** `icon.ico`, for the app and for both ends of the `setup.exe`.
 - **macOS:** `icon.icns`, which leaves the margin that the Dock expects.
 - **Linux:** the PNGs. The ones up to 256 px are the images inside `icon.ico`.
 
-Do not run `tauri icon` on `icon.svg` over this folder: it makes every size from one drawing, without the small one and without the margin.
+Do not run `tauri icon` on `icon.svg` over this folder: it makes every size from one drawing, without the small one and without the margin. To draw a size again, run it with `--png <size>` and `-o` for another folder.
 
 ## Where the engine runs
 
@@ -217,7 +219,7 @@ Measured on 2026-12-22 on Ubuntu 26.04 in WSL2, with the real window on a virtua
 | Does closing the window end the engine and Claude during a run?      | Yes, in about a second                          |
 | Do moving, resizing, the minimum size, maximizing and minimizing work without a native frame? | Yes            |
 
-The Prompt tab was measured against `docs/design/trama-visual.html` at 1280 × 820. The box, the tabs, the bars and the page have the same size and height. The tabs start 10 px further right, because the window buttons are 24 px wide to be easier to hit. Captures: [1280 × 820](design/phase-2/prompt-1280x820.png) and [880 × 600](design/phase-2/prompt-880x600.png).
+The Prompt tab was measured against `docs/design/trama-visual.html` at 1280 × 820. The box, the tabs, the bars and the page have the same size and height. Two things came after these captures: the window buttons became smaller, one every 16 px with icons of 7 px, and the selected tab curves into the page (`tab-feet` in `index.css`). Captures: [1280 × 820](design/phase-2/prompt-1280x820.png) and [880 × 600](design/phase-2/prompt-880x600.png).
 
 All tests also pass on Node 22.24.0 in a clean copy. With Volta, `pnpm` picks its own Node whatever comes first on the `PATH`: `pnpm exec node -v` tells which one it is.
 

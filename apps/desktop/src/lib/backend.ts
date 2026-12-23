@@ -19,6 +19,8 @@ export type Backend = {
   notify: (title: string, body: string) => void;
   minimize: () => void;
   toggleMaximize: () => void;
+  /** Says whether the window is maximized: now, and each time it changes. */
+  followMaximized: (listener: (maximized: boolean) => void) => void;
   close: () => void;
 };
 

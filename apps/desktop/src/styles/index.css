@@ -129,6 +129,43 @@
   }
 }
 
+/*
+ * Curves the foot of the selected tab outwards, into the page. The curves are drawn outside the tab,
+ * so its size stays the same, and they let clicks through to what they cover. They overlap the tab and
+ * the page by a pixel, because at 125% or 150% a border between two pixels shows as a line.
+ */
+@utility tab-feet {
+  --foot: 15px;
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 1px var(--page-a);
+
+  &::before,
+  &::after {
+    content: "";
+    position: absolute;
+    bottom: -1px;
+    width: calc(var(--foot) + 1px);
+    height: calc(var(--foot) + 1px);
+    pointer-events: none;
+    background: radial-gradient(
+      circle at var(--center) 0,
+      transparent calc(var(--foot) - 0.5px),
+      var(--page-a) calc(var(--foot) + 0.5px)
+    );
+  }
+
+  &::before {
+    --center: 0;
+    right: calc(100% - 1px);
+  }
+
+  &::after {
+    --center: 100%;
+    left: calc(100% - 1px);
+  }
+}
+
 /* Shows that something is alive without moving it, so it also suits reduced motion. */
 @utility animate-breathe {
   animation: breathe 1.6s ease-in-out infinite;
