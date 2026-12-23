@@ -11,6 +11,7 @@ import type {
 import { type Backend, BackendError, type EngineOutput } from "../lib/backend.ts";
 import { newestFirst } from "../lib/order.ts";
 import { Store } from "../lib/store.ts";
+import type { News } from "./news.ts";
 
 export type Problem = { code: string; message: string };
 
@@ -49,17 +50,24 @@ export const EMPTY: ProjectState = {
   selectedId: null,
 };
 
-/** Why Claude cannot go on without the user. */
-export type Need = "approval" | "permission";
+type Listener = (project: Project, prompt: PromptGraph, news: News) => void;
 
 type Reading = { again: boolean; done: Promise<void> };
+
+const ENDS = new Set<PromptGraph["status"]>([
+  "done",
+  "answered",
+  "rejected",
+  "interrupted",
+  "failed",
+]);
 
 /** One open project and the conversation with its engine. */
 export class Project {
   readonly root: string;
   readonly store = new Store<ProjectState>(EMPTY);
   readonly #backend: Backend;
-  readonly #onNeed: (prompt: PromptGraph, need: Need) => void;
+  readonly #onNews: Listener;
   /** Prompts being read, and whether they changed again meanwhile. */
   readonly #reading = new Map<string, Reading>();
   #client: ProtocolClient | null = null;
@@ -67,13 +75,9 @@ export class Project {
   /** The last line from the engine that was not a message. */
   #stray = "";
 
-  constructor(
-    backend: Backend,
-    root: string,
-    onNeed: (prompt: PromptGraph, need: Need) => void = () => {},
-  ) {
+  constructor(backend: Backend, root: string, onNews: Listener = () => {}) {
     this.#backend = backend;
-    this.#onNeed = onNeed;
+    this.#onNews = onNews;
     this.root = root;
   }
 
@@ -248,11 +252,8 @@ export class Project {
         break;
       case "run.state":
         // `graph.changed` follows with everything else.
-        if (event.status === "awaiting_approval") {
-          void this.#read(promptId)
-            .then(() => this.#announce(promptId, "approval"))
-            .catch(reportError);
-        }
+        if (event.status === "awaiting_approval") this.#readAndAnnounce(promptId, "approval");
+        else if (ENDS.has(event.status)) this.#readAndAnnounce(promptId, "end");
         break;
       default:
         event satisfies never;
@@ -297,9 +298,15 @@ export class Project {
     }
   }
 
-  #announce(promptId: string, need: Need): void {
+  #readAndAnnounce(promptId: string, news: News): void {
+    this.#read(promptId)
+      .then(() => this.#announce(promptId, news))
+      .catch(reportError);
+  }
+
+  #announce(promptId: string, news: News): void {
     const prompt = this.store.get().graphs[promptId];
-    if (prompt) this.#onNeed(prompt, need);
+    if (prompt) this.#onNews(this, prompt, news);
   }
 
   #keep({ prompts: read, externalSteps }: Graph): void {

@@ -287,7 +287,6 @@ export class DemoProject {
     }
     this.#propose(id, LOGIN_PLAN, "pending");
     this.#change(id, { status: "awaiting_approval" });
-    this.#emit({ event: "run.state", promptId: id, status: "awaiting_approval" });
     await this.#afterPlan(id, true);
   }
 
@@ -312,7 +311,6 @@ export class DemoProject {
       await this.#wait(promptId, 1_200);
       this.#propose(promptId, LOGIN_PLAN_REVISED, "pending");
       this.#change(promptId, { status: "awaiting_approval" });
-      this.#emit({ event: "run.state", promptId, status: "awaiting_approval" });
       await this.#afterPlan(promptId, asks);
       return;
     }
@@ -451,9 +449,12 @@ export class DemoProject {
   }
 
   #change(promptId: string, change: Partial<PromptGraph>): void {
+    const before = this.#get(promptId).status;
     this.#prompts = this.#prompts.map((prompt) =>
       prompt.id === promptId ? { ...prompt, ...change } : prompt,
     );
+    const { status } = this.#get(promptId);
+    if (status !== before) this.#emit({ event: "run.state", promptId, status });
     this.#emit({ event: "graph.changed", promptId });
   }
 
