@@ -272,3 +272,21 @@ The Windows installers were built and their contents tested, but not installed: 
 - **A command that was cut off lost its changes**, on every system, because `SessionEnd` closed the session without looking at them.
 - **`wsl.exe` prints its own errors on stdout**, translated, where the engine writes its messages. It also only warns when the folder does not exist, and goes on in `/`.
 - **Windows has no SIGINT, but ends the children of a Node process with it.** The engine cannot leave a Claude behind when it crashes there.
+
+## Phase 5 results
+
+Measured on 2026-12-22 on the runners of GitHub, on Windows 11 and in containers.
+
+| Question                                                  | Result                                                     |
+| --------------------------------------------------------- | ---------------------------------------------------------- |
+| Does everything pass on the three systems?                | Yes, on Ubuntu, Windows and macOS with Apple Silicon, with Node 22 |
+| Does the release build every installer?                   | Yes: `.exe` and `.msi`, a `.dmg` for each kind of Mac, `.deb`, `.rpm` and `.AppImage`. It took 20 minutes |
+| Do Node, the engine and the hooks run from the installers? | Yes, in the `.msi`, both `.dmg` and the `.deb`, each on the system that built it |
+| Does the window open on macOS?                            | Yes, on [Intel](design/phase-5/macos-1920x1080.png) and on Apple Silicon |
+| Do the Linux packages work on other versions?             | Yes: a whole prompt with the `.deb` on Ubuntu 24.04 and the AppImage on 26.04, with the fake Claude. The `.rpm` opens on Fedora 45, and its engine completes the prompt |
+| Does the plugin install from this repository?             | Yes, with the command in the README. The checks of the plugin directory pass too |
+
+Not tested yet: a prompt with the real Claude on macOS, the warnings that each system shows for an app that was downloaded, and ARM on Windows and Linux.
+
+- **The window did not fit small screens.** On a Mac with 1024 × 768 its buttons were outside the screen, and on Windows the lower part was behind the taskbar. `preventOverflow` keeps it inside the free area.
+- **GitHub may have no Mac to give.** It cancels a job that waited for 15 minutes. Nothing is published then, and "Re-run failed jobs" goes on from there.
