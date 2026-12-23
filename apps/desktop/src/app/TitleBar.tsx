@@ -114,6 +114,7 @@ function WindowControls() {
             onSelect: controller.toggleHistory,
           },
           { key: "theme", label: "Theme…", onSelect: () => controller.showTheme(true) },
+          { key: "editor", label: "Editor…", onSelect: () => controller.askForEditor() },
           {
             key: "cancel",
             label: "Cancel the run",

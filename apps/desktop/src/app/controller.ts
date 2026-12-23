@@ -1,7 +1,9 @@
 import type { PromptGraph } from "@trama/core/protocol";
 import { createContext, use } from "react";
+import { firstChangedLine } from "../features/detail/diff.ts";
 import { approvalOf, stepsToReview, toggleStep } from "../features/plan/review.ts";
 import type { Backend } from "../lib/backend.ts";
+import type { Editor } from "../lib/editors.ts";
 import {
   loadSettings,
   MAX_PROJECTS,
@@ -20,6 +22,9 @@ import { type GraphView, NEW_VIEW } from "./view.ts";
 export type Tab = "prompt" | "graph";
 export type Viewport = { x: number; y: number; zoom: number };
 
+/** A file of the project, and the change that says which line to show. */
+export type FileToOpen = { file: string; changeId: string };
+
 export type AppState = {
   tab: Tab;
   /** Whether the graph shows the selected prompt or how all of them are linked. */
@@ -37,6 +42,8 @@ export type AppState = {
   themeOpen: boolean;
   /** Whether the licenses of the software inside the app are on screen. */
   licensesOpen: boolean;
+  /** The question for an editor: which file waits for the answer, and why the last one failed. */
+  choosingEditor: { next: FileToOpen | null; problem: string | null } | null;
   /** Grows when the prompt box must take the focus. */
   focus: number;
   /** The last action that failed, until the user acts again. */
@@ -76,6 +83,7 @@ export class Controller {
       maximized: false,
       themeOpen: false,
       licensesOpen: false,
+      choosingEditor: null,
       focus: 0,
       error: null,
     });
@@ -290,6 +298,39 @@ export class Controller {
 
   readonly review = (changeIds: string[], reviewed: boolean): Promise<void> =>
     this.#attempt(async () => this.store.get().project?.review(changeIds, reviewed));
+
+  /** Opens a file in the editor of the user, and asks for one when there is none that works. */
+  readonly openInEditor = (next: FileToOpen): Promise<void> =>
+    this.#attempt(async () => {
+      const { project, settings } = this.store.get();
+      const { editor } = settings;
+      if (!project) return;
+      if (!editor) {
+        this.askForEditor(next);
+        return;
+      }
+      const { patch } = await project.readChange(next.changeId);
+      try {
+        const line = patch === null ? 1 : firstChangedLine(patch);
+        await this.backend.openFile(project.root, next.file, line, editor);
+      } catch (error) {
+        if (problemOf(error).code !== "editor_missing") throw error;
+        const problem = `Trama did not find ${editor.name}. Choose the editor again.`;
+        this.store.update({ choosingEditor: { next, problem } });
+      }
+    });
+
+  readonly askForEditor = (next: FileToOpen | null = null): void =>
+    this.store.update({ choosingEditor: { next, problem: null } });
+
+  /** Null when the user closes the question, and then everything stays as it is. */
+  readonly chooseEditor = async (editor: Editor | null): Promise<void> => {
+    const next = this.store.get().choosingEditor?.next;
+    this.store.update({ choosingEditor: null });
+    if (!editor) return;
+    this.#save({ editor });
+    if (next) await this.openInEditor(next);
+  };
 
   /** Says which step explains changes that were outside the plan, and shows them there. */
   readonly assign = (promptId: string, changeIds: string[], stepId: string): Promise<void> =>

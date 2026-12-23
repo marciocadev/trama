@@ -1,5 +1,6 @@
 /** What the app remembers between sessions. Everything about prompts lives in the project. */
 import { z } from "zod";
+import { Editor } from "./editors.ts";
 import { Theme } from "./theme.ts";
 
 const Settings = z.object({
@@ -15,6 +16,8 @@ const Settings = z.object({
     .default({}),
   /** Null for the look of `tokens.css`. A damaged one must not take the rest of the settings along. */
   theme: Theme.nullable().catch(null).default(null),
+  /** Null until the user opens a file and chooses. A damaged one is asked for again. */
+  editor: Editor.nullable().catch(null).default(null),
 });
 export type Settings = z.infer<typeof Settings>;
 export type Positions = Readonly<Record<string, { x: number; y: number }>>;

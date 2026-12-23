@@ -15,6 +15,17 @@ export type Backend = {
   /** Starts the engine of a project, or takes over the one that is already running. */
   startEngine: (root: string, onOutput: (output: EngineOutput) => void) => Promise<void>;
   send: (root: string, request: Request) => Promise<void>;
+  /** The first program that exists in each group of places, or null. See `editors.ts`. */
+  findPrograms: (groups: readonly (readonly string[])[]) => Promise<(string | null)[]>;
+  /** Fails when `openFile` would not open the file, and says why. */
+  checkFile: (root: string, file: string) => Promise<void>;
+  /** Opens a file of the project, whose name is relative to `root`. */
+  openFile: (
+    root: string,
+    file: string,
+    line: number,
+    editor: { program: string; args: readonly string[] },
+  ) => Promise<void>;
   /** The licenses of the software inside the app, as one text. */
   readLicenses: () => Promise<string>;
   /** Shows a system notification, unless the user is looking at the app. */

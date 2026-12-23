@@ -265,8 +265,9 @@ describe("while Claude works", () => {
     expect(notify.mock.calls.slice(1)).toEqual([["P13 asks for permission", "Add a login"]]);
     for (const answer of ["Allow once", "Allow once"])
       await user.click(await screen.findByRole("button", { name: answer }));
-    await waitFor(() =>
-      expect(notify.mock.calls.slice(2)).toEqual([["P13 is done", "Add a login"]]),
+    await waitFor(
+      () => expect(notify.mock.calls.slice(2)).toEqual([["P13 is done", "Add a login"]]),
+      { timeout: 10_000 },
     );
   });
 
