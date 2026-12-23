@@ -1,30 +1,35 @@
 import { authorsOf, type Version } from "@trama/core/authors";
 import type {
+  Asked,
   ChangeContent,
   Event,
   FileReason,
   FileText,
   Graph,
   PermissionView,
+  PlanView,
   ProjectView,
   PromptGraph,
   Request,
+  Revised,
+  StepView,
   UndoFile,
   UndoPlan,
 } from "@trama/core/protocol";
+import { compareWithSentBack } from "@trama/core/revision";
 import { isActive } from "../app/controller.ts";
 import { groupByFile, isUndone } from "../features/detail/files.ts";
 import { applyPatch, CODE, withOwnLine } from "./code.ts";
 import { FILES, PAST_PROMPTS } from "./data.ts";
 import {
   LOGIN_PLAN,
-  LOGIN_PLAN_REVISED,
   largePlan,
   OUTSIDE_FILES,
   type PlannedStep,
   RESET_ANSWER,
   RESET_PROMPT,
   resetPlan,
+  revisePlan,
   toChange,
   toSteps,
 } from "./plans.ts";
@@ -436,11 +441,20 @@ export class DemoProject {
       return;
     }
     if (decision.kind === "request_changes") {
-      const { feedback } = decision;
-      this.#changePlan(promptId, { status: "changes_requested", feedback });
+      const { steps } = this.#get(promptId);
+      const asked: Asked = {
+        feedback: decision.feedback,
+        notes: decision.notes.flatMap(({ stepId, text }) => {
+          const step = steps.find(({ id }) => id === stepId);
+          return step ? { ordinal: step.ordinal, title: step.title, text, stepId } : [];
+        }),
+      };
+      this.#changePlan(promptId, { status: "changes_requested", asked });
       this.#change(promptId, { status: "reading" });
       await this.#wait(promptId, 1_200);
-      this.#propose(promptId, LOGIN_PLAN_REVISED, "pending");
+      this.#propose(promptId, revisePlan(asked), "pending", (after) =>
+        compareWithSentBack({ steps, asked }, after),
+      );
       this.#change(promptId, { status: "awaiting_approval" });
       await this.#afterPlan(promptId, asks);
       return;
@@ -548,15 +562,18 @@ export class DemoProject {
   #propose(
     promptId: string,
     plan: readonly PlannedStep[],
-    status: PromptGraph["plans"][number]["status"],
+    status: PlanView["status"],
+    compare?: (steps: readonly StepView[]) => Revised,
   ): void {
     const { plans, text } = this.#get(promptId);
     const revision = (plans.at(-1)?.revision ?? 0) + 1;
     const id = planIdOf(promptId, revision);
+    const steps = toSteps(id, text, plan, "proposed");
+    const summary = `${plan.length} steps, in order.`;
     this.#plans.set(promptId, plan);
     this.#change(promptId, {
-      plans: [{ id, revision, summary: `${plan.length} steps, in order.`, status, feedback: null }],
-      steps: toSteps(id, text, plan, "proposed"),
+      plans: [{ id, revision, summary, status, asked: null, revised: compare?.(steps) ?? null }],
+      steps,
     });
   }
 

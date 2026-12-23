@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useLayoutEffect, useRef } from "react";
+import { useFitHeight } from "../../ui/useFitHeight.ts";
 
 /** A text box of one line that grows. Enter sends and Shift+Enter breaks the line. */
 export function TextLine({
@@ -21,14 +22,7 @@ export function TextLine({
   useLayoutEffect(() => {
     if (autoFocus) input.current?.focus();
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the height depends on the text
-  useLayoutEffect(() => {
-    const element = input.current;
-    if (!element) return;
-    element.style.height = "0";
-    const border = element.offsetHeight - element.clientHeight;
-    element.style.height = `${element.scrollHeight + border}px`;
-  }, [value]);
+  useFitHeight(input, value);
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;

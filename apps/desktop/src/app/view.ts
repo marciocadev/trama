@@ -14,6 +14,10 @@ export type GraphView = {
   dropped: readonly string[];
   /** What should change in the plan. Null while the user is not writing it. */
   feedback: string | null;
+  /** What should change in single steps, by step. */
+  notes: Readonly<Record<string, string>>;
+  /** Whether the user is asked about the notes that an approval would leave behind. */
+  leavingNotes: boolean;
   /** Text that continues the conversation. */
   reply: string;
 };
@@ -50,5 +54,7 @@ export const NEW_VIEW: GraphView = {
   skipped: [],
   dropped: [],
   feedback: null,
+  notes: {},
+  leavingNotes: false,
   reply: "",
 };

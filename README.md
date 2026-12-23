@@ -60,7 +60,7 @@ Then type `/reload-plugins`, or start a new session. This needs Claude Code 2.1.
 1. Write your prompt in Claude Code, as always. Claude reads the code, proposes a plan and stops at "Waiting for the user in Trama".
 2. In the app, open the **Graph** tab. If the project has other prompts, choose the one with the hand, which is waiting for you.
 3. Look at the steps. Select one to see its criteria and the files it may change, and uncheck what you do not want.
-4. Choose **Approve**. **Request changes** sends Claude back to the plan with what you wrote, and **Reject** ends it.
+4. Choose **Approve**. **Request changes** sends Claude back to the plan with what you wrote about it, and with the notes that you left on single steps. The next plan says what came of them. **Reject** ends it.
 5. Claude goes on in the terminal by itself. When it wants to run a shell command, it asks you there, not in the app.
 6. Follow the steps in the app. Each one shows the files it wrote, their diffs and how its criteria were checked.
 

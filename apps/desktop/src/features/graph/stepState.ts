@@ -4,10 +4,13 @@ import {
   CircleCheck,
   CircleDashed,
   CirclePause,
+  CirclePlus,
   CircleSlash,
   CircleX,
+  Equal,
   Hand,
   LoaderCircle,
+  PencilLine,
   RefreshCw,
   ShieldCheck,
   Undo2,
@@ -18,6 +21,10 @@ import { isUndone } from "../detail/files.ts";
 
 const LOOKS = {
   proposed: { label: "Proposed", Icon: Hand, tone: "text-inferred" },
+  // How a step of a revised plan is next to the one before.
+  added: { label: "New", Icon: CirclePlus, tone: "text-inferred" },
+  changed: { label: "Changed", Icon: PencilLine, tone: "text-inferred" },
+  kept: { label: "As before", Icon: Equal, tone: "text-ink-3" },
   revising: { label: "Being revised", Icon: RefreshCw, tone: "text-ink-3" },
   rejected: { label: "Rejected", Icon: Ban, tone: "text-ink-3" },
   undecided: { label: "Not approved", Icon: CirclePause, tone: "text-ink-3" },
@@ -32,6 +39,8 @@ const LOOKS = {
 } as const satisfies Record<string, Look>;
 export type StepState = keyof typeof LOOKS;
 
+const CHANGES = { new: "added", changed: "changed", same: "kept" } as const;
+
 export const lookOf = (state: StepState): Look => LOOKS[state];
 
 /** What the state of a step means, given what happened to its plan and to its prompt. */
@@ -39,10 +48,12 @@ export function stateOf(step: StepView, { status, plans, changes }: PromptGraph)
   const isOver = step.status !== "running";
   if (isOver && isUndone(changes.filter(({ stepId }) => stepId === step.id))) return "undone";
   if (step.status === "proposed") {
-    const plan = plans.find(({ id }) => id === step.planId)?.status;
-    if (plan === "rejected") return "rejected";
-    if (plan === "changes_requested" && isActive(status)) return "revising";
-    return status === "awaiting_approval" ? "proposed" : "undecided";
+    const plan = plans.find(({ id }) => id === step.planId);
+    if (plan?.status === "rejected") return "rejected";
+    if (plan?.status === "changes_requested" && isActive(status)) return "revising";
+    if (status !== "awaiting_approval") return "undecided";
+    const change = plan?.revised?.steps.find(({ id }) => id === step.id)?.change;
+    return change ? CHANGES[change] : "proposed";
   }
   if (step.status === "approved") {
     // Claude reports on the constraints too, at the end.

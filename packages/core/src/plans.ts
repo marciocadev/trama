@@ -16,8 +16,9 @@ import {
   getPrompt,
   setPromptStatus,
 } from "./prompts.ts";
+import { Asked } from "./protocol.ts";
 import { checkScope } from "./scope.ts";
-import { getSession } from "./sessions.ts";
+import { getSession, recordEvent } from "./sessions.ts";
 
 const PlanRow = z.object({
   id: z.string(),
@@ -205,6 +206,31 @@ export function plansOf(db: Db, promptId: string): Plan[] {
   return z
     .array(PlanRow)
     .parse(db.prepare("SELECT * FROM plans WHERE prompt_id = ? ORDER BY revision").all(promptId));
+}
+
+const AskedEvent = Asked.extend({ planId: z.string() });
+
+/** The text that Claude reads is in the plan. This keeps each note with its step, for the app. */
+export function recordAsked(db: Db, plan: Plan, asked: Asked): void {
+  const detail: z.infer<typeof AskedEvent> = { planId: plan.id, ...asked };
+  recordEvent(db, {
+    kind: "plan.asked",
+    detail: JSON.stringify(detail),
+    promptId: plan.prompt_id,
+  });
+}
+
+/** What the user asked to change in each plan of a prompt, by plan. */
+export function askedOf(db: Db, promptId: string): Map<string, Asked> {
+  return new Map(
+    db
+      .prepare("SELECT detail FROM events WHERE prompt_id = ? AND kind = 'plan.asked'")
+      .all(promptId)
+      .map((row) => {
+        const { planId, ...asked } = AskedEvent.parse(JSON.parse(String(row.detail)));
+        return [planId, asked];
+      }),
+  );
 }
 
 export function stepsOfPlan(db: Db, planId: string): Step[] {

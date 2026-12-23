@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { currentPlans, enableProject, getPrompt } from "@trama/core";
+import { currentPlans, type Decision, enableProject, getPrompt } from "@trama/core";
 import { decidePlan } from "@trama/core/decisions";
 import { expect, onTestFinished, test } from "vitest";
 import { z } from "zod";
@@ -111,10 +111,15 @@ test("a plan goes from proposal to evidence", async () => {
   expect(getPrompt(project.db, promptId)?.status).toBe("running");
 });
 
-test.each([
-  [{ kind: "request_changes", feedback: "Smaller steps" }, "changes_requested", "Smaller steps"],
+const DECISIONS: [decision: Decision, status: string, feedback: string | null][] = [
+  [
+    { kind: "request_changes", feedback: "Smaller steps", notes: [] },
+    "changes_requested",
+    "Smaller steps",
+  ],
   [{ kind: "reject" }, "rejected", null],
-] as const)("the decision %j reaches Claude", async (decision, status, feedback) => {
+];
+test.each(DECISIONS)("the decision %j reaches Claude", async (decision, status, feedback) => {
   const project = createProject();
   project.prompt();
   const client = await connect(project.root);

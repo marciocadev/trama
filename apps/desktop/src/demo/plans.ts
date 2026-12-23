@@ -1,4 +1,4 @@
-import type { ChangeContent, ChangeView, StepView } from "@trama/core/protocol";
+import type { Asked, ChangeContent, ChangeView, StepView } from "@trama/core/protocol";
 
 type File = {
   file: string;
@@ -159,21 +159,27 @@ const PROTECT: PlannedStep = {
 
 export const LOGIN_PLAN = [HASHES, LOGIN, PROTECT];
 
-export const LOGIN_PLAN_REVISED: PlannedStep[] = [
-  HASHES,
-  LOGIN,
-  PROTECT,
-  {
-    title: "Limit the attempts to sign in",
-    description: "After five wrong passwords, a name has to wait for a minute.",
-    kind: "inferred",
-    reason: "You asked for it when you reviewed the first plan.",
-    scope: ["src/auth.ts"],
-    dependsOn: [2],
-    criteria: [{ text: "The sixth attempt returns 429", evidence: "test/login.test.ts:41" }],
-    files: [],
-  },
-];
+const LIMIT: PlannedStep = {
+  title: "Limit the attempts to sign in",
+  description: "After five wrong passwords, a name has to wait for a minute.",
+  kind: "inferred",
+  reason: "You asked for it when you reviewed the first plan.",
+  scope: ["src/auth.ts"],
+  dependsOn: [2],
+  criteria: [{ text: "The sixth attempt returns 429", evidence: "test/login.test.ts:41" }],
+  files: [],
+};
+
+/** Each note changes its step, and what is about the whole plan brings another step. */
+export function revisePlan({ feedback, notes }: Asked): PlannedStep[] {
+  const steps = LOGIN_PLAN.map((step, index) => {
+    const note = notes.find(({ ordinal }) => ordinal === index + 1);
+    if (!note) return step;
+    const criterion = { text: note.text, evidence: "test/login.test.ts:52" };
+    return { ...step, criteria: [...step.criteria, criterion] };
+  });
+  return feedback ? [...steps, LIMIT] : steps;
+}
 
 export const RESET_PROMPT = `Let people reset their password by email. The link works once and for one hour.
 

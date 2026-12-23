@@ -35,7 +35,13 @@ type Session = {
   /** Sends a prompt and answers whatever it asks until it ends. */
   send: (text: string, answers?: Answers) => Promise<PromptGraph>;
 };
-type Answers = { resume?: string; allow?: boolean; keepSteps?: (title: string) => boolean };
+type Answers = {
+  resume?: string;
+  allow?: boolean;
+  keepSteps?: (title: string) => boolean;
+  /** What should change in a step of the first plan, by its title. */
+  noteOn?: (title: string) => string | null;
+};
 
 const ended = ({ finishedAt }: PromptGraph) => finishedAt !== null;
 
@@ -91,6 +97,31 @@ const SCENARIOS: Record<string, (session: Session) => Promise<Check[]>> = {
       ],
       ["the prompt is done", done.status === "done", done.status],
       ["the skipped work was not proposed again", done.plans.length === 1, done.plans],
+    ];
+  },
+
+  async notes({ root, send }) {
+    const done = await send(
+      "Create one.txt containing the word one, two.txt containing the word two and three.txt containing the word three. Plan them as three separate steps, with one criterion each.",
+      { noteOn: (title) => (/two/i.test(title) ? "The word must be in capitals: TWO" : null) },
+    );
+    const revised = done.plans[0]?.revised;
+    const change = (name: RegExp) => {
+      const id = done.steps.find(({ title }) => name.test(title))?.id;
+      return revised?.steps.find((step) => step.id === id)?.change;
+    };
+    const file = (name: string) =>
+      existsSync(join(root, name)) ? readFileSync(join(root, name), "utf8").trim() : null;
+    return [
+      ["the plan was proposed again", done.plans[0]?.revision === 2, done.plans],
+      ["the step with the note changed", change(/two/i) === "changed", done.plans],
+      [
+        "the others are the same",
+        change(/one/i) === "same" && change(/three/i) === "same",
+        [revised, done.steps],
+      ],
+      ["no step came or left", revised?.steps.length === 3 && revised.gone.length === 0, revised],
+      ["the note was followed", file("two.txt") === "TWO" && file("one.txt") === "one"],
     ];
   },
 
@@ -187,7 +218,7 @@ async function run(name: string): Promise<Check[]> {
   });
   const send: Session["send"] = async (
     text,
-    { resume, allow = true, keepSteps = () => true } = {},
+    { resume, allow = true, keepSteps = () => true, noteOn = () => null } = {},
   ) => {
     const { promptId } = await app.request("prompt.submit", {
       text,
@@ -205,6 +236,17 @@ async function run(name: string): Promise<Check[]> {
       const plan = prompt.plans.find(({ status }) => status === "pending");
       if (!plan) continue;
       await sleep(APPROVE_AFTER_MS);
+      const notes = prompt.steps.flatMap(({ id, planId, title }) => {
+        const text = plan.revision === 1 && planId === plan.id ? noteOn(title) : null;
+        return text ? { stepId: id, text } : [];
+      });
+      if (notes.length > 0) {
+        await app.request("plan.decide", {
+          planId: plan.id,
+          decision: { kind: "request_changes", feedback: "", notes },
+        });
+        continue;
+      }
       const stepIds = prompt.steps
         .filter((step) => step.planId === plan.id && keepSteps(step.title))
         .map(({ id }) => id);

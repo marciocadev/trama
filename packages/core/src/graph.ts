@@ -4,24 +4,29 @@ import { previewEdit, StoredText } from "./changes.ts";
 import type { Db } from "./db.ts";
 import { Failure, Operation, RuleError, SkippedReason } from "./model.ts";
 import {
+  askedOf,
   criteriaOf,
   dependenciesOf,
   findStep,
   isUndone,
+  type Plan,
   plansOf,
   type Step,
   stepsOfPlan,
 } from "./plans.ts";
 import { getPrompt, listPrompts, type Prompt } from "./prompts.ts";
 import type {
+  Asked,
   ChangeContent,
   ChangeView,
   Graph,
   PermissionView,
   PromptGraph,
   PromptSummary,
+  Revised,
   StepView,
 } from "./protocol.ts";
+import { compareWithSentBack } from "./revision.ts";
 import { getSession } from "./sessions.ts";
 
 const ChangeRow = z
@@ -135,9 +140,11 @@ export function toSummary(prompt: Prompt): PromptSummary {
 }
 
 function toPromptGraph(db: Db, root: string, prompt: Prompt): PromptGraph {
-  const plans = plansOf(db, prompt.id).filter(
-    (plan, index, all) => plan.status === "approved" || index === all.length - 1,
+  const all = plansOf(db, prompt.id);
+  const plans = all.filter(
+    ({ status }, index) => status === "approved" || index === all.length - 1,
   );
+  const asked = askedOf(db, prompt.id);
   const steps = plans.flatMap(({ id }) => stepsOfPlan(db, id));
   const activeScope = steps.find(({ status }) => status === "running")?.scope ?? [];
   return {
@@ -148,12 +155,13 @@ function toPromptGraph(db: Db, root: string, prompt: Prompt): PromptGraph {
     answer: prompt.answer,
     failure: prompt.status === "failed" ? readFailure(db, prompt.id) : null,
     finishedAt: prompt.finished_at,
-    plans: plans.map(({ id, revision, summary, status, feedback }) => ({
-      id,
-      revision,
-      summary,
-      status,
-      feedback,
+    plans: plans.map((plan) => ({
+      id: plan.id,
+      revision: plan.revision,
+      summary: plan.summary,
+      status: plan.status,
+      asked: askedIn(plan, asked),
+      revised: compareWithLast(db, all[all.indexOf(plan) - 1], plan, asked),
     })),
     steps: steps.map((step) => toStepView(db, step)),
     changes: z.array(ChangeRow).parse(
@@ -169,6 +177,25 @@ function toPromptGraph(db: Db, root: string, prompt: Prompt): PromptGraph {
       edit: previewEdit(root, request, activeScope),
     })),
   };
+}
+
+function askedIn(plan: Plan, asked: ReadonlyMap<string, Asked>): Asked | null {
+  if (plan.status !== "changes_requested") return null;
+  // Version 0.4.0 kept only the text.
+  return asked.get(plan.id) ?? { feedback: plan.feedback ?? "", notes: [] };
+}
+
+/** Null when the plan is not the answer to one that the user sent back. */
+function compareWithLast(
+  db: Db,
+  last: Plan | undefined,
+  plan: Plan,
+  all: ReadonlyMap<string, Asked>,
+): Revised | null {
+  const asked = last && askedIn(last, all);
+  if (!asked) return null;
+  const stepsOf = ({ id }: Plan) => stepsOfPlan(db, id).map((step) => toStepView(db, step));
+  return compareWithSentBack({ steps: stepsOf(last), asked }, stepsOf(plan));
 }
 
 function pendingPermissions(db: Db, promptId: string): Omit<PermissionView, "edit">[] {
