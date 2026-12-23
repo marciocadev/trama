@@ -75,8 +75,10 @@ export function TitleBar() {
   );
 }
 
+/** The icons are small and quiet. The area that takes the click is not. */
 const CONTROL =
-  "grid h-7 w-6 place-items-center rounded-control text-ink-2 hover:bg-fill-hover hover:text-ink";
+  "grid h-7 w-6 place-items-center rounded-control text-ink-3 hover:bg-fill-hover hover:text-ink";
+const GLYPH = { size: 10, strokeWidth: 1, absoluteStrokeWidth: true };
 
 function WindowControls() {
   const controller = useController();
@@ -118,12 +120,12 @@ function WindowControls() {
           },
         ]}
       >
-        <Ellipsis size={14} />
+        <Ellipsis {...GLYPH} />
       </Menu>
       {!isMac && (
         <>
           <WindowButton label="Minimize" Icon={Minus} onClick={backend.minimize} />
-          <WindowButton label="Maximize" Icon={Square} size={11} onClick={backend.toggleMaximize} />
+          <WindowButton label="Maximize" Icon={Square} size={8} onClick={backend.toggleMaximize} />
           <WindowButton label="Close" Icon={X} onClick={backend.close} />
         </>
       )}
@@ -134,7 +136,7 @@ function WindowControls() {
 function WindowButton({
   label,
   Icon,
-  size = 14,
+  size = GLYPH.size,
   onClick,
 }: {
   label: string;
@@ -144,7 +146,8 @@ function WindowButton({
 }) {
   return (
     <button type="button" aria-label={label} title={label} className={CONTROL} onClick={onClick}>
-      <Icon size={size} />
+      {/* Half a pixel keeps lines of 1 px sharp on a display at 100%. */}
+      <Icon {...GLYPH} size={size} className="translate-[0.5px]" />
     </button>
   );
 }
@@ -227,7 +230,7 @@ function Tabs() {
           onClick={() => controller.setTab(id)}
           className={classes(
             "flex h-[39px] w-[200px] min-w-24 shrink items-center gap-2 rounded-t-tab px-3 text-left -outline-offset-2",
-            tab === id ? "bg-page-a text-ink" : "text-ink-2 hover:bg-tab-hover",
+            tab === id ? "tab-feet bg-page-a text-ink" : "text-ink-2 hover:bg-tab-hover",
           )}
         >
           <Icon size={16} aria-hidden="true" className="shrink-0" />
