@@ -77,6 +77,31 @@ test("after the engine dies, the user can reconnect and nothing is lost", async 
   expect(state).toMatchObject({ connection: "ready", problem: null });
 });
 
+test("closing a project stops its prompt, and it can be opened again at once", async () => {
+  const { root, controller, project, send, notified } = await open();
+  await send("[hang]");
+  await until(project, ({ live }) => Object.values(live).some(({ text }) => text !== ""));
+  controller.closeProject();
+  expect(controller.store.get()).toMatchObject({ project, closing: { root, prompts: [1] } });
+  controller.answerClosing(true);
+  expect(controller.store.get()).toMatchObject({
+    project: null,
+    closing: null,
+    settings: { projects: [root], open: [] },
+  });
+
+  // Without waiting: the first engine still has the database, and Claude to stop.
+  await controller.openProject(root);
+  const again = controller.store.get().project;
+  if (!again) throw new Error("The project was not opened again");
+  expect(again).not.toBe(project);
+  await until(again, hasStatus("interrupted"));
+  expect(again.store.get()).toMatchObject({ connection: "ready", problem: null });
+  await send("[answer] What is this?");
+  await until(again, hasStatus("answered"));
+  await expect.poll(() => notified).toEqual(["P2 has an answer"]);
+});
+
 test("Rust accepts exactly the operations of the protocol", () => {
   const source = readFileSync(join(REPOSITORY, "apps/desktop/src-tauri/src/engine.rs"), "utf8");
   const list = /const OPERATIONS[^=]*= \[([^\]]*)\]/.exec(source)?.[1] ?? "";

@@ -28,6 +28,7 @@ export function createTauriBackend(): Backend {
     pickFolder: () => call<string | null>("pick_folder"),
     startEngine: (root, onOutput) =>
       call<void>("engine_start", { root, output: new Channel<EngineOutput>(onOutput) }),
+    stopEngine: (root) => call<boolean>("engine_stop", { root }),
     send: (root, request) => call<void>("engine_send", { root, request }),
     findPrograms: (groups) => call<(string | null)[]>("find_programs", { groups }),
     checkFile: (root, file) => call<void>("file_check", { root, file }),

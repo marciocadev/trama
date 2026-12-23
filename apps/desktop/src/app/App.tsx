@@ -2,6 +2,7 @@ import { UndoDialog } from "../features/detail/UndoDialog.tsx";
 import { GraphTab } from "../features/graph/GraphTab.tsx";
 import { PromptTab } from "../features/prompt/PromptTab.tsx";
 import { ThemePanel } from "../features/theme/ThemePanel.tsx";
+import { CloseDialog } from "./CloseDialog.tsx";
 import { useApp } from "./controller.ts";
 import { EditorDialog } from "./EditorDialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
@@ -41,6 +42,7 @@ export function App() {
       <LicensesDialog />
       <EditorDialog />
       <UndoDialog />
+      <CloseDialog />
       <TrustDialog />
     </div>
   );

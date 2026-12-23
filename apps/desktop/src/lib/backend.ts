@@ -14,6 +14,8 @@ export type Backend = {
   pickFolder: () => Promise<string | null>;
   /** Starts the engine of a project, or takes over the one that is already running. */
   startEngine: (root: string, onOutput: (output: EngineOutput) => void) => Promise<void>;
+  /** Asks the engine to end, and says whether there was one. `exited` comes when it is gone. */
+  stopEngine: (root: string) => Promise<boolean>;
   send: (root: string, request: Request) => Promise<void>;
   /** The first program that exists in each group of places, or null. See `editors.ts`. */
   findPrograms: (groups: readonly (readonly string[])[]) => Promise<(string | null)[]>;
