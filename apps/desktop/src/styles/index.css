@@ -45,6 +45,7 @@
   --text-base: 13px;
   --text-title: 15px;
   --text-hero: 17px;
+  --text-display: 24px;
 
   --radius-*: initial;
   --radius-control: var(--r-control);

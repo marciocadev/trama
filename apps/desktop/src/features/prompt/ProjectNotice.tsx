@@ -17,11 +17,14 @@ const SIGN_IN = "claude auth login";
 const INSTALL_NODE =
   "curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | NODE_VERSION=24 bash";
 
-/** What stops the user from sending a prompt, or what they must know before the first one. */
-export function ProjectNotice() {
+/**
+ * What stops the user from sending a prompt, or what they must know before the first one. When there
+ * is nothing to say, `otherwise` takes its place.
+ */
+export function ProjectNotice({ otherwise }: { otherwise: ReactNode }) {
   const { project } = useApp();
   const { connection, problem, view } = useProject();
-  if (!project) return null;
+  if (!project) return otherwise;
   if (connection === "loading") {
     return (
       <p role="status" className="mt-5 animate-breathe text-ink-3">
@@ -51,7 +54,7 @@ export function ProjectNotice() {
       </Notice>
     );
   }
-  return view?.enabled === false ? <FirstPrompt name={project.name} /> : null;
+  return view?.enabled === false ? <FirstPrompt name={project.name} /> : otherwise;
 }
 
 export function OfflineNotice({ problem }: { problem: Problem | null }) {
