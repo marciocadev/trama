@@ -1,3 +1,5 @@
+<img src="docs/design/trama-simbolo.svg" alt="" width="112">
+
 # Trama
 
 Trama is a desktop app for Claude Code. You write a prompt, see how Claude split it into steps, approve the plan, and follow the code each step wrote.
