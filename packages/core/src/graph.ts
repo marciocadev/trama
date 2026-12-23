@@ -4,7 +4,15 @@ import { z } from "zod";
 import { previewEdit } from "./changes.ts";
 import type { Db } from "./db.ts";
 import { Failure, Operation, RuleError, SkippedReason } from "./model.ts";
-import { criteriaOf, dependenciesOf, findStep, plansOf, type Step, stepsOfPlan } from "./plans.ts";
+import {
+  criteriaOf,
+  dependenciesOf,
+  findStep,
+  isUndone,
+  plansOf,
+  type Step,
+  stepsOfPlan,
+} from "./plans.ts";
 import { getPrompt, listPrompts, type Prompt } from "./prompts.ts";
 import type {
   ChangeContent,
@@ -27,6 +35,7 @@ const ChangeRow = z
     removed: z.number().nullable(),
     out_of_scope: z.number(),
     reviewed_at: z.number().nullable(),
+    undone_at: z.number().nullable(),
     skipped_reason: SkippedReason.nullable(),
     created_at: z.number(),
   })
@@ -40,6 +49,7 @@ const ChangeRow = z
       removed: row.removed,
       outOfScope: row.out_of_scope === 1,
       reviewed: row.reviewed_at !== null,
+      undone: row.undone_at !== null,
       skippedReason: row.skipped_reason,
       createdAt: row.created_at,
     }),
@@ -90,6 +100,7 @@ export function readGraph(db: Db, root: string, promptId: string | null): Graph 
         ordinal: step.ordinal,
         title: step.title,
         status: step.status,
+        undone: isUndone(db, id),
       };
     }),
   };

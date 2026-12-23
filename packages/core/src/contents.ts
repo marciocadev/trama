@@ -1,5 +1,5 @@
 import { isUtf8 } from "node:buffer";
-import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { type BigIntStats, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { resolve } from "node:path";
 import { formatPatch, structuredPatch } from "diff";
 import picomatch from "picomatch";
@@ -32,34 +32,68 @@ export function isSensitive(path: string): boolean {
 
 export const FileState = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("absent") }),
-  z.object({ kind: z.literal("text"), text: z.string() }),
+  z.object({
+    kind: z.literal("text"),
+    text: z.string(),
+    /** Type and permissions, as in `stat`. Null when Trama does not know them. */
+    mode: z.number().nullable().default(null),
+  }),
   /** The text is not kept. `stamp` tells two versions of the file apart. */
   z.object({ kind: z.literal("skipped"), reason: SkippedReason, stamp: z.string() }),
 ]);
 export type FileState = z.infer<typeof FileState>;
 
+const LINK = /^link to (.+)\n$/s;
+const LINK_TYPE = 0o120000;
+
+export const isLink = (mode: number) => (mode & 0o170000) === LINK_TYPE;
+
+/** Where a link leads is kept as its text. The mode tells it from a file that says the same. */
+export const linkState = (target: string): FileState => ({
+  kind: "text",
+  text: `link to ${target}\n`,
+  mode: LINK_TYPE | 0o777,
+});
+
+export const linkTarget = (text: string): string | null => LINK.exec(text)?.[1] ?? null;
+
 /** Reads a file of the project. `namesOnly` avoids reading its text. */
 export function readState(root: string, path: string, options = { namesOnly: false }): FileState {
   const file = resolve(root, path);
-  const stat = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  const stat = findStat(file);
   if (!stat) return { kind: "absent" };
-  if (stat.isSymbolicLink()) return { kind: "text", text: `link to ${readlinkSync(file)}\n` };
+  if (stat.isSymbolicLink()) return linkState(readlinkSync(file));
 
   const stamp = `${stat.size}:${stat.mtimeNs}`;
   if (!stat.isFile()) return { kind: "skipped", reason: "binary", stamp: "" };
   if (isSensitive(path)) return { kind: "skipped", reason: "sensitive", stamp };
   if (stat.size > MAX_BYTES) return { kind: "skipped", reason: "too_large", stamp };
   if (options.namesOnly) return { kind: "skipped", reason: "too_many", stamp };
-  return toState(path, readFileSync(file), stamp);
+  return toState(path, readFileSync(file), stamp, Number(stat.mode));
+}
+
+function findStat(file: string): BigIntStats | undefined {
+  try {
+    return lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  } catch (error) {
+    // A file took the place of the folder.
+    if (error instanceof Error && "code" in error && error.code === "ENOTDIR") return undefined;
+    throw error;
+  }
 }
 
 /** `null` means that the file does not exist. */
-export function toState(path: string, content: Buffer | null, stamp: string): FileState {
+export function toState(
+  path: string,
+  content: Buffer | null,
+  stamp: string,
+  mode: number | null,
+): FileState {
   if (content === null) return { kind: "absent" };
   if (isSensitive(path)) return { kind: "skipped", reason: "sensitive", stamp };
   if (content.length > MAX_BYTES) return { kind: "skipped", reason: "too_large", stamp };
   if (content.includes(0) || !isUtf8(content)) return { kind: "skipped", reason: "binary", stamp };
-  return { kind: "text", text: content.toString("utf8") };
+  return { kind: "text", text: content.toString("utf8"), mode };
 }
 
 /**
@@ -69,11 +103,12 @@ export function toState(path: string, content: Buffer | null, stamp: string): Fi
  */
 export function withLineEndingsOf(disk: FileState, committed: FileState): FileState {
   if (disk.kind !== "text" || committed.kind !== "text") return committed;
+  if (committed.mode !== null && isLink(committed.mode)) return committed;
   const hasCrlf = disk.text.includes("\r\n");
   if (hasCrlf === committed.text.includes("\r\n")) return committed;
   const unix = committed.text.replaceAll("\r\n", "\n");
   const text = hasCrlf ? unix.replaceAll("\n", "\r\n") : unix;
-  return text === disk.text ? committed : { kind: "text", text };
+  return text === disk.text ? committed : { ...committed, text };
 }
 
 export function isSameState(a: FileState, b: FileState): boolean {

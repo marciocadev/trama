@@ -73,7 +73,7 @@ export function StepDetail({ prompt, step }: { prompt: PromptGraph; step: StepVi
       )}
       {changes.length > 0 && (
         <Section title="Files">
-          <FileList prompt={prompt} changes={changes} />
+          <FileList prompt={prompt} changes={changes} what={`S${step.ordinal}`} />
         </Section>
       )}
     </Panel>

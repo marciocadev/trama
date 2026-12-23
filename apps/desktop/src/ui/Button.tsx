@@ -16,7 +16,7 @@ export function Pill({
       className={classes(
         PILL,
         filled
-          ? "border-action bg-action font-semibold text-on-action hover:border-ink hover:bg-ink"
+          ? "border-action bg-action font-semibold text-on-action hover:border-ink hover:bg-ink disabled:pointer-events-none disabled:opacity-50"
           : "border-line text-ink-2 hover:bg-fill-hover hover:text-ink disabled:text-ink-3 disabled:hover:bg-transparent",
         className,
       )}

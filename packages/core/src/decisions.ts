@@ -8,6 +8,8 @@ import { criteriaOf, dependenciesOf, describe, findStep, getPlan, stepsOfPlan } 
 import { acceptedStepStates, getPrompt, setPromptStatus } from "./prompts.ts";
 import { isInScope } from "./scope.ts";
 
+export { closeTerminalPrompt, planUndo, undoChanges } from "./undo.ts";
+
 export function decidePlan(db: Db, planId: string, decision: Decision): void {
   transaction(db, () => {
     const plan = getPlan(db, planId);

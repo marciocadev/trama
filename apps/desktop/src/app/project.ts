@@ -7,6 +7,7 @@ import type {
   ProjectView,
   PromptGraph,
   PromptSummary,
+  UndoPlan,
 } from "@trama/core/protocol";
 import { type Backend, BackendError, type EngineOutput } from "../lib/backend.ts";
 import { newestFirst } from "../lib/order.ts";
@@ -177,6 +178,14 @@ export class Project {
     for (const changeId of changeIds) {
       await this.#connected.request("change.assign", { changeId, stepId });
     }
+  }
+
+  previewUndo(changeIds: string[]): Promise<UndoPlan> {
+    return this.#connected.request("undo.preview", { changeIds });
+  }
+
+  async undo(changeIds: string[]): Promise<void> {
+    await this.#connected.request("undo.apply", { changeIds });
   }
 
   async loadMore(): Promise<void> {

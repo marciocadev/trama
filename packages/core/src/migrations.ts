@@ -148,6 +148,15 @@ export const MIGRATIONS: readonly string[] = [
   -- \`touched\` when the prompt was last written to the history. 0 keeps it out, NULL is undecided.
   ALTER TABLE prompts ADD COLUMN exported INTEGER;
   `,
+  `
+  -- When the user put the file back as it was before the change.
+  ALTER TABLE changes ADD COLUMN undone_at INTEGER;
+  -- When Claude learned about it.
+  ALTER TABLE changes ADD COLUMN undo_delivered_at INTEGER;
+  -- Type and permissions of the file, as in \`stat\`. NULL when they are not known.
+  ALTER TABLE change_contents ADD COLUMN before_mode INTEGER;
+  ALTER TABLE change_contents ADD COLUMN after_mode INTEGER;
+  `,
 ];
 
 /** Any process may write; the triggers let the engine find out which prompts changed. */

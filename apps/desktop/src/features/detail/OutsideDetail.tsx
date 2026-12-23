@@ -30,10 +30,10 @@ export function OutsideDetail({ prompt }: { prompt: PromptGraph }) {
       </p>
       {changes.length > 0 && (
         <Section title="Files">
-          <FileList prompt={prompt} changes={changes} />
+          <FileList prompt={prompt} changes={changes} what="these changes" />
         </Section>
       )}
-      {changes.length > 0 && <Assign prompt={prompt} files={groupByFile(changes)} />}
+      <Assign prompt={prompt} files={groupByFile(changes.filter(({ undone }) => !undone))} />
     </Panel>
   );
 }
@@ -44,7 +44,7 @@ function Assign({ prompt, files }: { prompt: PromptGraph; files: FileChanges[] }
   const steps = prompt.steps.filter(
     ({ kind, status }) => kind !== "constraint" && !["proposed", "skipped"].includes(status),
   );
-  if (steps.length === 0) return null;
+  if (steps.length === 0 || files.length === 0) return null;
   return (
     <Section title="Assign to a step">
       <ul className="grid gap-1.5">

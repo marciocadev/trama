@@ -61,11 +61,25 @@ export function openProjectDb(root: string): Db {
  * Links are followed: a link inside the project may lead out of it, or into `.trama`.
  */
 export function projectPath(root: string, file: string): string | null {
-  const path = relative(realPath(root), realPath(resolve(root, file)));
+  return pathWithin(root, realPath(resolve(root, file))) || null;
+}
+
+/**
+ * Whether Trama may write to a file: it is in the project, and not in `.trama`. A link counts by the
+ * place where it is, because it can be replaced without touching what it leads to.
+ */
+export function isWritable(root: string, file: string): boolean {
+  const path = resolve(root, file);
+  const real = pathWithin(root, join(realPath(dirname(path)), basename(path)));
+  return real !== null && real !== "" && !isTramaPath(real);
+}
+
+/** Empty for the project itself, and null outside. `path` has no links. */
+function pathWithin(root: string, path: string): string | null {
+  const inside = relative(realPath(root), path);
   // On Windows, a file on another drive has no relative path and stays absolute.
-  const outside = path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path);
-  if (path === "" || outside) return null;
-  return path.split(sep).join("/");
+  if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return null;
+  return inside.split(sep).join("/");
 }
 
 /** True for `.trama` itself and everything inside it, in any case: some systems ignore case. */

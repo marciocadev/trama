@@ -37,8 +37,10 @@ function createBackend(root: string) {
       });
     },
     send: async (_, request) => {
-      if (!engine) throw new BackendError("not_running", "The engine is not running.");
-      engine.stdin?.write(`${JSON.stringify(request)}\n`);
+      // It may have been told to stop already, while the page still reads what changed.
+      const stdin = engine?.stdin;
+      if (!stdin?.writable) throw new BackendError("not_running", "The engine is not running.");
+      stdin.write(`${JSON.stringify(request)}\n`);
     },
     findPrograms: async (groups) => groups.map(() => null),
     checkFile: async () => {},

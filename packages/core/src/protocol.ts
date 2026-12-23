@@ -54,6 +54,8 @@ export const Request = z.discriminatedUnion("op", [
     changeId: z.string(),
     stepId: z.string(),
   }),
+  z.object({ id, op: z.literal("undo.preview"), changeIds: z.array(z.string()).min(1) }),
+  z.object({ id, op: z.literal("undo.apply"), changeIds: z.array(z.string()).min(1) }),
   z.object({ id, op: z.literal("files.search"), query: z.string() }),
 ]);
 export type Request = z.infer<typeof Request>;
@@ -131,6 +133,8 @@ export const ChangeView = z.object({
   removed: z.number().nullable(),
   outOfScope: z.boolean(),
   reviewed: z.boolean(),
+  /** Whether the user put the file back as it was before the change. */
+  undone: z.boolean(),
   skippedReason: SkippedReason.nullable(),
   createdAt: z.number(),
 });
@@ -182,6 +186,8 @@ export const ExternalStep = z.object({
   ordinal: z.number(),
   title: z.string(),
   status: StepStatus,
+  /** Whether the user undid everything that the step changed. */
+  undone: z.boolean(),
 });
 export type ExternalStep = z.infer<typeof ExternalStep>;
 
@@ -200,6 +206,47 @@ export const ChangeContent = z.object({
 });
 export type ChangeContent = z.infer<typeof ChangeContent>;
 
+export const UndoFile = z.object({
+  file: z.string(),
+  /**
+   * What the undo does to the file. `restore` puts the text before the change back, and `keep` leaves
+   * the file as it is.
+   */
+  action: z.enum(["restore", "delete", "create", "keep"]),
+  /**
+   * Why a file is kept. The ones without a stored text have the reason for that. `same`: it is
+   * already as it was.
+   */
+  kept: z.enum([...SkippedReason.options, "outside", "link", "same"]).nullable(),
+  /**
+   * Why nothing can be undone yet. `later`: another change that Trama knows. `edited`: something
+   * else wrote to the file.
+   */
+  conflict: z.enum(["later", "edited"]).nullable(),
+});
+export type UndoFile = z.infer<typeof UndoFile>;
+
+export const UndoPlan = z.object({
+  /** The prompt that has to end first. Nothing can be undone while Claude works. */
+  running: z
+    .object({ id: z.string(), number: z.number(), source: z.enum(["app", "terminal"]) })
+    .nullable(),
+  /** By name. */
+  files: z.array(UndoFile),
+  /** What to send in `undo.apply`: every change that can go back. */
+  changeIds: z.array(z.string()),
+  /** Who changed the files later, newest first. Their changes can go back together with these. */
+  later: z.array(
+    z.object({
+      promptNumber: z.number().nullable(),
+      /** Null when no step accounts for the change. */
+      step: z.object({ ordinal: z.number(), title: z.string() }).nullable(),
+      changeIds: z.array(z.string()),
+    }),
+  ),
+});
+export type UndoPlan = z.infer<typeof UndoPlan>;
+
 const Done = z.object({});
 
 /** What `data` holds in a successful response to each operation. */
@@ -215,6 +262,8 @@ export const RESPONSE_DATA = {
   "change.content": ChangeContent,
   "change.review": Done,
   "change.assign": Done,
+  "undo.preview": UndoPlan,
+  "undo.apply": Done,
   "files.search": z.object({ files: z.array(z.string()) }),
 } as const satisfies Record<Op, z.ZodType>;
 export type ResponseData<O extends Op> = z.infer<(typeof RESPONSE_DATA)[O]>;

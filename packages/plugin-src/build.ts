@@ -35,8 +35,8 @@ export async function bundlePlugin() {
     metafile: true,
   });
   const inputs = Object.keys(metafile.inputs);
-  // Only the user approves. The plugin runs on Claude's side, so it must not contain the decisions.
-  if (inputs.some((path) => path.endsWith("core/src/decisions.ts"))) {
+  // Only the user approves and undoes. The plugin runs on Claude's side, so it must not contain the decisions.
+  if (inputs.some((path) => /core\/src\/(?:decisions|undo)\.ts$/.test(path))) {
     throw new Error("The plugin must not import @trama/core/decisions.");
   }
   return { bundles: outputFiles, inputs: inputs.map((path) => resolve(import.meta.dirname, path)) };

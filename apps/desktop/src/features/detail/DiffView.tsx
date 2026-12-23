@@ -1,19 +1,20 @@
 import type { ChangeContent, ChangeView, PromptGraph } from "@trama/core/protocol";
-import { Check, ChevronLeft, ChevronRight, SquarePen, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, SquarePen, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useApp, useController } from "../../app/controller.ts";
+import { isActive, useApp, useController } from "../../app/controller.ts";
 import { problemOf } from "../../app/project.ts";
 import { OUTSIDE_NODE } from "../../app/view.ts";
 import { IconButton, Pill } from "../../ui/Button.tsx";
 import { Lines } from "../../ui/Lines.tsx";
 import { Diff } from "./Diff.tsx";
 import { revealHidden } from "./diff.ts";
-import { groupByFile } from "./files.ts";
+import { groupByFile, undoable } from "./files.ts";
 
 export const SKIPPED: Record<NonNullable<ChangeContent["skippedReason"]>, string> = {
   sensitive: "This file may hold secrets, so Trama does not keep its text.",
   binary: "This file is not text.",
   too_large: "This file is larger than 2 MB, so Trama does not keep its text.",
+  unknown: "Trama does not know what this file had before.",
   too_many: "This command changed too many files to keep the text of all of them.",
   imported: "The history of the repository has no code. The diff is on the computer that made it.",
 };
@@ -48,7 +49,9 @@ export function DiffView({
   const open = (other: string | undefined) => {
     if (other) controller.changeView(prompt.id, { file: other });
   };
-  const { changes, reviewed, lines } = current;
+  const { changes, reviewed, undone, lines } = current;
+  const left = undoable(changes);
+  const active = isActive(prompt.status);
   return (
     <section
       ref={container}
@@ -62,19 +65,49 @@ export function DiffView({
         </h2>
         <span className="shrink-0 px-2 text-small">{lines && <Lines {...lines} />}</span>
         <span className="flex-1" />
-        <OpenInEditor key={file} file={file} changeId={changes.at(-1)?.id ?? ""} />
-        <Pill
-          aria-pressed={reviewed}
-          onClick={() =>
-            void controller.review(
-              changes.map(({ id }) => id),
-              !reviewed,
-            )
-          }
-        >
-          {reviewed && <Check size={14} aria-hidden="true" className="text-done" />}
-          {reviewed ? "Reviewed" : "Mark as reviewed"}
-        </Pill>
+        <OpenInEditor
+          key={`${file} ${left.length}`}
+          file={file}
+          changeId={changes.at(-1)?.id ?? ""}
+        />
+        {left.length > 0 && (
+          <Pill
+            disabled={active}
+            title={
+              active ? "Claude is still working on this prompt" : "Undo the changes in this file"
+            }
+            className="shrink-0"
+            onClick={() =>
+              void controller.askToUndo(
+                revealHidden(file.slice(file.lastIndexOf("/") + 1)),
+                left.map(({ id }) => id),
+              )
+            }
+          >
+            <Undo2 size={14} aria-hidden="true" />
+            <span className="@max-[600px]:sr-only">Undo</span>
+          </Pill>
+        )}
+        {undone ? (
+          <span className="flex shrink-0 items-center gap-1.5 px-2 text-ink-2">
+            <Undo2 size={14} aria-hidden="true" className="text-ink-3" />
+            Undone
+          </span>
+        ) : (
+          <Pill
+            aria-pressed={reviewed}
+            className="shrink-0"
+            onClick={() =>
+              void controller.review(
+                changes.map(({ id }) => id),
+                !reviewed,
+              )
+            }
+          >
+            {reviewed && <Check size={14} aria-hidden="true" className="text-done" />}
+            {reviewed ? "Reviewed" : "Mark as reviewed"}
+          </Pill>
+        )}
         <IconButton
           label="Previous file"
           disabled={index === 0}
@@ -102,6 +135,7 @@ export function DiffView({
             {changes.length > 1 && (
               <h3 className="px-[18px] pt-4 pb-2 text-label font-semibold text-ink-3">
                 Change {position + 1} of {changes.length}
+                {change.undone && !undone && " · Undone"}
               </h3>
             )}
             <Change change={change} />

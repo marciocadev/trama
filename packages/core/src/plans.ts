@@ -184,6 +184,11 @@ function earlierStep(db: Db, ref: string, id: string): string {
       `Step "${ref}" depends on "${step.title}", which is ${step.status} and will not be completed. Remove it from depends_on, or include that work in this plan.`,
     );
   }
+  if (isUndone(db, step.id)) {
+    throw new RuleError(
+      `Step "${ref}" depends on "${step.title}", but the user undid it, so its code is gone. Remove it from depends_on, or include that work in this plan.`,
+    );
+  }
   return step.id;
 }
 
@@ -211,6 +216,14 @@ export function stepsOfPlan(db: Db, planId: string): Step[] {
 export function findStep(db: Db, stepId: string): Step | null {
   const row = db.prepare("SELECT * FROM steps WHERE id = ?").get(stepId);
   return row ? StepRow.parse(row) : null;
+}
+
+/** Whether the user undid everything that the step changed. */
+export function isUndone(db: Db, stepId: string): boolean {
+  const row = db
+    .prepare("SELECT count(*) AS n, count(undone_at) AS undone FROM changes WHERE step_id = ?")
+    .get(stepId);
+  return Number(row?.n) > 0 && row?.n === row?.undone;
 }
 
 export function dependenciesOf(db: Db, stepId: string): Step[] {
@@ -285,6 +298,9 @@ export function relatedSteps(db: Db, sessionId: string): RelatedStep[] {
        FROM steps JOIN prompts ON prompts.id = steps.prompt_id
        WHERE prompts.id < ?
          AND (steps.status = 'done' OR (steps.status IN ('approved', 'running') AND NOT imported))
+         -- What the user undid is not there any more.
+         AND (NOT EXISTS (SELECT 1 FROM changes WHERE step_id = steps.id)
+           OR EXISTS (SELECT 1 FROM changes WHERE step_id = steps.id AND undone_at IS NULL))
        ORDER BY prompts.id DESC, steps.rowid DESC LIMIT 200`,
     )
     .all(prompt.id);

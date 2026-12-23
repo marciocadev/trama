@@ -22,8 +22,9 @@ export function useShortcuts(): void {
       if (!action) return;
       event.preventDefault();
       // A dialog that is open covers what the shortcut would change.
-      const { untrusted, licensesOpen, choosingEditor } = controller.store.get();
-      if (event.repeat || untrusted !== null || licensesOpen || choosingEditor) return;
+      const { untrusted, licensesOpen, choosingEditor, undoing } = controller.store.get();
+      const isCovered = untrusted !== null || licensesOpen || choosingEditor || undoing;
+      if (event.repeat || isCovered) return;
       action(controller);
     };
     window.addEventListener("keydown", onKeyDown);

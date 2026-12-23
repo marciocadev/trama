@@ -29,6 +29,8 @@ Each request has an `id`, an integer chosen by the app, and an `op`. The respons
 | `change.content`    | `changeId`                         | `{ patch, before, after, skippedReason }`                |
 | `change.review`     | `changeIds`, `reviewed`            | `{}`                                                     |
 | `change.assign`     | `changeId`, `stepId`               | `{}`. Only from no step to a step of the same prompt      |
+| `undo.preview`      | `changeIds`                        | `UndoPlan`. Writes nothing                               |
+| `undo.apply`        | `changeIds`                        | `{}`. All the files go back, or none does                |
 | `files.search`      | `query`                            | `{ files }`, best match first, up to 50                  |
 
 - `ProjectView` has the `platform` of the engine: `windows`, `macos` or `linux`. For a project in WSL it is `linux`, also when the app is on Windows.
@@ -41,6 +43,7 @@ Each request has an `id`, an integer chosen by the app, and an `op`. The respons
 - Each request in `permissions` has the `input` of the tool. For edits, `edit` has the file, the `patch` that it would cause (null when that cannot be told) and `outOfScope`.
 - One prompt runs at a time. The others stay `queued`, in order.
 - `prompt.cancel` answers at once. The prompt is over when its status is `interrupted`.
+- `prompt.cancel` also closes a prompt of the terminal, for a terminal that ended without saying so. It does not stop Claude there, but takes its step away, so the hooks deny its next edit.
 
 `decision` is one of:
 
@@ -51,6 +54,27 @@ Each request has an `id`, an integer chosen by the app, and an `op`. The respons
 ```
 
 Steps that are not in `stepIds` become `skipped`. Approving a step requires the ones it depends on to be approved too, or done already; otherwise the engine answers with a `rule` error.
+
+### Undo
+
+`undo.preview` says what would happen to each file:
+
+```ts
+type UndoPlan = {
+  running: { id: string; number: number; source: "app" | "terminal" } | null;
+  files: { file: string; action: Action; kept: Kept | null; conflict: Conflict | null }[];
+  changeIds: string[];
+  later: { promptNumber: number | null; step: { ordinal: number; title: string } | null; changeIds: string[] }[];
+};
+```
+
+- `action` is `restore`, `delete`, `create` or `keep`. A file with `keep` has the reason in `kept` or in `conflict`.
+- `kept` means that the file can never go back: the reasons of `skippedReason`, `outside` (of the project) and `link`. The others can go without it. `same` means that the file is already as it was.
+- `conflict` stops all of them: `later` when other work of Claude changed the file since, and `edited` when somebody else did.
+- `later` is that other work. To undo it too, ask for a preview with the ids of both.
+- `running` is a prompt that is not over. Nothing can be undone until it is.
+- Show the plan to the user, and send its `changeIds` to `undo.apply`. The engine checks everything again. If something is different by then it writes nothing and answers with a `rule` error, so ask for another preview.
+- In `graph.get`, a change that went back has `undone: true` and keeps its content. So does a step of another prompt, when all its changes went back.
 
 ## Responses
 

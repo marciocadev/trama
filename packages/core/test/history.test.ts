@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test } from "vitest";
-import { assignChange, reviewChanges } from "../src/decisions.ts";
+import { assignChange, reviewChanges, undoChanges } from "../src/decisions.ts";
 import {
   activeStep,
   exportHistory,
@@ -179,6 +179,44 @@ describe("writing", () => {
     expect(readdirSync(join(root, ".trama/local")).filter((file) => file.endsWith("tmp"))).toEqual(
       [],
     );
+  });
+
+  test("what the user undid is marked, apart from what is still there", () => {
+    const project = createProject({ git: true });
+    const { root, db } = project;
+    const promptId = project.prompt();
+    const plan = project.propose([step("work"), step("gone")]);
+    project.approve(plan.planId);
+    startStep(db, SESSION, plan.id("work"));
+    for (const content of ["1\n", "1\n2\n"]) edit(project, "half.ts", content);
+    finishStep(db, SESSION, plan.id("work"), []);
+    startStep(db, SESSION, plan.id("gone"));
+    edit(project, "gone.ts", "x\n");
+    finishStep(db, SESSION, plan.id("gone"), []);
+    finishPrompt(db, promptId, { kind: "completed", answer: null });
+    exportHistory(db, root);
+    expect(JSON.stringify(read(root, promptId))).not.toContain("undone");
+
+    const [, last, gone] = readGraph(db, root, promptId).prompts[0]?.changes ?? [];
+    undoChanges(db, root, [last?.id ?? "", gone?.id ?? ""]);
+    exportHistory(db, root);
+    const undone = [
+      { file: "half.ts", operation: "created", added: 1 },
+      { file: "half.ts", operation: "modified", added: 1, undone: true },
+      { file: "gone.ts", operation: "created", added: 1, undone: true },
+    ];
+    expect(read(root, promptId).changes).toMatchObject(undone);
+
+    const copy = clone(project);
+    importHistory(copy.db, copy.root);
+    expect(readGraph(copy.db, copy.root, null).prompts[0]?.changes).toMatchObject([
+      { file: "half.ts", undone: false },
+      { file: "half.ts", undone: true },
+      { file: "gone.ts", undone: true },
+    ]);
+    // Its code is not in the project, so no plan here can count on it either.
+    recordPrompt(copy.db, { sessionId: SESSION, runId: null, text: "Work that is gone" });
+    expect(relatedSteps(copy.db, SESSION).map(({ title }) => title)).toEqual(["work"]);
   });
 
   test("what ends while the history is off never gets into it", () => {

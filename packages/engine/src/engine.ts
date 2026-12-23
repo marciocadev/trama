@@ -25,7 +25,15 @@ import {
   toSummary,
   touchedSince,
 } from "@trama/core";
-import { assignChange, decidePermission, decidePlan, reviewChanges } from "@trama/core/decisions";
+import {
+  assignChange,
+  closeTerminalPrompt,
+  decidePermission,
+  decidePlan,
+  planUndo,
+  reviewChanges,
+  undoChanges,
+} from "@trama/core/decisions";
 import {
   type ErrorCode,
   Event,
@@ -160,7 +168,7 @@ export class Engine {
       } else if (this.#active?.promptId === promptId) {
         this.#active.run.cancel();
       } else {
-        throw new RuleError("This prompt is not running.");
+        closeTerminalPrompt(this.#database, promptId);
       }
       return {};
     },
@@ -190,6 +198,11 @@ export class Engine {
     },
     "change.assign": ({ changeId, stepId }) => {
       assignChange(this.#database, changeId, stepId);
+      return {};
+    },
+    "undo.preview": ({ changeIds }) => planUndo(this.#database, this.#options.root, changeIds),
+    "undo.apply": ({ changeIds }) => {
+      undoChanges(this.#database, this.#options.root, changeIds);
       return {};
     },
     "files.search": ({ query }) => ({ files: searchFiles(this.#options.root, query) }),

@@ -111,6 +111,53 @@ describe.concurrent("a prompt", () => {
     });
   });
 
+  test("can be undone after it ends, one file or a whole step", async ({ open }) => {
+    const { root, app } = await open();
+    const { promptId } = await app.request("prompt.submit", { text: "[complete] Add a greeting" });
+    await approve(app, await app.until(promptId, pending));
+    const working = await app.until(promptId, ({ changes }) => changes.length > 0);
+    const first = [working.changes[0]?.id ?? ""];
+    // Claude still works on the other steps.
+    if (working.finishedAt === null) {
+      await expect(app.request("undo.apply", { changeIds: first })).rejects.toThrow(/not over yet/);
+    }
+    const done = await app.until(promptId, ended);
+    expect(await app.request("undo.preview", { changeIds: first })).toMatchObject({
+      running: null,
+      files: [{ file: "src/model.txt", action: "delete" }],
+      changeIds: first,
+    });
+    expect(existsSync(join(root, "src/model.txt"))).toBe(true);
+    await app.request("undo.apply", { changeIds: first });
+    expect(existsSync(join(root, "src/model.txt"))).toBe(false);
+
+    const events = app.events.length;
+    const docs = done.changes.filter(({ file }) => file === "docs/docs.txt").map(({ id }) => id);
+    await app.request("undo.apply", { changeIds: docs });
+    const undone = await app.prompt(promptId);
+    expect(undone.changes.map(({ file, undone }) => [file, undone])).toEqual([
+      ["src/model.txt", true],
+      ["src/route.txt", false],
+      ["docs/docs.txt", true],
+    ]);
+    expect(app.events.slice(events)).toContainEqual({ event: "graph.changed", promptId });
+    const file = join(root, ".trama/history", `${promptId}.json`);
+    expect(JSON.parse(readFileSync(file, "utf8")).changes).toMatchObject([
+      { undone: true },
+      { file: "src/route.txt" },
+      { undone: true },
+    ]);
+  });
+
+  test("of a terminal that is gone can be closed from the app", async ({ open }) => {
+    const { root, app } = await open();
+    const db = openProjectDb(root);
+    const promptId = recordPrompt(db, { sessionId: "terminal", runId: null, text: "Lost" });
+    db.close();
+    await app.request("prompt.cancel", { promptId });
+    expect(await app.prompt(promptId)).toMatchObject({ status: "interrupted" });
+  });
+
   test("written by another process is announced to the app", async ({ open }) => {
     const { root, app } = await open();
     const db = openProjectDb(root);
