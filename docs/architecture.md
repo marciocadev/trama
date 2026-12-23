@@ -86,13 +86,15 @@ PromptGraph  ──flow.ts──►  nodes and lines  ──layout.ts──►  
 
 ### The icons
 
-`apps/desktop/src-tauri/icons` has two drawings. `icon.svg` has six threads, and `icon-small.svg` has four thicker ones that stay legible up to 32 px. `src/ui/Mark.tsx` draws the threads of `icon.svg` without the background.
+`apps/desktop/src-tauri/icons` has two drawings. `icon.svg` has six threads, and `icon-small.svg` has four thicker ones that stay legible up to 32 px. `src/ui/Mark.tsx` draws the threads of `icon.svg` too.
+
+They have no background, so each one is only threads on whatever is behind it. The threads fill 95% of the drawing, and 80% on macOS.
 
 - **Windows:** `icon.ico`, for the app and for both ends of the `setup.exe`.
 - **macOS:** `icon.icns`, which leaves the margin that the Dock expects.
 - **Linux:** the PNGs. The ones up to 256 px are the images inside `icon.ico`.
 
-Do not run `tauri icon` on `icon.svg` over this folder: it makes every size from one drawing, without the small one and without the margin.
+Do not run `tauri icon` on `icon.svg` over this folder: it makes every size from one drawing, without the small one and without the margin. To draw a size again, run it with `--png <size>` and `-o` for another folder.
 
 ## Where the engine runs
 
