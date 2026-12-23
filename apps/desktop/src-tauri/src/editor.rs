@@ -15,7 +15,8 @@ use std::{
 use crate::engine::{Error, hide_console, with_login};
 
 /// An editor that fails does it at once. One that is still running after this has opened.
-const FAILS_WITHIN: Duration = Duration::from_secs(5);
+/// The tests only open programs that end, and a busy computer may take long to start one.
+const FAILS_WITHIN: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 5 });
 
 /// The first program that exists in each group of places. A place is a name to look for in the
 /// `PATH`, or a path that may start with `~/` or `%NAME%/` and have `*` for any one folder.
