@@ -13,6 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { App } from "../src/app/App.tsx";
 import { Controller, ControllerProvider } from "../src/app/controller.ts";
+import { folderName } from "../src/app/project.ts";
 import { createDemo } from "../src/demo/backend.ts";
 
 /** The Graph tab over the demonstration project, whose last prompt is in the given situation. */
@@ -262,6 +263,24 @@ describe("while Claude works", () => {
     await user.click(button("Approve"));
     await screen.findByRole("region", { name: "Permission request" });
     expect(notify.mock.calls.slice(1)).toEqual([["P13 asks for permission", "Add a login"]]);
+    for (const answer of ["Allow once", "Allow once"])
+      await user.click(await screen.findByRole("button", { name: answer }));
+    await waitFor(() =>
+      expect(notify.mock.calls.slice(2)).toEqual([["P13 is done", "Add a login"]]),
+    );
+  });
+
+  test("with more than one project open, the user is told which one has news", async () => {
+    const { user, controller, backend } = await open();
+    const notify = vi.spyOn(backend, "notify");
+    const [first = "", second = ""] = controller.store.get().settings.projects;
+    await user.keyboard("{Control>}n{/Control}Why is it slow?{Enter}");
+    await controller.openProject(second);
+    await waitFor(() =>
+      expect(notify.mock.calls).toEqual([
+        [`P13 has an answer · ${folderName(first)}`, "Why is it slow?"],
+      ]),
+    );
   });
 
   test("another prompt that waits is one click away", async () => {

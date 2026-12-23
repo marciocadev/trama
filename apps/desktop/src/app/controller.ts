@@ -13,7 +13,8 @@ import {
 } from "../lib/settings.ts";
 import { Store, useStore } from "../lib/store.ts";
 import type { Theme } from "../lib/theme.ts";
-import { EMPTY, type Need, Project, type ProjectState, problemOf } from "./project.ts";
+import { describeNews, type News } from "./news.ts";
+import { EMPTY, Project, type ProjectState, problemOf } from "./project.ts";
 import { type GraphView, NEW_VIEW } from "./view.ts";
 
 export type Tab = "prompt" | "graph";
@@ -340,10 +341,12 @@ export class Controller {
     this.#viewports.set(graph, viewport);
   };
 
-  readonly #announce = ({ number, text }: PromptGraph, need: Need): void => {
-    const title =
-      need === "approval" ? `P${number} has a plan for you` : `P${number} asks for permission`;
-    this.backend.notify(title, text.length > 140 ? `${text.slice(0, 140)}…` : text);
+  readonly #announce = (project: Project, prompt: PromptGraph, news: News): void => {
+    const message = describeNews(prompt, news);
+    if (!message) return;
+    // The projects opened before go on working, so the number alone may not say which one it is.
+    const where = this.#projects.size > 1 ? ` · ${project.name}` : "";
+    this.backend.notify(message.title + where, message.body);
   };
 
   #graph(promptId: string): PromptGraph | undefined {

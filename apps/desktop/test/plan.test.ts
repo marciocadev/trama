@@ -26,7 +26,7 @@ test("a plan is approved in part, and only that part is done", async () => {
 });
 
 test("changes are asked for, and then the plan is rejected", async () => {
-  const { controller, project, prompt, now } = await openPlan("[revise] Go");
+  const { controller, project, prompt, now, notified, send } = await openPlan("[revise] Go");
   controller.changeView(prompt.id, { feedback: "Use another name" });
   await controller.requestChanges(prompt);
   await until(project, (state) => selected(state)?.steps[0]?.title === "Use another name");
@@ -34,6 +34,18 @@ test("changes are asked for, and then the plan is rejected", async () => {
   await controller.reject(now() ?? prompt);
   await until(project, hasStatus("rejected"));
   expect(controller.store.get().error).toBeNull();
+  // Whoever rejects a plan knows that it ended.
+  await send("[answer] And now?");
+  await until(project, hasStatus("answered"));
+  await expect.poll(() => notified.at(-1)).toBe("P2 has an answer");
+  expect(notified.slice(0, -1)).toEqual(["P1 has a plan for you", "P1 has a plan for you"]);
+});
+
+test("Claude stops before the end, and the user hears about it", async () => {
+  const { controller, project, notified } = await openPlan("[lazy] Go");
+  await controller.approve();
+  await until(project, hasStatus("interrupted"));
+  await expect.poll(() => notified.at(-1)).toBe("P1 stopped before the end");
 });
 
 test("a command is allowed and an edit out of the scope is denied", async () => {
@@ -53,11 +65,14 @@ test("a command is allowed and an edit out of the scope is denied", async () => 
   await until(project, hasStatus("done"));
   expect(existsSync(join(root, "generated.txt"))).toBe(true);
   expect(existsSync(join(root, "outside.txt"))).toBe(false);
-  expect(notified).toEqual([
-    "P1 has a plan for you",
-    "P1 asks for permission",
-    "P1 asks for permission",
-  ]);
+  await expect
+    .poll(() => notified)
+    .toEqual([
+      "P1 has a plan for you",
+      "P1 asks for permission",
+      "P1 asks for permission",
+      "P1 is done",
+    ]);
 });
 
 test("a change outside the plan appears, and a reply goes on with the conversation", async () => {
@@ -93,6 +108,7 @@ test.each(["before", "after"])(
     await ended;
     const state = await until(project, hasStatus("done"));
     expect(selected(state)).toMatchObject({ source: "terminal", answer: "All done." });
+    await expect.poll(() => notified.at(-1)).toBe("P1 is done");
     expect(state.view?.enabled).toBe(true);
     expect(existsSync(join(root, "src/route.txt"))).toBe(true);
   },
