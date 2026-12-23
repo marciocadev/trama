@@ -307,7 +307,7 @@ Not tested yet: a prompt with the real Claude on macOS, the warnings that each s
 - **The window did not fit small screens.** On a Mac with 1024 × 768 its buttons were outside the screen, and on Windows the lower part was behind the taskbar. `preventOverflow` keeps it inside the free area. `tauri.macos.conf.json` replaces the whole window of `tauri.conf.json`, so the option is in both files, and a test compares them.
 - **Two processes could not create the database together.** One of them failed at once with "database is locked", because SQLite ignores `busy_timeout` while a file changes to WAL. `openDb` tries again for up to 5 seconds. A Windows runner found it.
 - **The first prompt from a terminal was stuck at "Loading…" in the app.** Nobody selected it. And an app that was already open did not notice `/trama:on`. The engine now looks for `.trama/` until the project is on, and announces the prompts it finds.
-- **GitHub may have no Mac to give.** It cancels a job that waited for 15 minutes. Nothing is published then, and "Re-run failed jobs" goes on from there.
+- **GitHub may have no Mac to give.** It cancels a job that waited for 15 minutes. Nothing is published then, and "Re-run failed jobs" goes on from there. Only Macs with Apple Silicon are missing, so since 2026-12-23 the checks run on Intel. The release still builds on both.
 
 ## Theme results
 
