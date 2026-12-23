@@ -6,6 +6,7 @@ import { createFolder, writeFile } from "../../core/test/project.ts";
 import { findClaude } from "../src/find.ts";
 
 const isWindows = process.platform === "win32";
+const isLinux = process.platform === "linux";
 const NAME = isWindows ? "claude.exe" : "claude";
 
 vi.mock("node:fs", { spy: true });
@@ -51,7 +52,7 @@ test.runIf(isWindows)("npm on Windows installs a script, and the program is furt
   expect(findClaude()).toBe(program);
 });
 
-test.runIf(process.platform === "linux")("in WSL, the Claude Code of Windows does not count", () => {
+test.runIf(isLinux)("in WSL, the Claude Code of Windows does not count", () => {
   const { home } = createComputer();
   vi.stubEnv("PATH", "/mnt/c/Users/ana/AppData/Roaming/npm");
   // There is a Claude Code everywhere.
