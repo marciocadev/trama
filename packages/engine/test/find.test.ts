@@ -51,7 +51,7 @@ test.runIf(isWindows)("npm on Windows installs a script, and the program is furt
   expect(findClaude()).toBe(program);
 });
 
-test.skipIf(isWindows)("in WSL, the Claude Code of Windows does not count", () => {
+test.runIf(process.platform === "linux")("in WSL, the Claude Code of Windows does not count", () => {
   const { home } = createComputer();
   vi.stubEnv("PATH", "/mnt/c/Users/ana/AppData/Roaming/npm");
   // There is a Claude Code everywhere.
