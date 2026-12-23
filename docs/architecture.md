@@ -288,5 +288,5 @@ Measured on 2026-12-22 on the runners of GitHub, on Windows 11 and in containers
 
 Not tested yet: a prompt with the real Claude on macOS, the warnings that each system shows for an app that was downloaded, and ARM on Windows and Linux.
 
-- **The window did not fit small screens.** On a Mac with 1024 × 768 its buttons were outside the screen, and on Windows the lower part was behind the taskbar. `preventOverflow` keeps it inside the free area.
+- **The window did not fit small screens.** On a Mac with 1024 × 768 its buttons were outside the screen, and on Windows the lower part was behind the taskbar. `preventOverflow` keeps it inside the free area. `tauri.macos.conf.json` replaces the whole window of `tauri.conf.json`, so the option is in both files, and a test compares them.
 - **GitHub may have no Mac to give.** It cancels a job that waited for 15 minutes. Nothing is published then, and "Re-run failed jobs" goes on from there.
