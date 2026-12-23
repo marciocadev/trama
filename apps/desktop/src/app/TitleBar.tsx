@@ -3,14 +3,12 @@ import {
   Ellipsis,
   FolderOpen,
   type LucideIcon,
-  Minus,
   PencilLine,
   Plus,
-  Square,
   Workflow,
   X,
 } from "lucide-react";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { IconButton } from "../ui/Button.tsx";
 import { classes } from "../ui/classes.ts";
 import { Menu } from "../ui/Menu.tsx";
@@ -75,22 +73,27 @@ export function TitleBar() {
   );
 }
 
-/** The icons are small and quiet. The area that takes the click is not. */
+/** Small and close together. The area that takes the click is taller than the icon. */
 const CONTROL =
-  "grid h-7 w-6 place-items-center rounded-control text-ink-3 hover:bg-fill-hover hover:text-ink";
-const GLYPH = { size: 10, strokeWidth: 1, absoluteStrokeWidth: true };
+  "grid h-7 w-4 place-items-center rounded-[5px] text-ink-3 hover:bg-fill-hover hover:text-ink";
+const GLYPH = { size: 9, strokeWidth: 1, absoluteStrokeWidth: true };
 
 function WindowControls() {
   const controller = useController();
   const { backend } = controller;
   const project = useProject();
+  const maximized = useApp((state) => state.maximized);
   const shortcut = useShortcutLabel();
   const isMac = backend.platform === "macos";
   return (
     <div
       data-tauri-drag-region
-      // macOS draws its own buttons in this space.
-      className={classes("flex h-full shrink-0 items-center pr-1", isMac && "pl-[70px]")}
+      className={classes(
+        "flex h-full shrink-0 items-center pr-1",
+        // macOS draws its own buttons in this space. In the other systems, the quarter of a pixel
+        // rounds `Squares` to the same width and height at the usual scales, from 100% to 200%.
+        isMac ? "pl-[70px]" : "-ml-[2.75px]",
+      )}
     >
       <Menu
         label="Trama menu"
@@ -124,9 +127,15 @@ function WindowControls() {
       </Menu>
       {!isMac && (
         <>
-          <WindowButton label="Minimize" Icon={Minus} onClick={backend.minimize} />
-          <WindowButton label="Maximize" Icon={Square} size={8} onClick={backend.toggleMaximize} />
-          <WindowButton label="Close" Icon={X} onClick={backend.close} />
+          <WindowButton label="Minimize" onClick={backend.minimize}>
+            <span className="w-[7px] border-t" />
+          </WindowButton>
+          <WindowButton label={maximized ? "Restore" : "Maximize"} onClick={backend.toggleMaximize}>
+            <Squares two={maximized} />
+          </WindowButton>
+          <WindowButton label="Close" onClick={backend.close}>
+            <X {...GLYPH} />
+          </WindowButton>
         </>
       )}
     </div>
@@ -135,20 +144,33 @@ function WindowControls() {
 
 function WindowButton({
   label,
-  Icon,
-  size = GLYPH.size,
   onClick,
+  children,
 }: {
   label: string;
-  Icon: LucideIcon;
-  size?: number;
   onClick: () => void;
+  children: ReactNode;
 }) {
   return (
     <button type="button" aria-label={label} title={label} className={CONTROL} onClick={onClick}>
-      {/* Half a pixel keeps lines of 1 px sharp on a display at 100%. */}
-      <Icon {...GLYPH} size={size} className="translate-[0.5px]" />
+      {children}
     </button>
+  );
+}
+
+/**
+ * A square, or one in front of another. They are borders and not an icon: borders follow the pixels
+ * of the display, and the lines of an icon blur at 125% or 150%.
+ */
+function Squares({ two }: { two: boolean }) {
+  if (!two) return <span className="size-[7px] border" />;
+  return (
+    <span className="relative size-[7px]">
+      <span className="absolute bottom-0 left-0 size-[5px] border" />
+      {/* What shows of the one behind: its top and its right side. */}
+      <span className="absolute top-0 right-0 h-[2px] w-[5px] border border-b-0" />
+      <span className="absolute top-0 right-0 h-[5px] w-[2px] border border-l-0" />
+    </span>
   );
 }
 
@@ -180,13 +202,13 @@ function PinnedProjects() {
           aria-label={folderName(root)}
           aria-current={root === project?.root}
           onClick={() => void controller.openProject(root)}
-          className="grid size-7 place-items-center rounded-control hover:bg-fill-hover aria-[current=true]:bg-line-soft"
+          className="group grid size-7 place-items-center rounded-control"
         >
           <span
             className={classes(
               "grid size-5 place-items-center rounded-[6px] text-label font-semibold text-on-action uppercase",
               PIN_TONES[index],
-              root !== project?.root && "opacity-65",
+              root !== project?.root && "opacity-65 group-hover:opacity-100",
             )}
           >
             {[...folderName(root)][0]}

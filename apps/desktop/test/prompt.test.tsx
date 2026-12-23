@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "./setup.ts";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { App } from "../src/app/App.tsx";
@@ -219,6 +219,19 @@ describe("opening a project", () => {
 });
 
 describe("window", () => {
+  test("the button that maximizes says what it will do, also when the system did it", async () => {
+    const { user, backend } = await open();
+    const button = (name: string) => screen.queryByRole("button", { name });
+    expect(button("Restore")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Maximize" }));
+    expect(button("Restore")).toBeTruthy();
+    expect(button("Maximize")).toBeNull();
+
+    act(() => backend.toggleMaximize());
+    expect(button("Maximize")).toBeTruthy();
+  });
+
   test("shortcuts change tabs and toggle the history", async () => {
     const { user } = await open();
     await user.keyboard("{Control>}2{/Control}");

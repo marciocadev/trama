@@ -34,6 +34,12 @@ export function createTauriBackend(): Backend {
     },
     minimize: () => void appWindow.minimize(),
     toggleMaximize: () => void appWindow.toggleMaximize(),
+    followMaximized: (listener) => {
+      // The system also maximizes the window without the button, and always changes its size.
+      const read = () => void appWindow.isMaximized().then(listener, console.error);
+      window.addEventListener("resize", read);
+      read();
+    },
     close: () => void appWindow.close(),
   };
 }

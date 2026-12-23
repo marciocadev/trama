@@ -30,6 +30,7 @@ export type AppState = {
   untrusted: string | null;
   /** Whether a project that is turned on now keeps its history in git. */
   keepHistory: boolean;
+  maximized: boolean;
   /** Grows when the prompt box must take the focus. */
   focus: number;
   /** The last action that failed, until the user acts again. */
@@ -60,8 +61,12 @@ export class Controller {
       project: null,
       untrusted: null,
       keepHistory: true,
+      maximized: false,
       focus: 0,
       error: null,
+    });
+    backend.followMaximized((maximized) => {
+      if (maximized !== this.store.get().maximized) this.store.update({ maximized });
     });
     const [last] = this.store.get().settings.projects;
     if (last) void this.openProject(last);
