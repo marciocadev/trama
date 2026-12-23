@@ -126,6 +126,17 @@ The engine always runs in the same system as the project, and so do Claude and t
 - **A file that cannot be read is skipped**, and the engine logs why. The rest is imported.
 - **Prompts are in the order of their ids**, which begin with the time. Two clones may both have a P7: the one that arrives keeps its number when it is free, and gets the next one otherwise.
 
+## Releases
+
+`pnpm bump <version>` writes one version in every manifest and rebuilds the plugin, which has it inside. Claude Code only updates the plugin when its version changes, and it installs from `main`, so the commit of a new version is also the release of the plugin.
+
+A tag `v*` starts `release.yml`: the whole CI, the installers of each system, and at the end the release. When one system fails, nothing is published. Started by hand, it does the same without publishing.
+
+- **`check-package.mjs` runs what is inside the installer**, on the system that made it: the engine opens a project and creates its database, and a hook answers. It does not open the window.
+- **Linux packages come from Ubuntu 24.04.** They need the glibc of the system that builds them, or a later one.
+- **macOS builds have an ad-hoc signature**, because an app from the internet without any signature counts as damaged on Apple Silicon. The hardened runtime is off: Tauri turns it on for every program in the app, and Node cannot run its compiled code under it without extra entitlements. Only notarization needs it.
+- **macOS 13.5 is the oldest version**, because of Node 24.
+
 ## Phase 0 results
 
 Measured on 2026-12-22 with Claude Code 2.1.356 on WSL2 (Ubuntu), Node 26.13.0, model `haiku`. The unit tests also pass on Node 22.13.0. Repeat with `pnpm simulate`.

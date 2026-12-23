@@ -50,6 +50,11 @@
       "../../../packages/engine/dist/engine.mjs": "engine.mjs",
       "../../../plugin": "plugin"
     },
+    "macOS": {
+      "minimumSystemVersion": "13.5",
+      "signingIdentity": "-",
+      "hardenedRuntime": false
+    },
     "windows": {
       "nsis": {
         "installerIcon": "icons/icon.ico",

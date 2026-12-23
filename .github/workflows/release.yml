@@ -1,0 +1,86 @@
+name: Release
+
+# A tag such as v0.2.0 publishes a release. Started by hand, it only builds and keeps the installers
+# as artifacts of the run.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bundles: nsis,msi
+          - os: macos-26
+            bundles: dmg
+          - os: macos-26-intel
+            bundles: dmg
+          # The packages need at least the glibc of the system that builds them.
+          - os: ubuntu-24.04
+            bundles: deb,rpm,appimage
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare the tag with the manifests
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: node scripts/bump-version.mjs --check "$GITHUB_REF_NAME"
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install what Tauri needs
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @trama/desktop tauri build --bundles ${{ matrix.bundles }}
+        env:
+          # The `strip` inside linuxdeploy does not know the libraries of recent systems.
+          NO_STRIP: "true"
+      - run: node scripts/check-package.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/*/*.exe
+            apps/desktop/src-tauri/target/release/bundle/*/*.msi
+            apps/desktop/src-tauri/target/release/bundle/*/*.dmg
+            apps/desktop/src-tauri/target/release/bundle/*/*.deb
+            apps/desktop/src-tauri/target/release/bundle/*/*.rpm
+            apps/desktop/src-tauri/target/release/bundle/*/*.AppImage
+
+  publish:
+    # Only when every system built, so that no release is incomplete.
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: installers
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          find installers -type f -print0 |
+            xargs -0 gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "Trama ${GITHUB_REF_NAME#v}"

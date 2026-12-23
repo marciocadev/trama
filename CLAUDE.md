@@ -1,6 +1,6 @@
 # Trama
 
-Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a prompt, Claude proposes a plan as a graph of steps, the user approves it in the app, and hooks record the code each step wrote. Phases 0 to 4 are done: the plugin, `core`, the engine, the window with both tabs, Windows with WSL, the versioned history and the installers. Missing: the releases (phase 5). `TRAMA.md` is the specification, in Portuguese; everything else in this repository is in English. Work on one phase at a time, and only when the user asks for it.
+Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a prompt, Claude proposes a plan as a graph of steps, the user approves it in the app, and hooks record the code each step wrote. All the phases of the specification are done. `TRAMA.md` is the specification, in Portuguese; everything else in this repository is in English.
 
 ## Packages
 
@@ -13,6 +13,8 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
   - `test/fake-claude.ts` replaces Claude in the tests and runs the real hooks and MCP server.
 - `scripts/simulate-app.ts`: drives the engine with the real `claude`.
 - `scripts/prepare-sidecar.mjs`: downloads the Node that the app ships, `trama-node`.
+- `scripts/check-package.mjs`: unpacks the installer of this system and runs what is inside.
+- `.github/workflows`: `ci.yml` checks the three systems. `release.yml` publishes the installers of a `v*` tag.
 - `apps/desktop`: the window. `src` is React, `src-tauri` is Rust.
   - `src/app/controller.ts` has every action of the user; components call it and follow its store.
   - `src/features/graph` draws the graph, `plan` approves it, `detail` shows steps, diffs and permissions.
@@ -24,6 +26,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - `pnpm check`: types, lint, `plugin/dist` up to date, Rust, tests. Must pass before a commit.
 - `pnpm build`: rebuild `plugin/dist` and the engine.
 - `pnpm format`: fix formatting and lint.
+- `pnpm bump <version>`: the same version in every manifest. Then commit and tag it.
 - `pnpm --filter desktop dev`: the page in a browser, with demonstration data.
 - `pnpm --filter desktop tauri dev`: the real app. `tauri build` makes the installers of this system.
 - `pnpm simulate [plan] [partial] [question] [guard] [allow] [deny] [failing] [cancel]`: real integration. Spends the user's Claude usage.

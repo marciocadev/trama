@@ -4,12 +4,45 @@
 
 Trama is a desktop app for Claude Code. You write a prompt, see how Claude split it into steps, approve the plan, and follow the code each step wrote.
 
-**Status:** phase 4. The app covers the whole way of a prompt: plan, approval, permissions, diffs, review and reply. It runs on Linux and Windows, also with projects inside WSL. macOS was not tested yet, and there are no releases: build the installers yourself. The plan for the project is in [TRAMA.md](TRAMA.md) (in Portuguese).
+![The plan for a prompt as a graph of steps, waiting for approval](docs/images/plan.png)
 
-## What you need
+- **See the plan before the code.** Each step shows which part of your prompt it comes from, or that Claude inferred it, and why.
+- **Decide before Claude edits.** Approve everything or only some steps, ask for changes, or reject the plan. Shell commands ask for your permission on their own.
+- **Find out why a file changed.** Each step has the files it wrote, their diffs and how its criteria were checked. Changes outside the plan stand out.
 
-- Claude Code, signed in, in the same system as the project. For a project in WSL, install it in the distribution.
+![The same prompt when it is done, with the files of a step](docs/images/done.png)
+
+## Install the app
+
+Download it from the [latest release](https://github.com/marciocadev/trama/releases/latest):
+
+| System                                                 | File                                         |
+| ------------------------------------------------------ | -------------------------------------------- |
+| Windows 10 or 11, also for projects inside WSL         | `x64-setup.exe`, or the `.msi`               |
+| macOS 13.5 or later                                    | `aarch64.dmg` (Apple Silicon) or `x64.dmg` (Intel) |
+| Ubuntu 24.04, Debian 13, Fedora 40 or later (x64)      | `.deb`, `.rpm` or `.AppImage`                |
+
+The installers are not signed with a paid certificate, so the system warns you the first time:
+
+- **Windows:** choose "More info" and then "Run anyway".
+- **macOS:** try to open Trama once, and then choose "Open Anyway" in System Settings, under Privacy & Security.
+
+You also need:
+
+- [Claude Code](https://code.claude.com/docs), signed in, in the same system as the project. For a project in WSL, install it in the distribution.
 - Node 22.13 or later only for projects in WSL, and to use the plugin in the terminal. The app brings its own Node for everything else.
+
+Then open the folder of a project and write a prompt. The app brings the plugin too, so there is nothing else to install.
+
+## Use it from the terminal
+
+With the plugin, prompts that you write in Claude Code itself also go to the graph. Type this in Claude Code:
+
+```
+/plugin install trama --marketplace marciocadev/trama
+```
+
+Start a new session, or run `/reload-plugins` in the open one. Then type `/trama:on` in a project to turn Trama on there, and open the same project in the app to approve the plans. See the [README of the plugin](plugin/README.md) for its limits.
 
 ## The history of a project
 
@@ -32,7 +65,9 @@ pnpm --filter desktop dev         # its page in a browser, with made-up data
 
 To try the plugin in the terminal, open any project with `claude --plugin-dir <path to this repository>/plugin` and type `/trama:on`. Open the same project in the app to approve its plans.
 
-See [docs/architecture.md](docs/architecture.md) for how the parts fit together and what was measured, and [docs/protocol.md](docs/protocol.md) for the messages between the app and the engine.
+To publish a version, run `pnpm bump 0.2.0`, commit, and push the tag `v0.2.0`. GitHub Actions then checks everything, builds the installers of the three systems and publishes the release.
+
+See [docs/architecture.md](docs/architecture.md) for how the parts fit together and what was measured, and [docs/protocol.md](docs/protocol.md) for the messages between the app and the engine. The specification is in [TRAMA.md](TRAMA.md), in Portuguese.
 
 ## License
 
