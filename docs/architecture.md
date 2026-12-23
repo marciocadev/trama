@@ -122,7 +122,8 @@ The engine always runs in the same system as the project, and so do Claude and t
 - **Paths are arguments, never part of a script.** A folder called `$(touch x)` is just a folder.
 - **Exit codes 41 and 42** of `wsl.sh` mean that Node is missing or too old. Rust passes them on as `problem`, and the page shows the command that installs it.
 - **Closing the app closes stdin**, also through `wsl.exe`, so the engine in the distribution stops Claude as usual.
-- **`scripts/prepare-sidecar.mjs`** downloads the official Node of a fixed version and checks its hash. Tauri runs it before each build. The license of Node goes with it.
+- **`scripts/prepare-sidecar.mjs`** downloads the official Node of a fixed version and checks its hash. Tauri runs it before each build.
+- **`apps/desktop/resources.ts`** builds the engine, the page and `THIRD_PARTY_LICENSES.txt`, with the license of everything inside the app. The list comes from what the bundlers put in the files and from the crates of the program for that system. A library without a license text stops the build: some leave it only in their repository, and `scripts/licenses` has a copy of those. The plugin has its own `THIRD_PARTY_LICENSES.txt`, because it is also installed without the app.
 
 **Each run uses its own copy of the plugin**, in the temporary folder, in which `node` is replaced by the Node of the engine. Without that, hooks could not start on a computer without Node, and nothing would block an edit. It is also faster in WSL, because the original is on a Windows disk. The copy goes away with the run. The published plugin still calls `node`, so in the terminal it needs one.
 

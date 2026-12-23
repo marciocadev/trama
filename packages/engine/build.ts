@@ -1,11 +1,12 @@
 /** Bundles the engine into `dist/engine.mjs`, which the app ships and starts. */
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { build } from "esbuild";
 
 export const ENGINE = join(import.meta.dirname, "dist/engine.mjs");
 
-export async function buildEngine(): Promise<void> {
-  await build({
+/** Returns the files that went into it. */
+export async function buildEngine(): Promise<string[]> {
+  const { metafile } = await build({
     absWorkingDir: import.meta.dirname,
     entryPoints: ["src/main.ts"],
     outfile: ENGINE,
@@ -19,7 +20,9 @@ export async function buildEngine(): Promise<void> {
     banner: {
       js: 'import{createRequire as __createRequire}from"node:module";const require=__createRequire(import.meta.url);',
     },
+    metafile: true,
   });
+  return Object.keys(metafile.inputs).map((path) => resolve(import.meta.dirname, path));
 }
 
 if (process.argv[1] === import.meta.filename) await buildEngine();

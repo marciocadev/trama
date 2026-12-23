@@ -122,6 +122,12 @@ function WindowControls() {
             separated: true,
             onSelect: () => void controller.cancel(),
           },
+          {
+            key: "licenses",
+            label: "Licenses…",
+            separated: true,
+            onSelect: () => controller.showLicenses(true),
+          },
         ]}
       >
         <Ellipsis {...GLYPH} />

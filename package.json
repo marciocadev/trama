@@ -13,7 +13,7 @@
     "bump": "node scripts/bump-version.mjs",
     "check": "pnpm typecheck && pnpm lint && pnpm check:versions && pnpm check:dist && pnpm check:rust && pnpm test",
     "check:dist": "pnpm --filter @trama/plugin-src check:dist",
-    "check:rust": "pnpm --filter @trama/engine build && pnpm --filter @trama/desktop check:rust",
+    "check:rust": "pnpm --filter @trama/desktop check:rust",
     "check:versions": "node scripts/bump-version.mjs --check",
     "format": "biome check --write .",
     "lint": "biome check --error-on-warnings .",

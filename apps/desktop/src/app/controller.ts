@@ -34,6 +34,8 @@ export type AppState = {
   maximized: boolean;
   /** Whether the panel that changes the theme is open. */
   themeOpen: boolean;
+  /** Whether the licenses of the software inside the app are on screen. */
+  licensesOpen: boolean;
   /** Grows when the prompt box must take the focus. */
   focus: number;
   /** The last action that failed, until the user acts again. */
@@ -72,6 +74,7 @@ export class Controller {
       keepHistory: true,
       maximized: false,
       themeOpen: false,
+      licensesOpen: false,
       focus: 0,
       error: null,
     });
@@ -92,6 +95,8 @@ export class Controller {
   readonly setModel = (model: string | null): void => this.#save({ model });
 
   readonly showTheme = (themeOpen: boolean): void => this.store.update({ themeOpen });
+
+  readonly showLicenses = (licensesOpen: boolean): void => this.store.update({ licensesOpen });
 
   /** Null is the look without a theme. */
   readonly setTheme = (theme: Theme | null): void => {
