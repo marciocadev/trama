@@ -312,6 +312,17 @@ describe("changes", () => {
   });
 });
 
+describe("the canvas", () => {
+  test("shows nothing of the library that draws it, for one prompt and for all", async () => {
+    const { user } = await open();
+    expect(node("Prompt P12")).toBeTruthy();
+    expect(screen.queryByText(/react flow/i)).toBeNull();
+    await user.click(button("All prompts"));
+    await waitFor(() => expect(node("Prompt P1")).toBeTruthy());
+    expect(screen.queryByText(/react flow/i)).toBeNull();
+  });
+});
+
 describe("other prompts", () => {
   test("a reply continues the conversation", async () => {
     const { user, controller, requests } = await open("done");

@@ -103,6 +103,10 @@ To publish a version, run `pnpm bump 0.2.0`, commit, and push the tag `v0.2.0`. 
 
 See [docs/architecture.md](docs/architecture.md) for how the parts fit together and what was measured, and [docs/protocol.md](docs/protocol.md) for the messages between the app and the engine. The specification is in [TRAMA.md](TRAMA.md), in Portuguese.
 
+## Credits
+
+The graph is drawn with [React Flow](https://reactflow.dev), by xyflow.
+
 ## License
 
 MIT

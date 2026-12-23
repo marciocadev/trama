@@ -44,6 +44,8 @@ const MIN_ZOOM = 0.2;
 const READABLE = 0.75;
 /** The size is fixed, so React Flow has nothing to measure and draws the lines at once. */
 const SIZE = { ...NODE, measured: NODE };
+/** The README gives the credit. Projects that hide it are asked to subscribe to React Flow Pro. */
+const PRO_OPTIONS = { hideAttribution: true };
 const HANDLES: NodeHandle[] = [
   { type: "target", position: Position.Left, x: 0, y: NODE.height / 2, width: 1, height: 1 },
   {
@@ -217,6 +219,7 @@ function Graph({ graph, flow, place, label, current, onOpen, children }: Props) 
         disableKeyboardA11y
         zoomOnDoubleClick={false}
         forceColorMode="dark"
+        proOptions={PRO_OPTIONS}
       >
         {children}
         <Panel
