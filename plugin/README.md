@@ -10,7 +10,7 @@ Type this in Claude Code:
 /plugin install trama --marketplace marciocadev/trama
 ```
 
-Then start a new session, or run `/reload-plugins` in the open one.
+Then start a new session, or run `/reload-plugins` in the open one. The [README of Trama](https://github.com/marciocadev/trama#use-the-plugin-in-claude-code-together-with-the-app) shows, step by step, how to use the plugin with the app.
 
 You also need the [Trama app](https://github.com/marciocadev/trama/releases/latest), which is where you approve the plans, and Node 22.13 or later on the `PATH`. Prompts that you write in the app do not need this plugin: the app brings its own copy.
 

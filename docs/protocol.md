@@ -35,7 +35,7 @@ Each request has an `id`, an integer chosen by the app, and an `op`. The respons
 - `project.open` also reads what is new in `.trama/history/`. Send it again after a pull.
 - A prompt with `imported: true` came from there. It has no answer, evidence or text of its changes, and cannot be continued.
 - `cursor` is the `nextCursor` of the page before.
-- Send `project.open` first. Until the project is enabled, only `project.open`, `project.enable` and `files.search` work.
+- Send `project.open` first. Until the project is enabled, only `project.open`, `project.enable` and `files.search` work. `/trama:on` in a terminal enables it too; the events of its first prompt say so.
 - `resume` is the `sessionId` of an earlier prompt and continues that conversation. `model` is an alias or name that `claude --model` accepts; leave it out to use the user's default.
 - A prompt that is over can be continued when its `resumable` is true. It is false when Claude never started, so there is no conversation to go on with.
 - Each request in `permissions` has the `input` of the tool. For edits, `edit` has the file, the `patch` that it would cause (null when that cannot be told) and `outOfScope`.

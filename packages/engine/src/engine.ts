@@ -128,7 +128,10 @@ export class Engine {
 
   readonly #handlers: Handlers = {
     "project.open": () => {
-      if (!this.#db && findProject(this.#options.root) === this.#options.root) this.#connect();
+      if (!this.#db && this.#isEnabled()) this.#connect();
+      if (!this.#db && this.#timers.length === 0) {
+        this.#timers = [setInterval(() => this.#guarded(() => this.#noticeTerminal()), POLL_MS)];
+      }
       this.#importHistory();
       return this.#describeProject();
     },
@@ -205,7 +208,22 @@ export class Engine {
     return this.#db;
   }
 
+  #isEnabled(): boolean {
+    return findProject(this.#options.root) === this.#options.root;
+  }
+
+  /** `/trama:on` in a terminal turns on a project that the app already has open. */
+  #noticeTerminal(): void {
+    if (!this.#isEnabled()) return;
+    this.#connect();
+    // The app does not know about the prompts that were recorded before this moment.
+    this.#touched = 0;
+    this.#statuses.clear();
+    this.#publish();
+  }
+
   #connect(): void {
+    for (const timer of this.#timers.splice(0)) clearInterval(timer);
     const db = openProjectDb(this.#options.root);
     if (recentEngines(db).some((pid) => pid !== process.pid && isRunning(pid))) {
       db.close();

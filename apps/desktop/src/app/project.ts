@@ -228,8 +228,10 @@ export class Project {
 
   #receive(event: Event): void {
     const { promptId } = event;
-    const { live } = this.store.get();
+    const { live, view } = this.store.get();
     const text = live[promptId]?.text ?? "";
+    // Only a project that is on has prompts: someone typed `/trama:on` in a terminal.
+    if (view && !view.enabled) this.store.update({ view: { ...view, enabled: true } });
     switch (event.event) {
       case "graph.changed":
         void this.#read(promptId).catch(reportError);
@@ -306,16 +308,19 @@ export class Project {
     const over = new Set(read.filter(({ finishedAt }) => finishedAt !== null).map(({ id }) => id));
     // Older prompts than the ones listed so far wait for `loadMore`, or the list would have gaps.
     const oldest = nextCursor === null ? "" : (prompts.at(-1)?.id ?? "");
+    const listed = merge(
+      prompts,
+      read.filter(({ id }) => id >= oldest),
+    );
     this.store.update({
+      // The first prompt of a project may come from a terminal, and nobody selects it.
+      selectedId: this.store.get().selectedId ?? listed[0]?.id ?? null,
       graphs: { ...graphs, ...Object.fromEntries(read.map((prompt) => [prompt.id, prompt])) },
       externals: {
         ...externals,
         ...Object.fromEntries(externalSteps.map((step) => [step.id, step])),
       },
-      prompts: merge(
-        prompts,
-        read.filter(({ id }) => id >= oldest),
-      ),
+      prompts: listed,
       live: Object.fromEntries(Object.entries(live).filter(([id]) => !over.has(id))),
     });
   }

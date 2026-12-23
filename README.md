@@ -32,15 +32,37 @@ You also need:
 
 Then open the folder of a project and write a prompt. The app brings the plugin too, so there is nothing else to install.
 
-## Use it from the terminal
+## Use the plugin in Claude Code together with the app
 
-With the plugin, prompts that you write in Claude Code itself also go to the graph. Type this in Claude Code:
+With the plugin, prompts that you write in Claude Code itself also go to the graph: you write in the terminal and approve in the app. If you only write prompts in the app, skip this part.
+
+### 1. Install the plugin, once
+
+Install the [app](#install-the-app) first. Then open a terminal, and check that `node --version` says 22.13 or later. For projects in WSL, use a terminal of the distribution for every step.
+
+Start Claude Code with `claude`, and type:
 
 ```
 /plugin install trama --marketplace marciocadev/trama
 ```
 
-Start a new session, or run `/reload-plugins` in the open one. Then type `/trama:on` in a project to turn Trama on there, and open the same project in the app to approve the plans. See the [README of the plugin](plugin/README.md) for its limits.
+Then type `/reload-plugins`, or start a new session. This needs Claude Code 2.1.275 or later; `claude update` installs the latest one.
+
+### 2. Turn Trama on, once in each project
+
+1. Start `claude` in the folder of the project and type `/trama:on`. It creates the `.trama/` folder, and Claude answers that Trama is on. The plugin does nothing in projects without this folder.
+2. In the app, choose **Open** and pick the same folder. The app asks whether you trust it the first time. From Windows, a project in WSL is under `\\wsl.localhost\`, in the name of the distribution.
+
+### 3. Write in Claude Code, approve in the app
+
+1. Write your prompt in Claude Code, as always. Claude reads the code, proposes a plan and stops at "Waiting for the user in Trama".
+2. In the app, open the **Graph** tab. If the project has other prompts, choose the one with the hand, which is waiting for you.
+3. Look at the steps. Select one to see its criteria and the files it may change, and uncheck what you do not want.
+4. Choose **Approve**. **Request changes** sends Claude back to the plan with what you wrote, and **Reject** ends it.
+5. Claude goes on in the terminal by itself. When it wants to run a shell command, it asks you there, not in the app.
+6. Follow the steps in the app. Each one shows the files it wrote, their diffs and how its criteria were checked.
+
+To update the plugin later, run `claude plugin update trama@trama`. If something does not work, see [the limits of the plugin](plugin/README.md#limits).
 
 ## The history of a project
 

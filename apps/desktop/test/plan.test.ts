@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { enableProject } from "@trama/core";
 import { expect, test } from "vitest";
 import { hasStatus, open, openPlan, runInTerminal, type State, selected, until } from "./engine.ts";
 
@@ -79,18 +80,23 @@ test("a change outside the plan appears, and a reply goes on with the conversati
   expect(Object.keys(project.store.get().graphs)).toHaveLength(2);
 });
 
-test("a plan from the terminal is approved in the app", async () => {
-  const { root, controller, project, notified } = await open({ enabled: true });
-  const ended = runInTerminal(root, "[complete] Go");
-  await expect.poll(() => notified, { timeout: 20_000 }).toEqual(["P1 has a plan for you"]);
-  controller.showPrompt(project.store.get().prompts[0]?.id ?? "");
-  await until(project, hasStatus("awaiting_approval"));
-  await controller.approve();
-  await ended;
-  const state = await until(project, hasStatus("done"));
-  expect(selected(state)).toMatchObject({ source: "terminal", answer: "All done." });
-  expect(existsSync(join(root, "src/route.txt"))).toBe(true);
-});
+test.each(["before", "after"])(
+  "a project turned on in the terminal %s the app opens it is approved in the app",
+  async (order) => {
+    const { root, controller, project, notified } = await open({ enabled: order === "before" });
+    if (order === "after") enableProject(root, { history: true });
+    const ended = runInTerminal(root, "[complete] Go");
+    await expect.poll(() => notified, { timeout: 20_000 }).toEqual(["P1 has a plan for you"]);
+    controller.setTab("graph");
+    await until(project, hasStatus("awaiting_approval"));
+    await controller.approve();
+    await ended;
+    const state = await until(project, hasStatus("done"));
+    expect(selected(state)).toMatchObject({ source: "terminal", answer: "All done." });
+    expect(state.view?.enabled).toBe(true);
+    expect(existsSync(join(root, "src/route.txt"))).toBe(true);
+  },
+);
 
 test("with 60 steps, what Claude does arrives in less than a second", async () => {
   const { controller, project, now } = await openPlan("[large] Go");
