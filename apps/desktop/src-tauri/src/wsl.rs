@@ -168,7 +168,7 @@ export PATH="$(dirname "$0")/late:$PATH" FROM_TERMINAL="it's \"here\" $(printf '
             folder.program("wslpath", r#"[ "$1" = -u ] && printf 'unix:%s\n' "$2""#);
             folder.program(
                 "late/node",
-                r#"[ "$1" = -e ] && exit; pwd; printf '%s|' "$@" "$FROM_TERMINAL"; cat"#,
+                r#"[ "$1" = -e ] && exit; pwd -P; printf '%s|' "$@" "$FROM_TERMINAL"; cat"#,
             );
             let project = folder.0.join("my $(touch x) project");
             let output = folder.run(&project);
