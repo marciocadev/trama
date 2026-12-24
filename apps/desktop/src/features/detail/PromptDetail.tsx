@@ -2,6 +2,7 @@ import type { PromptGraph } from "@trama/core/protocol";
 import { useProject } from "../../app/controller.ts";
 import { Status } from "../../ui/Status.tsx";
 import { timeAgo } from "../../ui/time.ts";
+import { describeSetup } from "../prompt/models.ts";
 import { Answer } from "./Answer.tsx";
 import { AskedFor } from "./AskedFor.tsx";
 import { Panel, Section } from "./DetailPanel.tsx";
@@ -11,6 +12,7 @@ export function PromptDetail({ prompt }: { prompt: PromptGraph }) {
   const { status, failure, permissions, plans, source } = prompt;
   const answer = prompt.answer ?? streamed.trim();
   const plan = plans.at(-1);
+  const setup = describeSetup(prompt);
   return (
     <Panel
       prompt={prompt}
@@ -31,6 +33,7 @@ export function PromptDetail({ prompt }: { prompt: PromptGraph }) {
       <AskedFor prompt={prompt} />
       <p className="text-small text-ink-3">
         Sent from {source === "app" ? "Trama" : "the terminal"}, {timeAgo(prompt.createdAt)}
+        {setup && ` · ${setup}`}
       </p>
       {prompt.imported && (
         <p className="text-small text-ink-3">

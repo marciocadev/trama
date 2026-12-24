@@ -299,18 +299,70 @@ describe.concurrent("a prompt", () => {
     expect(done).toMatchObject({ status: "interrupted", steps: [{ status: "approved" }] });
   });
 
-  test("continues a conversation, with the model the user chose", async ({ open }) => {
+  test("continues a conversation, with the model and the level the user chose", async ({
+    open,
+  }) => {
     const { app } = await open();
     const first = await app.request("prompt.submit", { text: "[resumed]" });
     const { sessionId, answer, status } = await app.until(first.promptId, ended);
-    expect([answer, status]).toEqual(["new", "answered"]);
+    // Nothing is passed on when the user chose nothing.
+    expect([answer, status]).toEqual(["new undefined undefined", "answered"]);
     const second = await app.request("prompt.submit", {
       text: "[resumed]",
       resume: sessionId,
       model: "sonnet",
+      effort: "max",
     });
     const next = await app.until(second.promptId, ended);
-    expect(next).toMatchObject({ number: 2, sessionId, answer: "resumed sonnet" });
+    expect(next).toMatchObject({
+      number: 2,
+      sessionId,
+      answer: "resumed sonnet max",
+      chosen: { model: "sonnet", effort: "max" },
+      ran: [{ model: "claude-sonnet-5-5", effort: "max" }],
+    });
+    const { prompts } = await app.request("prompt.list", {});
+    expect(prompts.map(({ chosen, ran }) => [chosen, ran])).toEqual([
+      [next.chosen, next.ran],
+      [{ model: null, effort: null }, [{ model: "claude-opus-5-5", effort: "medium" }]],
+    ]);
+  });
+
+  test("runs at each level, and says which one ran when it is another", async ({ open }) => {
+    const { app } = await open({ FAKE_EFFORT: undefined });
+    const levels = ["low", "medium", "high", "xhigh", "max"] as const;
+    for (const effort of levels) {
+      const { promptId } = await app.request("prompt.submit", { text: "[resumed]", effort });
+      const { answer, ran } = await app.until(promptId, ended);
+      expect([answer, ran[0]?.effort]).toEqual([`new undefined ${effort}`, effort]);
+    }
+    const { app: limited } = await open({ FAKE_EFFORT: "high" });
+    const { promptId } = await limited.request("prompt.submit", {
+      text: "[answer]",
+      effort: "max",
+    });
+    expect(await limited.until(promptId, ended)).toMatchObject({
+      chosen: { model: null, effort: "max" },
+      ran: [{ model: "claude-opus-5-5", effort: "high" }],
+    });
+  });
+
+  test("runs on one version of a model", async ({ open }) => {
+    const { app } = await open();
+    const model = "claude-opus-4-6";
+    const { promptId } = await app.request("prompt.submit", { text: "[resumed]", model });
+    expect(await app.until(promptId, ended)).toMatchObject({
+      answer: `new ${model} undefined`,
+      chosen: { model, effort: null },
+      ran: [{ model, effort: "medium" }],
+    });
+  });
+
+  test("shows its model and level while its plan waits", async ({ open }) => {
+    const { app } = await open();
+    const { promptId } = await app.request("prompt.submit", { text: "[complete] Go" });
+    const prompt = await app.until(promptId, pending);
+    expect(prompt.ran).toEqual([{ model: "claude-opus-5-5", effort: "medium" }]);
   });
 });
 
@@ -681,6 +733,31 @@ describe.concurrent("project", () => {
     expect(link.text).not.toContain("private\n");
   });
 
+  test("lists the models of Claude Code, with their versions and levels", async ({
+    createRepository,
+    start,
+  }) => {
+    const root = createRepository();
+    // Also in a project that is not enabled yet: the user chooses before the first prompt.
+    const efforts = ["low", "medium", "high", "xhigh", "max"];
+    expect(await start(root).request("models.list", {})).toEqual({
+      models: [
+        { value: "opus", name: "Opus 5.5", efforts, earlier: false },
+        { value: "haiku", name: "Haiku 5.5", efforts: [], earlier: false },
+        {
+          value: "claude-opus-4-6",
+          name: "Opus 4.6",
+          efforts: ["low", "medium", "high", "max"],
+          earlier: true,
+        },
+        { value: "gateway/opus@1", name: "Our Opus 1", efforts: [], earlier: false },
+      ],
+    });
+    const silent = start(root, { FAKE_NO_MODELS: "1" });
+    expect(await silent.request("models.list", {})).toEqual({ models: [] });
+    expect(existsSync(join(root, ".trama"))).toBe(false);
+  });
+
   test("refuses messages that are not in the protocol", async ({ open }) => {
     const { app } = await open();
     app.send("not json");
@@ -689,6 +766,7 @@ describe.concurrent("project", () => {
       { op: "plan.approve_everything" },
       { op: "prompt.submit", text: "  " },
       { op: "prompt.submit", text: "Hi", model: "--dangerously-skip-permissions" },
+      { op: "prompt.submit", text: "Hi", effort: "ultracode" },
       { op: "prompt.submit", text: "Hi", resume: "../../etc" },
     ];
     for (const [index, message] of refused.entries()) {

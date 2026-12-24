@@ -40,8 +40,18 @@ const { values: flags } = parseArgs({
     "permission-mode": { type: "string" },
     disallowedTools: { type: "string" },
     model: { type: "string" },
+    effort: { type: "string" },
+    "input-format": { type: "string" },
+    settings: { type: "string" },
+    "strict-mcp-config": { type: "boolean" },
+    "no-session-persistence": { type: "boolean" },
   },
 });
+
+if (flags["input-format"] === "stream-json") {
+  await answerModels();
+  process.exit(0);
+}
 
 const HooksFile = z.object({
   hooks: z.record(
@@ -89,6 +99,43 @@ const read = (file: string) => JSON.parse(readFileSync(join(plugin, file), "utf8
 const inPlugin = (value: string) => value.replaceAll("${CLAUDE_PLUGIN_ROOT}", plugin);
 const { hooks } = HooksFile.parse(read("hooks/hooks.json"));
 let toolCount = 0;
+/** What the hooks learn. The environment wins over the flag, as it does in Claude Code. */
+const setup = {
+  model: flags.model?.includes("-") ? flags.model : `claude-${flags.model ?? "opus"}-5-5`,
+  effort: { level: process.env.FAKE_EFFORT ?? flags.effort ?? "medium" },
+};
+
+/** Which models there are. Asking must not run hooks, start servers or leave a session behind. */
+async function answerModels(): Promise<void> {
+  const quiet = JSON.parse(flags.settings ?? "{}").disableAllHooks;
+  if (!quiet || !flags["strict-mcp-config"] || !flags["no-session-persistence"]) process.exit(1);
+  const { type, request_id, request } = JSON.parse(await text(process.stdin));
+  if (type !== "control_request" || request.subtype !== "initialize") process.exit(1);
+  if (process.env.FAKE_NO_MODELS) process.exit(1);
+  const levels = ["low", "medium", "high", "xhigh", "max"];
+  const models = [
+    { value: "default", displayName: "Default (recommended)", supportedEffortLevels: levels },
+    { value: "opus", displayName: "Opus 5.5", supportedEffortLevels: levels },
+    { value: "haiku", resolvedModel: "claude-haiku-5-5", displayName: "Haiku" },
+    {
+      value: "claude-opus-4-6",
+      displayName: "Opus 4.6",
+      overflow: true,
+      supportedEffortLevels: ["max", "low", "medium", "high", "a new one"],
+    },
+    { value: "gateway/opus@1", displayName: "Our Opus 1" },
+    { value: "--settings", displayName: "Not a model 1" },
+    { displayName: "Without a value" },
+  ];
+  console.log(JSON.stringify({ type: "system", subtype: "status" }));
+  const response = { models, account: { email: "someone@example.invalid" } };
+  console.log(
+    JSON.stringify({
+      type: "control_response",
+      response: { subtype: "success", request_id, response },
+    }),
+  );
+}
 
 // Claude does not end when nobody reads its output.
 process.stdout.on("error", () => {});
@@ -124,6 +171,7 @@ async function useTool(
 ): Promise<ToolResult> {
   toolCount += 1;
   const call = {
+    ...setup,
     tool_name: name,
     tool_input: input,
     tool_use_id: `tool-${process.pid}-${toolCount}`,
@@ -324,7 +372,7 @@ const SCENARIOS: Record<string, (prompt: string) => Promise<string>> = {
     return "";
   },
 
-  resumed: async () => say(flags.resume ? `resumed ${flags.model}` : "new"),
+  resumed: async () => say(`${flags.resume ? "resumed" : "new"} ${flags.model} ${flags.effort}`),
 
   limit: async () => {
     emit({ type: "rate_limit_event", rate_limit_info: { status: "rejected" } });
@@ -371,10 +419,14 @@ await runHook("UserPromptSubmit", { prompt });
 const name = /^\[(\w+)\]/.exec(prompt)?.[1] ?? "answer";
 try {
   const answer = (await SCENARIOS[name]?.(prompt)) ?? "Unknown scenario";
-  const nudge = await runHook("Stop", { stop_hook_active: false, last_assistant_message: answer });
+  const nudge = await runHook("Stop", {
+    ...setup,
+    stop_hook_active: false,
+    last_assistant_message: answer,
+  });
   if (nudge?.decision === "block") {
     writeFileSync(join(cwd, ".git/nudge.txt"), nudge.reason);
-    await runHook("Stop", { stop_hook_active: true, last_assistant_message: answer });
+    await runHook("Stop", { ...setup, stop_hook_active: true, last_assistant_message: answer });
   }
   await finish({ subtype: "success", is_error: false, result: answer });
 } catch (error) {

@@ -1,4 +1,5 @@
 /** What the app remembers between sessions. Everything about prompts lives in the project. */
+import { Effort } from "@trama/core/protocol";
 import { z } from "zod";
 import { Editor } from "./editors.ts";
 import { Theme } from "./theme.ts";
@@ -23,6 +24,7 @@ const Stored = z.object({
   /** Text not sent yet, by project. The empty key is for when no project is open. */
   drafts: z.record(z.string(), z.string()).default({}),
   model: z.string().nullable().default(null),
+  effort: Effort.nullable().catch(null).default(null),
   historyOpen: z.boolean().default(false),
   /** Where the user left the nodes, by graph. A graph they never touched is not here. */
   layouts: z

@@ -5,7 +5,9 @@
 import { z } from "zod";
 import {
   Decision,
+  Effort,
   Failure,
+  modelName,
   Operation,
   PlanStatus,
   PromptStatus,
@@ -14,7 +16,15 @@ import {
   StepStatus,
 } from "./model.ts";
 
+export { Effort, modelName };
+
 const id = z.number().int();
+
+/** A name for `claude --model`: "opus", "claude-opus-5-5", or the one of another provider. */
+const ModelValue = z
+  .string()
+  // It becomes a command line argument and must not be read as another flag.
+  .regex(/^[a-z0-9][\w.:/@[\]-]*$/i);
 
 export const Request = z.discriminatedUnion("op", [
   z.object({ id, op: z.literal("project.open") }),
@@ -23,11 +33,8 @@ export const Request = z.discriminatedUnion("op", [
     id,
     op: z.literal("prompt.submit"),
     text: z.string().refine((text) => text.trim() !== "", "The prompt is empty"),
-    model: z
-      .string()
-      // It becomes a command line argument and must not be read as another flag.
-      .regex(/^[a-z0-9][\w.:[\]-]*$/i)
-      .optional(),
+    model: ModelValue.optional(),
+    effort: Effort.optional(),
     resume: z.uuid().optional(),
   }),
   z.object({ id, op: z.literal("prompt.cancel"), promptId: z.string() }),
@@ -56,6 +63,7 @@ export const Request = z.discriminatedUnion("op", [
   }),
   z.object({ id, op: z.literal("undo.preview"), changeIds: z.array(z.string()).min(1) }),
   z.object({ id, op: z.literal("undo.apply"), changeIds: z.array(z.string()).min(1) }),
+  z.object({ id, op: z.literal("models.list") }),
   z.object({ id, op: z.literal("files.search"), query: z.string() }),
   z.object({ id, op: z.literal("files.list") }),
   z.object({ id, op: z.literal("file.read"), file: z.string().min(1) }),
@@ -79,6 +87,27 @@ export const ProjectView = z.object({
 });
 export type ProjectView = z.infer<typeof ProjectView>;
 
+/** A model that Claude Code offers to this user. */
+export const Model = z.object({
+  /** An alias follows the newest version, and a full name stays on its own. */
+  value: ModelValue,
+  /** With the version, such as "Opus 5.6". */
+  name: z.string(),
+  /** The levels that it accepts, from the lowest. Haiku 4.5 has none. */
+  efforts: z.array(Effort),
+  /** Whether a newer version of it is in the list too. */
+  earlier: z.boolean(),
+});
+export type Model = z.infer<typeof Model>;
+
+/** A model and its effort level. */
+export const Setup = z.object({
+  model: z.string().nullable(),
+  /** Not `Effort`: a level that ran may be one that this version does not know. */
+  effort: z.string().nullable(),
+});
+export type Setup = z.infer<typeof Setup>;
+
 export const PromptSummary = z.object({
   id: z.string(),
   number: z.number(),
@@ -86,6 +115,16 @@ export const PromptSummary = z.object({
   status: PromptStatus,
   source: z.enum(["app", "terminal"]),
   createdAt: z.number(),
+  /**
+   * What the user chose in the app, where a null leaves it to Claude Code. The whole is null when
+   * that is not known: in the terminal, and in prompts of version 0.4.0.
+   */
+  chosen: Setup.nullable(),
+  /**
+   * What ran, from the first tool or the answer on. More than one when it changed on the way. A null
+   * `effort` is a model without levels, and a null `model` an earlier Claude Code.
+   */
+  ran: z.array(Setup),
 });
 export type PromptSummary = z.infer<typeof PromptSummary>;
 
@@ -350,6 +389,7 @@ export const RESPONSE_DATA = {
   "change.assign": Done,
   "undo.preview": UndoPlan,
   "undo.apply": Done,
+  "models.list": z.object({ models: z.array(Model) }),
   "files.search": z.object({ files: z.array(z.string()) }),
   "files.list": FileList,
   "file.read": FileText,

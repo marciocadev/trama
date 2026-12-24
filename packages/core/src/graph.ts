@@ -28,6 +28,7 @@ import type {
 } from "./protocol.ts";
 import { compareWithSentBack } from "./revision.ts";
 import { getSession } from "./sessions.ts";
+import { setupsOf } from "./setups.ts";
 
 const ChangeRow = z
   .object({
@@ -128,7 +129,7 @@ export function touchedSince(db: Db, since: number): { prompts: Prompt[]; touche
   };
 }
 
-export function toSummary(prompt: Prompt): PromptSummary {
+export function toSummary(db: Db, prompt: Prompt): PromptSummary {
   return {
     id: prompt.id,
     number: prompt.number,
@@ -136,6 +137,7 @@ export function toSummary(prompt: Prompt): PromptSummary {
     status: prompt.status,
     source: prompt.source,
     createdAt: prompt.created_at,
+    ...setupsOf(db, prompt.id),
   };
 }
 
@@ -148,7 +150,7 @@ function toPromptGraph(db: Db, root: string, prompt: Prompt): PromptGraph {
   const steps = plans.flatMap(({ id }) => stepsOfPlan(db, id));
   const activeScope = steps.find(({ status }) => status === "running")?.scope ?? [];
   return {
-    ...toSummary(prompt),
+    ...toSummary(db, prompt),
     sessionId: prompt.session_id,
     resumable: getSession(db, prompt.session_id)?.hooks_seen_at != null,
     imported: prompt.imported,

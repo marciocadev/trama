@@ -2,7 +2,9 @@ import { monotonicFactory } from "ulid";
 import { z } from "zod";
 import { type Db, transaction } from "./db.ts";
 import { type Failure, PromptStatus, StepStatus } from "./model.ts";
+import type { Setup } from "./protocol.ts";
 import { recordEvent } from "./sessions.ts";
+import { recordChosen } from "./setups.ts";
 
 /** Ids give the order of the prompts, also of two in the same millisecond. */
 const nextId = monotonicFactory();
@@ -27,10 +29,17 @@ export type Outcome =
   | { kind: "failed"; failure: Failure };
 
 /** Called by the app before it starts Claude. The returned id is the run id (`TRAMA_RUN_ID`). */
-export function createAppPrompt(db: Db, sessionId: string, text: string): string {
-  return transaction(db, () =>
-    insertPrompt(db, { sessionId, text, source: "app", status: "queued" }),
-  );
+export function createAppPrompt(
+  db: Db,
+  sessionId: string,
+  text: string,
+  chosen: Setup = { model: null, effort: null },
+): string {
+  return transaction(db, () => {
+    const promptId = insertPrompt(db, { sessionId, text, source: "app", status: "queued" });
+    recordChosen(db, promptId, chosen);
+    return promptId;
+  });
 }
 
 /** Called by the `UserPromptSubmit` hook. A prompt sent by the app already has a row. */

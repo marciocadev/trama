@@ -22,6 +22,8 @@ export type MenuItem = {
   disabled?: boolean;
   /** Draws a line above the item. */
   separated?: boolean;
+  /** Items in a row with the same one are a column, with it as the heading. */
+  group?: string;
   onSelect: () => void;
 };
 
@@ -38,6 +40,8 @@ type Props = {
 
 const GAP = 6;
 const MARGIN = 8;
+const COLUMN =
+  "min-w-[140px] overflow-y-auto not-first:ml-1 not-first:border-l not-first:border-line-soft not-first:pl-1";
 
 export function Menu({
   label,
@@ -110,14 +114,17 @@ function MenuList({
   onClose: (restoreFocus: boolean) => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
+  const groups = inGroups(items);
   const close = useRef(onClose);
   close.current = onClose;
 
   // Below the button, or above it when there is more room there.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: more items need another place
   useLayoutEffect(() => {
     const element = list.current;
     if (!element) return;
     const button = trigger.getBoundingClientRect();
+    element.style.maxHeight = "";
     const { width, height } = element.getBoundingClientRect();
     const below = window.innerHeight - button.bottom - GAP - MARGIN;
     const above = button.top - GAP - MARGIN;
@@ -126,9 +133,11 @@ function MenuList({
     element.style.top = `${goesUp ? Math.max(MARGIN, button.top - GAP - height) : button.bottom + GAP}px`;
     const left = align === "start" ? button.left : button.right - width;
     element.style.left = `${Math.max(MARGIN, Math.min(left, window.innerWidth - width - MARGIN))}px`;
-    const enabled = [...element.querySelectorAll<HTMLElement>("[role^=menuitem]:not(:disabled)")];
-    (enabled.find((item) => item.ariaChecked === "true") ?? enabled[0])?.focus();
-  }, [align, trigger]);
+  }, [align, trigger, items.length]);
+
+  useLayoutEffect(() => {
+    if (list.current) choiceIn(list.current)?.focus();
+  }, []);
 
   useEffect(() => {
     const onPointerDown = ({ target }: PointerEvent) => {
@@ -157,16 +166,42 @@ function MenuList({
       Home: 0,
       End: enabled.length - 1,
     };
-    const target = targets[event.key];
-    if (target !== undefined) {
+    const target = enabled[targets[event.key] ?? -1] ?? nextColumn(event);
+    if (target) {
       event.preventDefault();
-      enabled[target]?.focus();
+      target.focus();
     } else if (event.key === "Escape" || event.key === "Tab") {
       event.preventDefault();
       event.stopPropagation();
       onClose(true);
     }
   };
+
+  const drawItem = (item: MenuItem) => (
+    <button
+      key={item.key}
+      type="button"
+      role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+      {...(item.checked === undefined ? {} : { "aria-checked": item.checked })}
+      disabled={item.disabled}
+      tabIndex={-1}
+      onPointerMove={(event) => event.currentTarget.focus()}
+      onClick={() => {
+        onClose(true);
+        item.onSelect();
+      }}
+      className={classes(
+        "flex h-8 w-full items-center gap-2 rounded-control px-2 text-left text-ink-2 focus:bg-fill-hover focus:text-ink focus:outline-none disabled:text-ink-3/60",
+        item.separated &&
+          "relative mt-[9px] before:absolute before:inset-x-1 before:-top-[5px] before:h-px before:bg-line-soft",
+      )}
+    >
+      {item.icon}
+      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+      {item.hint && <span className="shrink-0 pl-3 text-small text-ink-3">{item.hint}</span>}
+      {item.checked && <Check size={14} aria-hidden="true" />}
+    </button>
+  );
 
   return (
     <div
@@ -176,33 +211,49 @@ function MenuList({
       aria-label={label}
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      className="fixed z-50 max-w-[360px] min-w-[180px] overflow-y-auto rounded-tab border border-line bg-raised p-1 shadow-float"
+      className={classes(
+        "fixed z-50 min-w-[180px] rounded-tab border border-line bg-raised p-1 shadow-float",
+        // Each column scrolls alone, so that the others stay in sight.
+        groups.length > 1 ? "flex" : "max-w-[360px] overflow-y-auto",
+      )}
     >
-      {items.map((item) => (
-        <button
-          key={item.key}
-          type="button"
-          role={item.checked === undefined ? "menuitem" : "menuitemradio"}
-          {...(item.checked === undefined ? {} : { "aria-checked": item.checked })}
-          disabled={item.disabled}
-          tabIndex={-1}
-          onPointerMove={(event) => event.currentTarget.focus()}
-          onClick={() => {
-            onClose(true);
-            item.onSelect();
-          }}
-          className={classes(
-            "flex h-8 w-full items-center gap-2 rounded-control px-2 text-left text-ink-2 focus:bg-fill-hover focus:text-ink focus:outline-none disabled:text-ink-3/60",
-            item.separated &&
-              "relative mt-[9px] before:absolute before:inset-x-1 before:-top-[5px] before:h-px before:bg-line-soft",
-          )}
-        >
-          {item.icon}
-          <span className="min-w-0 flex-1 truncate">{item.label}</span>
-          {item.hint && <span className="pl-3 text-small text-ink-3">{item.hint}</span>}
-          {item.checked && <Check size={14} aria-hidden="true" />}
-        </button>
-      ))}
+      {groups.map(({ group, items }) =>
+        group === undefined ? (
+          items.map(drawItem)
+        ) : (
+          // biome-ignore lint/a11y/useSemanticElements: a fieldset is for a form
+          <div key={group} role="group" aria-label={group} className={COLUMN}>
+            <p aria-hidden="true" className="px-2 pt-1.5 pb-1 text-small font-semibold text-ink-3">
+              {group}
+            </p>
+            {items.map(drawItem)}
+          </div>
+        ),
+      )}
     </div>
   );
+}
+
+/** Where the keys that go sideways lead: to the choice in the column beside. */
+function nextColumn({ key, currentTarget }: KeyboardEvent<HTMLDivElement>): HTMLElement | null {
+  if (key !== "ArrowLeft" && key !== "ArrowRight") return null;
+  const column = currentTarget.querySelector("[role=group]:focus-within");
+  const beside = key === "ArrowLeft" ? column?.previousElementSibling : column?.nextElementSibling;
+  return beside instanceof HTMLElement ? choiceIn(beside) : null;
+}
+
+/** What is chosen there, or the first item when nothing is. */
+function choiceIn(element: HTMLElement): HTMLElement | null {
+  const enabled = [...element.querySelectorAll<HTMLElement>("[role^=menuitem]:not(:disabled)")];
+  return enabled.find((item) => item.ariaChecked === "true") ?? enabled[0] ?? null;
+}
+
+function inGroups(items: readonly MenuItem[]): { group: string | undefined; items: MenuItem[] }[] {
+  const groups: { group: string | undefined; items: MenuItem[] }[] = [];
+  for (const item of items) {
+    const last = groups.at(-1);
+    if (last && last.group === item.group) last.items.push(item);
+    else groups.push({ group: item.group, items: [item] });
+  }
+  return groups;
 }

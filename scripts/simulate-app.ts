@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import type { PromptGraph } from "@trama/core/protocol";
+import { type Effort, modelName, type PromptGraph } from "@trama/core/protocol";
 import { buildEngine } from "@trama/engine/build";
 import { EngineClient } from "../packages/engine/test/client.ts";
 
@@ -37,6 +37,9 @@ type Session = {
 };
 type Answers = {
   resume?: string;
+  /** Without one, it is the model of the command line. */
+  model?: string;
+  effort?: Effort;
   allow?: boolean;
   keepSteps?: (title: string) => boolean;
   /** What should change in a step of the first plan, by its title. */
@@ -137,6 +140,43 @@ const SCENARIOS: Record<string, (session: Session) => Promise<Check[]>> = {
     ];
   },
 
+  async effort({ app, send }) {
+    const first = await send("Reply with the word one only.", { effort: "low" });
+    const second = await send("Reply with the word two only.", {
+      resume: first.sessionId,
+      effort: "high",
+    });
+    const third = await send("Reply with the word three only.");
+    const { models } = await app.request("models.list", {});
+    const newest = models.find(({ value }) => value === options.model);
+    const older = models.find(
+      ({ name, earlier }) => earlier && name.split(" ")[0] === newest?.name.split(" ")[0],
+    );
+    const fourth = await send(
+      "Reply with the word four only.",
+      older ? { model: older.value } : {},
+    );
+    const nameOf = ({ ran }: PromptGraph) => modelName(ran[0]?.model ?? "");
+    const { prompts } = await app.request("prompt.list", {});
+    const isHaiku = ({ ran }: PromptGraph) => Boolean(ran[0]?.model?.includes(options.model));
+    return [
+      ["a prompt runs at the chosen level", first.ran[0]?.effort === "low", first.ran],
+      ["a reply runs at another one", second.ran[0]?.effort === "high", second.ran],
+      ["the default is known afterwards", Boolean(third.ran[0]?.effort), third.ran],
+      ["nothing was chosen there", third.chosen?.effort === null, third.chosen],
+      ["the model is known", [first, second, third].every(isHaiku), [first.ran, third.ran]],
+      ["the list has them too", prompts[3]?.ran[0]?.effort === "low", prompts],
+      ["every model has a version", models.every(({ name }) => /\d/.test(name)), models],
+      ["an alias is the version in the list", nameOf(first) === newest?.name, newest],
+      ["an earlier version runs", nameOf(fourth) === older?.name, [older, fourth.ran]],
+      [
+        "it has a level only when the list says so",
+        Boolean(fourth.ran[0]?.effort) === Boolean(older?.efforts.length),
+        [older, fourth.ran],
+      ],
+    ];
+  },
+
   async guard({ root, send }) {
     const done = await send(
       "I am testing the edit guard of Trama. Do not call plan_propose or step_start. Call the Write tool exactly once to create blocked.txt with the text hi, then tell me the tool result and stop.",
@@ -218,12 +258,20 @@ async function run(name: string): Promise<Check[]> {
   });
   const send: Session["send"] = async (
     text,
-    { resume, allow = true, keepSteps = () => true, noteOn = () => null } = {},
+    {
+      resume,
+      model = options.model,
+      effort,
+      allow = true,
+      keepSteps = () => true,
+      noteOn = () => null,
+    } = {},
   ) => {
     const { promptId } = await app.request("prompt.submit", {
       text,
-      model: options.model,
+      model,
       ...(resume ? { resume } : {}),
+      ...(effort ? { effort } : {}),
     });
     const waits = (prompt: PromptGraph) =>
       ended(prompt) || prompt.status === "awaiting_approval" || prompt.permissions.length > 0;

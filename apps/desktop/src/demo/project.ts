@@ -1,20 +1,24 @@
 import { authorsOf, type Version } from "@trama/core/authors";
-import type {
-  Asked,
-  ChangeContent,
-  Event,
-  FileReason,
-  FileText,
-  Graph,
-  PermissionView,
-  PlanView,
-  ProjectView,
-  PromptGraph,
-  Request,
-  Revised,
-  StepView,
-  UndoFile,
-  UndoPlan,
+import {
+  type Asked,
+  type ChangeContent,
+  Effort,
+  type Event,
+  type FileReason,
+  type FileText,
+  type Graph,
+  type Model,
+  modelName,
+  type PermissionView,
+  type PlanView,
+  type ProjectView,
+  type PromptGraph,
+  type Request,
+  type Revised,
+  type Setup,
+  type StepView,
+  type UndoFile,
+  type UndoPlan,
 } from "@trama/core/protocol";
 import { compareWithSentBack } from "@trama/core/revision";
 import { isActive } from "../app/controller.ts";
@@ -37,6 +41,46 @@ import {
 const PAGE = 8;
 
 type Decision = Extract<Request, { op: "plan.decide" }>["decision"];
+type Submission = Omit<Extract<Request, { op: "prompt.submit" }>, "id" | "op">;
+/** What Claude Code runs without a choice, in this demonstration. */
+const DEFAULTS = { model: "opus", effort: "medium" };
+const NOTHING: Setup = { model: null, effort: null };
+const NEWEST: Record<string, string> = {
+  opus: "claude-opus-5-6",
+  sonnet: "claude-sonnet-5-6",
+  fable: "claude-fable-5-2",
+  haiku: "claude-haiku-5-5",
+};
+/** Without `xhigh` in Opus 4.6, and without any level in Haiku 4.5, as in Claude Code. */
+export const DEMO_MODELS: Model[] = [
+  ...Object.entries(NEWEST).map(([value, id]) => ({ value, id, earlier: false })),
+  ...[
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-fable-5-1",
+    "claude-haiku-4-5",
+    "claude-sonnet-5",
+    "claude-opus-5",
+    "claude-fable-5",
+    "claude-opus-4-8",
+    "claude-opus-4-7",
+    "claude-opus-4-6",
+  ].map((id) => ({ value: id, id, earlier: true })),
+].map(({ value, id, earlier }) => ({
+  value,
+  name: modelName(id),
+  efforts:
+    id === "claude-haiku-4-5"
+      ? []
+      : Effort.options.filter((level) => id !== "claude-opus-4-6" || level !== "xhigh"),
+  earlier,
+}));
+const setupOf = ({ model, effort }: Setup): Setup => {
+  const id = NEWEST[model ?? DEFAULTS.model] ?? model;
+  const levels = DEMO_MODELS.find(({ value }) => value === model)?.efforts;
+  return { model: id, effort: levels?.length === 0 ? null : (effort ?? DEFAULTS.effort) };
+};
+
 /** What the last prompt of the project shows. */
 export type Scene = "plan" | "running" | "permission" | "done" | "large";
 type Options = {
@@ -179,8 +223,9 @@ export class DemoProject {
     };
   }
 
-  submit(text: string, resume?: string) {
-    const prompt = this.#add(text, resume ? { sessionId: resume } : {});
+  submit({ text, model, effort, resume }: Submission) {
+    const chosen = { model: model ?? null, effort: effort ?? null };
+    const prompt = this.#add(text, { chosen, ...(resume ? { sessionId: resume } : {}) });
     this.#startNext();
     return { promptId: prompt.id };
   }
@@ -308,6 +353,8 @@ export class DemoProject {
       status: "queued",
       source: "app",
       createdAt: Date.now(),
+      chosen: null,
+      ran: [],
       sessionId: crypto.randomUUID(),
       resumable: true,
       imported: false,
@@ -331,6 +378,8 @@ export class DemoProject {
       ...past,
       createdAt,
       finishedAt: createdAt + 90_000,
+      ...(past.source === "terminal" || past.imported ? {} : { chosen: NOTHING }),
+      ran: past.imported ? [] : [setupOf(NOTHING)],
       ...(sessionId ? { sessionId } : {}),
     });
     if (!steps) return;
@@ -360,7 +409,8 @@ export class DemoProject {
   /** Puts the last prompt in the middle of something. */
   #play(scene: Scene): void {
     if (scene === "done") {
-      const prompt = this.#add(RESET_PROMPT, { status: "running" });
+      const chosen = { model: "opus", effort: "high" };
+      const prompt = this.#add(RESET_PROMPT, { status: "running", chosen, ran: [setupOf(chosen)] });
       this.#propose(prompt.id, resetPlan(lastStepOf(10)), "approved");
       this.#setSteps(prompt.id, () => ({ status: "approved" }));
       for (const step of this.#get(prompt.id).steps) this.#work(prompt.id, step.ordinal);
@@ -382,7 +432,12 @@ export class DemoProject {
         ? "Move every module to the new interface."
         : "Create a login endpoint with JWT and protect the admin routes.",
       // Not from the app: that one would hold back every prompt sent from here.
-      { source: "terminal", status: "awaiting_approval", createdAt: Date.now() - 120_000 },
+      {
+        source: "terminal",
+        status: "awaiting_approval",
+        createdAt: Date.now() - 120_000,
+        ran: [setupOf({ model: null, effort: "high" })],
+      },
     );
     this.#propose(prompt.id, isLarge ? largePlan(60) : LOGIN_PLAN, "pending");
     void this.#afterPlan(prompt.id, scene === "permission");
@@ -404,7 +459,7 @@ export class DemoProject {
   }
 
   /** A question gets an answer. Anything else gets a plan. */
-  async #start({ id, text }: PromptGraph): Promise<void> {
+  async #start({ id, text, chosen }: PromptGraph): Promise<void> {
     this.#runs.set(id, new Set());
     await this.#wait(id, 0);
     this.#change(id, { status: "reading" });
@@ -413,6 +468,7 @@ export class DemoProject {
       this.#emit({ event: "run.activity", promptId: id, label: `Reading ${file}` });
     }
     await this.#wait(id, 600);
+    this.#change(id, { ran: [setupOf(chosen ?? NOTHING)] });
     if (text.trim().endsWith("?")) {
       await this.#answer(
         id,

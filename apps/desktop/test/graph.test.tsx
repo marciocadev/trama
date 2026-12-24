@@ -454,6 +454,7 @@ describe("other prompts", () => {
     const { user, controller, requests } = await open("done");
     const { graphs, selectedId } = controller.store.get().project?.store.get() ?? {};
     const session = graphs?.[selectedId ?? ""]?.sessionId;
+    act(() => controller.setEffort("max"));
     await user.type(
       screen.getByLabelText("Continue this conversation"),
       "And in Portuguese?{Enter}",
@@ -462,8 +463,14 @@ describe("other prompts", () => {
       await screen.findByRole("heading", { level: 1, name: "And in Portuguese?" }),
     ).toBeTruthy();
     expect(requests("prompt.submit")).toMatchObject([
-      { text: "And in Portuguese?", resume: session },
+      { text: "And in Portuguese?", resume: session, effort: "max" },
     ]);
+  });
+
+  test("a prompt says the model and the level that it ran with", async () => {
+    await open("done");
+    fireEvent.click(node("Prompt P12"));
+    expect(await detail().findByText(/^Sent from Trama, .+ · Opus 5\.6 · High$/)).toBeTruthy();
   });
 
   test("a step of another prompt leads to it", async () => {

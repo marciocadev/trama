@@ -1,8 +1,9 @@
-import type { PromptGraph, UndoPlan } from "@trama/core/protocol";
+import type { Effort, PromptGraph, UndoPlan } from "@trama/core/protocol";
 import { createContext, use } from "react";
 import { foldersOf } from "../features/code/tree.ts";
 import { firstChangedLine } from "../features/detail/diff.ts";
 import { approvalOf, notesOf, stepsToReview, toggleStep } from "../features/plan/review.ts";
+import { levelOn } from "../features/prompt/models.ts";
 import type { Backend } from "../lib/backend.ts";
 import type { Editor } from "../lib/editors.ts";
 import {
@@ -128,6 +129,7 @@ export class Controller {
   };
 
   readonly setModel = (model: string | null): void => this.#save({ model });
+  readonly setEffort = (effort: Effort | null): void => this.#save({ effort });
 
   readonly showTheme = (themeOpen: boolean): void => this.store.update({ themeOpen });
 
@@ -316,15 +318,21 @@ export class Controller {
           // The box now says that Trama is about to create a folder. The user reads it first.
           if (!this.store.get().project?.store.get().view?.enabled) return;
         }
-        const { project, settings, keepHistory } = this.store.get();
+        const { project, keepHistory } = this.store.get();
         if (!project || !(await this.#canRun(project))) return;
-        await project.submit(text, { model: settings.model, history: keepHistory });
+        await project.submit(text, { ...this.#setup(project), history: keepHistory });
         this.#saveDraft(project.root, "");
         this.store.update({ tab: "graph", scope: "prompt" });
       } finally {
         this.#submitting = false;
       }
     });
+
+  /** The chosen model, at a level that it has. */
+  #setup(project: Project): { model: string | null; effort: Effort | null } {
+    const { model, effort } = this.store.get().settings;
+    return { model, effort: levelOn(project.store.get().models, model, effort) };
+  }
 
   readonly cancel = (): Promise<void> =>
     this.#attempt(async () => {
@@ -502,7 +510,7 @@ export class Controller {
   readonly reply = (prompt: PromptGraph): Promise<void> =>
     this.#attempt(async () => {
       const text = this.viewOf(prompt.id).reply.trim();
-      const { project, settings, keepHistory } = this.store.get();
+      const { project, keepHistory } = this.store.get();
       if (!text || !project || this.#submitting) return;
       this.#submitting = true;
       try {
@@ -510,7 +518,7 @@ export class Controller {
           throw new Error("Claude Code is not ready. The Prompt tab says what is missing.");
         }
         await project.submit(text, {
-          model: settings.model,
+          ...this.#setup(project),
           history: keepHistory,
           resume: prompt.sessionId,
         });
