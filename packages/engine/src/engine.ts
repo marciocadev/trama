@@ -149,10 +149,10 @@ export class Engine {
       if (!this.#db) this.#connect();
       return this.#describeProject();
     },
-    "prompt.submit": ({ text, model = null, effort = null, resume }) => {
+    "prompt.submit": ({ text, model = null, effort = null, auto = false, resume }) => {
       const sessionId = resume ?? randomUUID();
-      const promptId = createAppPrompt(this.#database, sessionId, text, { model, effort });
-      this.#queue.push({ promptId, sessionId, resume: resume !== undefined, model, effort });
+      const promptId = createAppPrompt(this.#database, sessionId, text, { model, effort, auto });
+      this.#queue.push({ promptId, sessionId, resume: resume !== undefined, model, effort, auto });
       this.#startNext();
       return { promptId };
     },

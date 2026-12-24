@@ -69,10 +69,16 @@ const HookOutput = z.object({
   reason: z.string().default(""),
   hookSpecificOutput: z
     .object({
-      permissionDecision: z.enum(["allow", "deny"]).optional(),
+      permissionDecision: z.enum(["allow", "deny", "ask"]).optional(),
       permissionDecisionReason: z.string().default(""),
       updatedInput: z.record(z.string(), z.unknown()).optional(),
-      decision: z.object({ behavior: z.string(), message: z.string().optional() }).optional(),
+      decision: z
+        .object({
+          behavior: z.string(),
+          message: z.string().optional(),
+          updatedPermissions: z.array(z.object({ type: z.string(), mode: z.string() })).default([]),
+        })
+        .optional(),
     })
     .optional(),
 });
@@ -99,6 +105,8 @@ const read = (file: string) => JSON.parse(readFileSync(join(plugin, file), "utf8
 const inPlugin = (value: string) => value.replaceAll("${CLAUDE_PLUGIN_ROOT}", plugin);
 const { hooks } = HooksFile.parse(read("hooks/hooks.json"));
 let toolCount = 0;
+/** What `manual` is called in the hooks, or `auto` after one of them changed it. */
+let mode = "default";
 /** What the hooks learn. The environment wins over the flag, as it does in Claude Code. */
 const setup = {
   model: flags.model?.includes("-") ? flags.model : `claude-${flags.model ?? "opus"}-5-5`,
@@ -115,7 +123,12 @@ async function answerModels(): Promise<void> {
   const levels = ["low", "medium", "high", "xhigh", "max"];
   const models = [
     { value: "default", displayName: "Default (recommended)", supportedEffortLevels: levels },
-    { value: "opus", displayName: "Opus 5.5", supportedEffortLevels: levels },
+    {
+      value: "opus",
+      displayName: "Opus 5.5",
+      supportedEffortLevels: levels,
+      supportsAutoMode: true,
+    },
     { value: "haiku", resolvedModel: "claude-haiku-5-5", displayName: "Haiku" },
     {
       value: "claude-opus-4-6",
@@ -172,6 +185,7 @@ async function useTool(
   toolCount += 1;
   const call = {
     ...setup,
+    permission_mode: mode,
     tool_name: name,
     tool_input: input,
     tool_use_id: `tool-${process.pid}-${toolCount}`,
@@ -182,11 +196,18 @@ async function useTool(
   if (before?.permissionDecision === "deny") {
     return { ok: false, text: before.permissionDecisionReason };
   }
-  if (before?.permissionDecision !== "allow") {
+  // Without a terminal nobody is asked, not even by `PermissionRequest`.
+  if (before?.permissionDecision === "ask") {
+    return { ok: false, text: before.permissionDecisionReason };
+  }
+  if (before?.permissionDecision !== "allow" && mode !== "auto") {
     const asked = (await runHook("PermissionRequest", call))?.hookSpecificOutput?.decision;
     if (asked?.behavior !== "allow") {
       return { ok: false, text: asked?.message ?? "Permission was not granted" };
     }
+    // Where auto mode is not available, the answer counts and the mode stays.
+    const next = asked.updatedPermissions.find(({ type }) => type === "setMode")?.mode;
+    if (next && !process.env.FAKE_NO_AUTO) mode = next;
   }
   const result = await execute(before?.updatedInput ?? input);
   await runHook(result.ok ? "PostToolUse" : "PostToolUseFailure", call);
@@ -306,6 +327,21 @@ const SCENARIOS: Record<string, (prompt: string) => Promise<string>> = {
       });
     }
     return say(results.join(" | "));
+  },
+
+  /** The same around the approval: a command before it, one after it, and an edit outside the scope. */
+  auto: async () => {
+    const early = await bash("echo early > early.txt");
+    const plan = await propose([{ ref: "one", scope: ["docs/**"] }, { ref: "two" }]);
+    const tooSoon = await trama("step_start", { step_id: "ghost" });
+    const results = [early.text, String(tooSoon.ok)];
+    for (const step of plan.steps) {
+      await doStep(step, async () => {
+        results.push((await bash(`echo ${step.title} > ${step.title}.txt`)).text);
+        results.push((await write("outside.txt", `${step.title}\n`)).text);
+      });
+    }
+    return say(results.map((result) => result.trim()).join(" | "));
   },
 
   /** Skips the plan and changes a file through a tool that Trama does not see. */

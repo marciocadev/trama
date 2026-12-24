@@ -3,7 +3,7 @@ import { createContext, use } from "react";
 import { foldersOf } from "../features/code/tree.ts";
 import { firstChangedLine } from "../features/detail/diff.ts";
 import { approvalOf, notesOf, stepsToReview, toggleStep } from "../features/plan/review.ts";
-import { levelOn } from "../features/prompt/models.ts";
+import { hasAuto, levelOn } from "../features/prompt/models.ts";
 import type { Backend } from "../lib/backend.ts";
 import type { Editor } from "../lib/editors.ts";
 import {
@@ -130,6 +130,7 @@ export class Controller {
 
   readonly setModel = (model: string | null): void => this.#save({ model });
   readonly setEffort = (effort: Effort | null): void => this.#save({ effort });
+  readonly setAuto = (auto: boolean): void => this.#save({ auto });
 
   readonly showTheme = (themeOpen: boolean): void => this.store.update({ themeOpen });
 
@@ -329,9 +330,14 @@ export class Controller {
     });
 
   /** The chosen model, at a level that it has. */
-  #setup(project: Project): { model: string | null; effort: Effort | null } {
-    const { model, effort } = this.store.get().settings;
-    return { model, effort: levelOn(project.store.get().models, model, effort) };
+  #setup(project: Project): { model: string | null; effort: Effort | null; auto: boolean } {
+    const { model, effort, auto } = this.store.get().settings;
+    const { models } = project.store.get();
+    return {
+      model,
+      effort: levelOn(models, model, effort),
+      auto: auto && hasAuto(models, model),
+    };
   }
 
   readonly cancel = (): Promise<void> =>

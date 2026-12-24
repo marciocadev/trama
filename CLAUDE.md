@@ -35,7 +35,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - `pnpm bump <version>`: the same version in every manifest. Then commit and tag it.
 - `pnpm --filter desktop dev`: the page in a browser, with demonstration data.
 - `pnpm --filter desktop tauri dev`: the real app. `tauri build` makes the installers of this system.
-- `pnpm simulate [plan] [partial] [notes] [question] [effort] [guard] [allow] [deny] [failing] [cancel]`: real integration. Spends the user's Claude usage.
+- `pnpm simulate [plan] [partial] [notes] [question] [effort] [auto] [guard] [allow] [deny] [failing] [cancel]`: real integration. Spends the user's Claude usage.
 - `claude plugin validate --strict ./plugin` and `claude plugin validate --strict .`
 
 ## Rules

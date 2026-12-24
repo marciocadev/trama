@@ -279,6 +279,49 @@ describe.concurrent("a prompt", () => {
     ]);
   });
 
+  test.for([true, false])(
+    "in auto mode asks only before the plan and outside the scope (available: %s)",
+    async (available, { open, expect }) => {
+      const { root, app } = await open(available ? {} : { FAKE_NO_AUTO: "1" });
+      const { promptId } = await app.request("prompt.submit", { text: "[auto]", auto: true });
+      const asked: string[] = [];
+      const answered = new Set<string>();
+      for (;;) {
+        const prompt = await app.until(
+          promptId,
+          (next) =>
+            ended(next) || pending(next) || next.permissions.some(({ id }) => !answered.has(id)),
+        );
+        if (ended(prompt)) break;
+        const [request] = prompt.permissions;
+        if (request) {
+          answered.add(request.id);
+          asked.push(basename(String(request.input.command ?? request.input.file_path)));
+          await app.request("permission.decide", { requestId: request.id, allow: true });
+        } else {
+          await approve(app, prompt);
+          await app.until(promptId, (next) => !pending(next));
+        }
+      }
+      const done = await app.until(promptId, ended);
+      expect(done).toMatchObject({ status: "done", auto: available, chosen: { auto: true } });
+      // The scope of the second step is the whole project.
+      expect(asked).toEqual(
+        available
+          ? ["echo early > early.txt", "outside.txt"]
+          : ["echo early > early.txt", "echo one > one.txt", "outside.txt", "echo two > two.txt"],
+      );
+      expect(readFileSync(join(root, "outside.txt"), "utf8")).toBe("two\n");
+      expect(done.changes).toMatchObject([
+        { file: "early.txt", stepId: null },
+        { file: "one.txt", outOfScope: true },
+        { file: "outside.txt", outOfScope: true },
+        { file: "two.txt" },
+        { file: "outside.txt" },
+      ]);
+    },
+  );
+
   test("cannot edit without a plan, and what slips through is shown outside it", async ({
     open,
   }) => {
@@ -312,19 +355,23 @@ describe.concurrent("a prompt", () => {
       resume: sessionId,
       model: "sonnet",
       effort: "max",
+      auto: true,
     });
     const next = await app.until(second.promptId, ended);
     expect(next).toMatchObject({
       number: 2,
       sessionId,
       answer: "resumed sonnet max",
-      chosen: { model: "sonnet", effort: "max" },
+      chosen: { model: "sonnet", effort: "max", auto: true },
       ran: [{ model: "claude-sonnet-5-5", effort: "max" }],
     });
     const { prompts } = await app.request("prompt.list", {});
     expect(prompts.map(({ chosen, ran }) => [chosen, ran])).toEqual([
       [next.chosen, next.ran],
-      [{ model: null, effort: null }, [{ model: "claude-opus-5-5", effort: "medium" }]],
+      [
+        { model: null, effort: null, auto: false },
+        [{ model: "claude-opus-5-5", effort: "medium" }],
+      ],
     ]);
   });
 
@@ -742,15 +789,16 @@ describe.concurrent("project", () => {
     const efforts = ["low", "medium", "high", "xhigh", "max"];
     expect(await start(root).request("models.list", {})).toEqual({
       models: [
-        { value: "opus", name: "Opus 5.5", efforts, earlier: false },
-        { value: "haiku", name: "Haiku 5.5", efforts: [], earlier: false },
+        { value: "opus", name: "Opus 5.5", efforts, auto: true, earlier: false },
+        { value: "haiku", name: "Haiku 5.5", efforts: [], auto: false, earlier: false },
         {
           value: "claude-opus-4-6",
           name: "Opus 4.6",
           efforts: ["low", "medium", "high", "max"],
+          auto: false,
           earlier: true,
         },
-        { value: "gateway/opus@1", name: "Our Opus 1", efforts: [], earlier: false },
+        { value: "gateway/opus@1", name: "Our Opus 1", efforts: [], auto: false, earlier: false },
       ],
     });
     const silent = start(root, { FAKE_NO_MODELS: "1" });

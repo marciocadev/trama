@@ -25,6 +25,8 @@ const Stored = z.object({
   drafts: z.record(z.string(), z.string()).default({}),
   model: z.string().nullable().default(null),
   effort: Effort.nullable().catch(null).default(null),
+  /** Whether Claude Code decides on commands. Only a clear yes turns it on. */
+  auto: z.boolean().catch(false).default(false),
   historyOpen: z.boolean().default(false),
   /** Where the user left the nodes, by graph. A graph they never touched is not here. */
   layouts: z

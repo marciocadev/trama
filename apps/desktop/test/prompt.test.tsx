@@ -110,7 +110,7 @@ describe("prompt box", () => {
     expect(new Controller(backend, storage).draft()).toBe("For the api");
   });
 
-  const setup = () => screen.getByRole("button", { name: /^Model and effort: / });
+  const setup = () => screen.getByRole("button", { name: /^Model, effort and commands: / });
   const choice = (name: RegExp) => screen.getByRole("menuitemradio", { name });
   const sent = (send: { mock: { calls: unknown[][] } }) =>
     send.mock.calls.map(([, request]) => request);
@@ -210,13 +210,56 @@ describe("prompt box", () => {
     );
   });
 
+  test("the user may leave commands to Claude Code, and the choice stays", async () => {
+    const { user, box, backend, storage } = await open();
+    const send = vi.spyOn(backend, "send");
+    await user.click(setup());
+    expect(choice(/^Ask me/).ariaChecked).toBe("true");
+    expect(choice(/^Auto/).textContent).toContain("The plan and edits outside it still ask you.");
+    await user.click(choice(/^Auto/));
+    expect(setup().textContent).toBe("Default model and effort · Auto");
+    expect(new Controller(backend, storage).store.get().settings.auto).toBe(true);
+    await user.type(box(), "Hi{Enter}");
+    await waitFor(() =>
+      expect(sent(send)).toContainEqual({
+        id: expect.any(Number),
+        op: "prompt.submit",
+        text: "Hi",
+        auto: true,
+      }),
+    );
+  });
+
+  test("a model without auto mode asks, and says so", async () => {
+    const { user, box, backend } = await open();
+    const send = vi.spyOn(backend, "send");
+    await user.click(setup());
+    await user.click(choice(/^Auto/));
+    await user.click(setup());
+    await user.click(choice(/^Haiku 4\.5/));
+    expect(setup().textContent).toBe("Haiku 4.5");
+    await user.click(setup());
+    const auto = choice(/^Auto/);
+    expect([auto.textContent, auto.matches(":disabled"), auto.ariaChecked]).toEqual([
+      "AutoNot in Haiku 4.5.",
+      true,
+      "false",
+    ]);
+    expect(choice(/^Ask me/).ariaChecked).toBe("true");
+    await user.keyboard("{Escape}");
+    await user.type(box(), "Hi{Enter}");
+    await waitFor(() => expect(sent(send)).toContainEqual(expect.objectContaining({ text: "Hi" })));
+    expect(sent(send)).not.toContainEqual(expect.objectContaining({ auto: true }));
+  });
+
   test("the keyboard goes through the columns of the menu", async () => {
     const { user } = await open();
     act(() => setup().focus());
     await user.keyboard("{ArrowDown}");
-    const columns = screen.getAllByRole("group").slice(-3);
+    const columns = screen.getAllByRole("group").slice(-4);
     expect(columns.map((group) => group.getAttribute("aria-label"))).toEqual([
       "Model",
+      "Commands",
       "Earlier versions",
       "Effort",
     ]);
@@ -233,6 +276,27 @@ describe("prompt box", () => {
     await user.keyboard("{End}{ArrowUp}{Enter}");
     expect(setup().textContent).toBe("Default model · Extra high");
     expect(document.activeElement).toBe(setup());
+  });
+
+  test("the keyboard reaches the commands below the models, and leaves them sideways", async () => {
+    const { user } = await open();
+    act(() => setup().focus());
+    await user.keyboard("{ArrowDown}{ArrowRight}{ArrowLeft}");
+    for (const name of [
+      /^Opus 5\.6/,
+      /^Sonnet 5\.6/,
+      /^Fable 5\.2/,
+      /^Haiku 5\.5/,
+      /^Ask me/,
+      /^Auto/,
+    ]) {
+      await user.keyboard("{ArrowDown}");
+      expect(document.activeElement).toBe(choice(name));
+    }
+    await user.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(choice(/^Opus 5\.5/));
+    await user.keyboard("{ArrowUp}{Enter}");
+    expect(setup().textContent).toBe("Default model and effort · Auto");
   });
 });
 

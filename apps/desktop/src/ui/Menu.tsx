@@ -16,6 +16,8 @@ export type MenuItem = {
   label: ReactNode;
   /** Shown at the end of the line, such as a shortcut. */
   hint?: string;
+  /** Shown below the label, over as many lines as it needs. */
+  detail?: string;
   icon?: ReactNode;
   /** Makes the item a choice. Leave it out for an action. */
   checked?: boolean;
@@ -24,6 +26,8 @@ export type MenuItem = {
   separated?: boolean;
   /** Items in a row with the same one are a column, with it as the heading. */
   group?: string;
+  /** Keeps the group in the column of the one before. */
+  below?: boolean;
   onSelect: () => void;
 };
 
@@ -41,7 +45,7 @@ type Props = {
 const GAP = 6;
 const MARGIN = 8;
 const COLUMN =
-  "min-w-[140px] overflow-y-auto not-first:ml-1 not-first:border-l not-first:border-line-soft not-first:pl-1";
+  "overflow-y-auto not-first:ml-1 not-first:border-l not-first:border-line-soft not-first:pl-1";
 
 export function Menu({
   label,
@@ -114,7 +118,7 @@ function MenuList({
   onClose: (restoreFocus: boolean) => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
-  const groups = inGroups(items);
+  const columns = inColumns(items);
   const close = useRef(onClose);
   close.current = onClose;
 
@@ -191,13 +195,22 @@ function MenuList({
         item.onSelect();
       }}
       className={classes(
-        "flex h-8 w-full items-center gap-2 rounded-control px-2 text-left text-ink-2 focus:bg-fill-hover focus:text-ink focus:outline-none disabled:text-ink-3/60",
+        "flex min-h-8 w-full items-center gap-2 rounded-control px-2 text-left text-ink-2 focus:bg-fill-hover focus:text-ink focus:outline-none disabled:text-ink-3/60",
+        item.detail && "items-start py-1.5 [&>svg]:mt-0.5",
         item.separated &&
           "relative mt-[9px] before:absolute before:inset-x-1 before:-top-[5px] before:h-px before:bg-line-soft",
       )}
     >
       {item.icon}
-      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+      <span className="min-w-0 flex-1 truncate">
+        {item.label}
+        {item.detail && (
+          // As wide as the column, and never the reason for its width.
+          <span className="mt-0.5 block w-0 min-w-full text-small whitespace-normal text-ink-3">
+            {item.detail}
+          </span>
+        )}
+      </span>
       {item.hint && <span className="shrink-0 pl-3 text-small text-ink-3">{item.hint}</span>}
       {item.checked && <Check size={14} aria-hidden="true" />}
     </button>
@@ -214,19 +227,35 @@ function MenuList({
       className={classes(
         "fixed z-50 min-w-[180px] rounded-tab border border-line bg-raised p-1 shadow-float",
         // Each column scrolls alone, so that the others stay in sight.
-        groups.length > 1 ? "flex" : "max-w-[360px] overflow-y-auto",
+        columns.length > 1 ? "flex" : "max-w-[360px] overflow-y-auto",
       )}
     >
-      {groups.map(({ group, items }) =>
-        group === undefined ? (
-          items.map(drawItem)
+      {columns.map((groups) =>
+        groups[0]?.name === undefined ? (
+          groups.flatMap(({ items }) => items.map(drawItem))
         ) : (
-          // biome-ignore lint/a11y/useSemanticElements: a fieldset is for a form
-          <div key={group} role="group" aria-label={group} className={COLUMN}>
-            <p aria-hidden="true" className="px-2 pt-1.5 pb-1 text-small font-semibold text-ink-3">
-              {group}
-            </p>
-            {items.map(drawItem)}
+          <div
+            key={groups[0].name}
+            data-column
+            className={classes(
+              COLUMN,
+              groups.some(({ items }) => items.some(({ detail }) => detail))
+                ? "min-w-[232px]"
+                : "min-w-[140px]",
+            )}
+          >
+            {groups.map(({ name, items }) => (
+              // biome-ignore lint/a11y/useSemanticElements: a fieldset is for a form
+              <div key={name} role="group" aria-label={name} className="not-first:mt-1">
+                <p
+                  aria-hidden="true"
+                  className="px-2 pt-1.5 pb-1 text-small font-semibold text-ink-3"
+                >
+                  {name}
+                </p>
+                {items.map(drawItem)}
+              </div>
+            ))}
           </div>
         ),
       )}
@@ -237,7 +266,7 @@ function MenuList({
 /** Where the keys that go sideways lead: to the choice in the column beside. */
 function nextColumn({ key, currentTarget }: KeyboardEvent<HTMLDivElement>): HTMLElement | null {
   if (key !== "ArrowLeft" && key !== "ArrowRight") return null;
-  const column = currentTarget.querySelector("[role=group]:focus-within");
+  const column = currentTarget.querySelector("[data-column]:focus-within");
   const beside = key === "ArrowLeft" ? column?.previousElementSibling : column?.nextElementSibling;
   return beside instanceof HTMLElement ? choiceIn(beside) : null;
 }
@@ -248,12 +277,16 @@ function choiceIn(element: HTMLElement): HTMLElement | null {
   return enabled.find((item) => item.ariaChecked === "true") ?? enabled[0] ?? null;
 }
 
-function inGroups(items: readonly MenuItem[]): { group: string | undefined; items: MenuItem[] }[] {
-  const groups: { group: string | undefined; items: MenuItem[] }[] = [];
+type Group = { name: string | undefined; items: MenuItem[] };
+
+function inColumns(items: readonly MenuItem[]): Group[][] {
+  const columns: Group[][] = [];
   for (const item of items) {
-    const last = groups.at(-1);
-    if (last && last.group === item.group) last.items.push(item);
-    else groups.push({ group: item.group, items: [item] });
+    const column = columns.at(-1);
+    const last = column?.at(-1);
+    if (last && last.name === item.group) last.items.push(item);
+    else if (column && item.below) column.push({ name: item.group, items: [item] });
+    else columns.push([{ name: item.group, items: [item] }]);
   }
-  return groups;
+  return columns;
 }

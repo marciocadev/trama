@@ -41,6 +41,7 @@ const inReview = (list: StepView[]): PromptGraph => ({
   createdAt: 0,
   chosen: null,
   ran: [],
+  auto: null,
   sessionId: "",
   resumable: true,
   imported: false,

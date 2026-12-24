@@ -1,4 +1,4 @@
-import { modelName } from "@trama/core/protocol";
+import { type Model, modelName } from "@trama/core/protocol";
 import { AtSign, ChevronDown, CornerDownLeft, Folder, PencilLine } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useApp, useController, useProject } from "../../app/controller.ts";
@@ -13,6 +13,7 @@ import {
   choiceLabel,
   EFFORTS,
   effortName,
+  hasAuto,
   lastDefaults,
   levelOn,
   modelsToChoose,
@@ -185,20 +186,27 @@ function ProjectMenu() {
   );
 }
 
-/** The model and the effort level of the next prompt, or reply. */
+/** The model, the effort level and who decides on commands, for the next prompt or reply. */
 function SetupMenu() {
   const controller = useController();
-  const { model, effort } = useApp().settings;
+  const { model, effort, auto } = useApp().settings;
   const { prompts, models: offered } = useProject();
   const models = modelsToChoose(offered, model);
   const chosen = models.find(({ value }) => value === model);
   const level = levelOn(models, model, effort);
   const last = lastDefaults(prompts, model);
-  const label = choiceLabel(models, model, effort);
+  const label = choiceLabel(models, { model, effort, auto });
+  const canAuto = hasAuto(models, model);
+  const choose = ({ value, name }: Model) => ({
+    key: value,
+    label: name,
+    checked: value === model,
+    onSelect: () => controller.setModel(value),
+  });
   return (
     <Menu
-      label={`Model and effort: ${label}`}
-      title="Model and effort"
+      label={`Model, effort and commands: ${label}`}
+      title="Model, effort and commands"
       align="end"
       className={classes(MENU_PILL, "shrink-0")}
       items={[
@@ -210,13 +218,33 @@ function SetupMenu() {
           ...(last.model ? { hint: `last: ${modelName(last.model)}` } : {}),
           onSelect: () => controller.setModel(null),
         },
-        ...models.map(({ value, name, earlier }) => ({
-          key: value,
-          label: name,
-          group: earlier ? "Earlier versions" : "Model",
-          checked: value === model,
-          onSelect: () => controller.setModel(value),
-        })),
+        ...models
+          .filter(({ earlier }) => !earlier)
+          .map((offer) => ({ ...choose(offer), group: "Model" })),
+        {
+          key: "ask",
+          label: "Ask me",
+          detail: "You answer each one in Trama.",
+          group: "Commands",
+          below: true,
+          checked: !(auto && canAuto),
+          onSelect: () => controller.setAuto(false),
+        },
+        {
+          key: "auto",
+          label: "Auto",
+          detail:
+            chosen && !canAuto
+              ? `Not in ${chosen.name}.`
+              : "Claude Code decides, once you approve a step. The plan and edits outside it still ask you.",
+          group: "Commands",
+          checked: auto && canAuto,
+          disabled: !canAuto,
+          onSelect: () => controller.setAuto(true),
+        },
+        ...models
+          .filter(({ earlier }) => earlier)
+          .map((offer) => ({ ...choose(offer), group: "Earlier versions" })),
         ...EFFORTS.map(({ value, label, hint }) => {
           const missing = value !== null && chosen && !chosen.efforts.includes(value);
           const before = value === null && last.effort && `last: ${effortName(last.effort)}`;

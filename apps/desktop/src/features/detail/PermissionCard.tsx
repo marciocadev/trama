@@ -8,19 +8,44 @@ import { SKIPPED } from "./DiffView.tsx";
 import { revealHidden } from "./diff.ts";
 
 /** What Claude wants to do and may not do alone. One request at a time, oldest first. */
-export function PermissionCard({ prompt: { permissions } }: { prompt: PromptGraph }) {
+export function PermissionCard({ prompt }: { prompt: PromptGraph }) {
+  const { permissions } = prompt;
   const [request] = permissions;
   return (
     <>
       <p role="status" className="sr-only">
         {request && "Claude is waiting for your permission"}
       </p>
-      {request && <Request key={request.id} request={request} others={permissions.length - 1} />}
+      {request && (
+        <Request
+          key={request.id}
+          request={request}
+          others={permissions.length - 1}
+          note={whyInAuto(prompt)}
+        />
+      )}
     </>
   );
 }
 
-function Request({ request, others }: { request: PermissionView; others: number }) {
+/** Why a command asks, although the user left commands to Claude Code. */
+function whyInAuto({ chosen, auto }: PromptGraph): string | null {
+  if (!chosen?.auto) return null;
+  if (auto === null) return "Auto starts with the first step that you approve.";
+  return auto
+    ? "Claude Code did not approve this one by itself."
+    : "Auto mode is not available for this prompt, so Trama asks.";
+}
+
+function Request({
+  request,
+  others,
+  note,
+}: {
+  request: PermissionView;
+  others: number;
+  note: string | null;
+}) {
   const controller = useController();
   const [answered, setAnswered] = useState(false);
   const { toolName, input, edit } = request;
@@ -55,6 +80,7 @@ function Request({ request, others }: { request: PermissionView; others: number 
               Claude says: {revealHidden(input.description)}
             </p>
           )}
+          {!edit && note && <p className="mt-0.5 text-small text-ink-3">{note}</p>}
           {edit && (
             <p className="mt-0.5 font-mono text-small break-all text-ink-2 select-text">
               {revealHidden(edit.file)}

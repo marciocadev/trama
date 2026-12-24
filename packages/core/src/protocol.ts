@@ -35,6 +35,7 @@ export const Request = z.discriminatedUnion("op", [
     text: z.string().refine((text) => text.trim() !== "", "The prompt is empty"),
     model: ModelValue.optional(),
     effort: Effort.optional(),
+    auto: z.boolean().optional(),
     resume: z.uuid().optional(),
   }),
   z.object({ id, op: z.literal("prompt.cancel"), promptId: z.string() }),
@@ -95,6 +96,8 @@ export const Model = z.object({
   name: z.string(),
   /** The levels that it accepts, from the lowest. Haiku 4.5 has none. */
   efforts: z.array(Effort),
+  /** Whether it has the auto mode of Claude Code. */
+  auto: z.boolean(),
   /** Whether a newer version of it is in the list too. */
   earlier: z.boolean(),
 });
@@ -108,6 +111,12 @@ export const Setup = z.object({
 });
 export type Setup = z.infer<typeof Setup>;
 
+export const Chosen = Setup.extend({
+  /** Whether Claude Code may decide on commands, once an approved step starts. */
+  auto: z.boolean().default(false),
+});
+export type Chosen = z.infer<typeof Chosen>;
+
 export const PromptSummary = z.object({
   id: z.string(),
   number: z.number(),
@@ -119,12 +128,17 @@ export const PromptSummary = z.object({
    * What the user chose in the app, where a null leaves it to Claude Code. The whole is null when
    * that is not known: in the terminal, and in prompts of version 0.4.0.
    */
-  chosen: Setup.nullable(),
+  chosen: Chosen.nullable(),
   /**
    * What ran, from the first tool or the answer on. More than one when it changed on the way. A null
    * `effort` is a model without levels, and a null `model` an earlier Claude Code.
    */
   ran: z.array(Setup),
+  /**
+   * Whether auto mode was on while Claude worked on a step. False when it was chosen and Claude Code
+   * did not allow it, and null when it was not chosen or no step has started.
+   */
+  auto: z.boolean().nullable(),
 });
 export type PromptSummary = z.infer<typeof PromptSummary>;
 
