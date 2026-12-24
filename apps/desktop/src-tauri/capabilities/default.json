@@ -4,6 +4,7 @@
   "description": "What the page may ask of the window. Everything else goes through the commands in lib.rs.",
   "windows": ["main"],
   "permissions": [
+    "core:app:allow-version",
     "core:window:allow-minimize",
     "core:window:allow-is-maximized",
     "core:window:allow-toggle-maximize",

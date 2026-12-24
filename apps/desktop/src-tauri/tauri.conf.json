@@ -29,6 +29,13 @@
       "csp": "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZDNUMzOTEzMjZBOEU4RTAKUldUZzZLZ21FemxjL0FFOUZQVEo0cUgwdTNnRTk2bk4wRGZpanBZOHhZNWtHTmE3dG12b1c2RksK",
+      "endpoints": ["https://github.com/marciocadev/trama/releases/latest/download/latest.json"],
+      "requireSignedVersion": true
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",

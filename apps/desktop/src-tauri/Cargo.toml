@@ -18,6 +18,8 @@ serde_json = "1"
 tauri = { version = "2.13", features = [] }
 tauri-plugin-dialog = "2.9"
 tauri-plugin-notification = "2.8"
+# Without `zip`, which only reads the packages of Tauri 1. `configure_client` may change in a minor version.
+tauri-plugin-updater = { version = "~2.14", default-features = false, features = ["rustls-tls", "system-proxy"] }
 thiserror = "2"
 
 [lints.rust]

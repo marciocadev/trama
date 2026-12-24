@@ -24,9 +24,8 @@ export function useShortcuts(): void {
       const action = ACTIONS[event.key.toLowerCase()];
       if (!action) return;
       event.preventDefault();
-      // A dialog that is open covers what the shortcut would change.
-      const { untrusted, closing, licensesOpen, choosingEditor, undoing } = controller.store.get();
-      const isCovered = untrusted !== null || closing || licensesOpen || choosingEditor || undoing;
+      // It covers what the shortcut would change.
+      const isCovered = document.querySelector("dialog[open]") !== null;
       if (event.repeat || isCovered) return;
       action(controller);
     };

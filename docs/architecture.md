@@ -103,11 +103,21 @@ React page  ──invoke──►  Rust  ──stdin──►  engine (one per o
 - **Closing a project** closes the stdin of its engine (`engine_stop`), after a question when that stops a prompt of the app. Opening it again waits until the old engine is gone, because two would want the same database. The letters of the title bar are the open projects, up to four, and each keeps its colour (`open` in `src/lib/settings.ts`). A closed one stays in the list of the prompt box, still trusted.
 - **After the page reloads**, Rust hands it the engine that is already running.
 - **A folder is opened only after the user says they trust it.** `claude -p` runs the hooks and MCP servers of a project without asking. The page remembers the answer, the drafts, the model, the effort level, who decides on commands and the recent and open projects in its local storage.
-- **In a normal browser**, `src/demo` takes the place of Tauri and the engine and speaks the same protocol. `?demo=` opens each situation: `empty`, `new`, `loading`, `missing`, `logged_out`, `already_open`, `stopped`, `no_node`, `running`, `permission`, `done`, `large`.
+- **In a normal browser**, `src/demo` takes the place of Tauri and the engine and speaks the same protocol. `?demo=` opens each situation: `empty`, `new`, `loading`, `missing`, `logged_out`, `already_open`, `stopped`, `no_node`, `running`, `permission`, `done`, `large`, `update`, `old_plugin`.
 - **The page freezes `Object.prototype` itself**, in `main.tsx`, after its libraries load. `freezePrototype` of Tauri does it before, and the graph library cannot start then. That only fails in the packaged app, so the page does the same everywhere. `src/lib/prototype.ts` also lets an object have its own `toString` or `constructor` by assignment, which the code editor does and a frozen prototype refuses.
 - **Notifications** go through a command of Rust, only when the window does not have the focus: when a plan or a permission waits, and when a prompt ends, also one from the terminal. A prompt that the user stopped, or that came from the history, sends none (`src/app/news.ts`). A click on one brings the window back.
 - **"Open in editor"** starts the editor that the user chose, never the default program of the system: the names of the files come from Claude, and Windows runs a `.bat` or a `.js` that is opened. `src/lib/editors.ts` has the editors and their options, taken from the documentation of each one. `src-tauri/src/editor.rs` finds the program and starts it without a shell, with the full path of the file as an argument. It refuses a `.cmd`, which `cmd.exe` would read, and a file that is outside the project after links are followed.
 - **Files of a project in WSL** open on Windows by their `\\wsl.localhost\` path, which every editor accepts. Windows cannot follow the links inside a distribution, so a file behind one counts as missing.
+
+### Updates
+
+- **Rust looks for them, downloads and installs** (`src-tauri/src/update.rs`), with the [updater of Tauri](https://v2.tauri.app/plugin/updater/). The page only says when, so it still has no network. It reads `latest.json`, which the release publishes beside the installers, and nothing of the computer goes with the question.
+- **A package counts only with a signature of the key in `tauri.conf.json`.** The signature also has the version, and Rust refuses an old package that is offered as a new one. When it refuses, the installed version stays as it is.
+- **The window comes only when the user opens it.** The download starts with **Update**. If the user closes the window meanwhile, nothing is installed until they come back.
+- **A prompt that is running stops only after a question.** Then Rust ends every engine and waits for them, as when a project is closed, and only then installs. Two engines would want the same database, and Windows does not replace a program that is running. If the installation fails, the page starts the engine again.
+- **`.deb` and `.rpm` belong to the system**, which asks for a password, so the window only has a link. The same goes for an app that did not come from one of the installers.
+- **The plugin of the terminal** is another copy, which the app does not touch. The engine reads its version with `claude plugin list --json` (`plugin.installed`), and the Prompt tab says when it is older.
+- **`scripts/update-manifest.ts`** writes `latest.json` in the job that publishes, after it checks every signature as the apps do. **`scripts/check-update.ts`** builds an old Trama, offers it three packages that it must refuse and the right one, and sees that the new version opens with the same project. The release runs it on every system.
 
 ### The code
 
@@ -223,6 +233,8 @@ The engine always runs in the same system as the project, and so do Claude and t
 A tag `v*` starts `release.yml`: the whole CI, the installers of each system, and at the end the release. When one system fails, nothing is published. Started by hand, it does the same without publishing.
 
 - **`check-package.mjs` runs what is inside the installer**, on the system that made it: the engine opens a project and creates its database, and a hook answers. It does not open the window.
+- **`check-update.ts` updates an old Trama to the new packages** on each system, before they are published. On Windows and macOS it installs the app for real, so it only runs there in the CI.
+- **The updates need the private key** of the public one in `tauri.conf.json`. Only `tauri.release.conf.json` asks for signatures, so that anybody can build Trama without it. The first job stops the release when the secret is missing.
 - **Linux packages come from Ubuntu 24.04.** They need the glibc of the system that builds them, or a later one.
 - **macOS builds have an ad-hoc signature**, because an app from the internet without any signature counts as damaged on Apple Silicon. The hardened runtime is off: Tauri turns it on for every program in the app, and Node cannot run its compiled code under it without extra entitlements. Only notarization needs it.
 - **macOS 13.5 is the oldest version**, because of Node 24.

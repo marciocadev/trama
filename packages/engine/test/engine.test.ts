@@ -946,6 +946,19 @@ describe.concurrent("project", () => {
     expect(existsSync(join(root, ".trama"))).toBe(false);
   });
 
+  test("says which plugin the terminal has", async ({ createRepository, start }) => {
+    const root = createRepository();
+    const read = (plugins: unknown) =>
+      start(root, { FAKE_PLUGINS: JSON.stringify(plugins) }).request("plugin.installed", {});
+    const plugin = { id: "trama@trama", version: "0.4.0", scope: "user", enabled: true };
+    const synced = { ...plugin, id: "trama@synced", version: "0.1.0" };
+    expect(await read([synced, plugin])).toEqual({ version: "0.4.0" });
+    // Nothing loads one that is turned off, and `claude plugin update` does not change a synced one.
+    expect(await read([synced, { ...plugin, enabled: false }])).toEqual({ version: null });
+    expect(await read([])).toEqual({ version: null });
+    expect(await read("not a list")).toEqual({ version: null });
+  });
+
   test("refuses messages that are not in the protocol", async ({ open }) => {
     const { app } = await open();
     app.send("not json");

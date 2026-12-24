@@ -17,6 +17,8 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - `scripts/prepare-sidecar.mjs`: downloads the Node that the app ships, `trama-node`.
 - `scripts/licenses.ts`: collects the licenses of what is shipped, and stops when a library has none.
 - `scripts/check-package.mjs`: unpacks the installer of this system and runs what is inside.
+- `scripts/update-manifest.ts`: checks the signatures of a release and writes its `latest.json`.
+- `scripts/check-update.ts`: lets an old app update itself to the packages just built.
 - `.github/workflows`: `ci.yml` checks the three systems. `release.yml` publishes the installers of a `v*` tag.
 - `apps/desktop`: the window. `src` is React, `src-tauri` is Rust.
   - `src/app/controller.ts` has every action of the user; components call it and follow its store.
@@ -24,6 +26,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
   - `src/features/usage` shows the time, the tokens and the estimated cost of a prompt and of the project.
   - `src/features/code` shows the files, their code and which step wrote each line. Only its `monaco.ts` knows Monaco, and loads with the tab or with a diff.
   - `src-tauri/src/wsl.rs` starts the engine inside WSL, and `login.sh` finds the user's `PATH`.
+  - `src/app/updates.ts` follows a new version of the app, `src/features/update` shows it, and `src-tauri/src/update.rs` downloads and installs it.
   - `src/lib/editors.ts` knows how each editor opens a file, and `src-tauri/src/editor.rs` starts it.
   - `src/lib/theme.ts` turns the theme of the user into tokens, and `src/features/theme` edits it.
   - `src/demo` replaces Tauri and the engine in a normal browser. `?demo=` opens each situation.

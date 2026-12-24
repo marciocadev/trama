@@ -3,6 +3,7 @@
 
 mod editor;
 mod engine;
+mod update;
 mod wsl;
 
 use engine::{Engines, Error, Output};
@@ -11,6 +12,7 @@ use std::{fs, path::PathBuf, thread, time::Duration};
 use tauri::{AppHandle, Manager, State, ipc::Channel, path::BaseDirectory, webview::PageLoadEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
+use update::{Found, NewVersion};
 
 /// Asks the user for a folder. `None` when they cancel.
 #[tauri::command(async)]
@@ -96,6 +98,34 @@ fn notify(app: AppHandle, title: String, body: String) -> Result<(), Error> {
     Ok(())
 }
 
+/// Asks GitHub for a newer version of the app.
+#[tauri::command]
+async fn update_find(app: AppHandle, found: State<'_, Found>) -> Result<Option<NewVersion>, Error> {
+    update::find(&app, &found).await
+}
+
+/// Downloads what `update_find` found, and refuses it when Trama did not sign it.
+#[tauri::command]
+async fn update_download(found: State<'_, Found>, progress: Channel<u64>) -> Result<(), Error> {
+    update::download(&found, &progress).await
+}
+
+/// Ends every engine, installs what was downloaded and opens it. Answers only when that fails.
+#[tauri::command(async)]
+fn update_install(
+    app: AppHandle,
+    engines: State<'_, Engines>,
+    found: State<'_, Found>,
+) -> Result<(), Error> {
+    update::install(&app, &engines, &found)
+}
+
+/// Shows the page of the latest release, for whoever has to install it by hand.
+#[tauri::command(async)]
+fn update_page() -> Result<(), Error> {
+    update::open_page()
+}
+
 /// # Panics
 ///
 /// When the window cannot be created, for example without a display.
@@ -103,6 +133,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             // A click on a notification brings the window back.
             let handle = app.handle().clone();
@@ -129,6 +160,7 @@ pub fn run() {
             });
         })
         .manage(Engines::default())
+        .manage(Found::default())
         .invoke_handler(tauri::generate_handler![
             pick_folder,
             engine_start,
@@ -138,7 +170,11 @@ pub fn run() {
             file_check,
             file_open,
             licenses,
-            notify
+            notify,
+            update_find,
+            update_download,
+            update_install,
+            update_page
         ])
         .run(tauri::generate_context!())
         .expect("could not start Trama");

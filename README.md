@@ -37,6 +37,19 @@ You also need:
 
 Then open the folder of a project and write a prompt. The app brings the plugin too, so there is nothing else to install.
 
+### Updates
+
+When there is a new version, the title bar shows **Update**. It opens a window with what changed and the button that installs it. Trama closes, opens again with the same projects, and asks first if that stops a prompt. You can also look for one in the "…" menu, under **Check for updates…**.
+
+- Version 0.5.0 and earlier do not know how to update. Install the next one by hand, as you did the first time.
+- After a `.deb` or a `.rpm`, the window has a link to the download page, because those belong to the system.
+- An `.AppImage` is replaced where it is and keeps its file name, also when the name has the old version in it.
+- Trama only installs what was signed with the key of this project.
+
+To know this, Trama asks GitHub once a day while it is open, and when it starts. GitHub sees the address of your computer on the internet, as with any download. Nothing about you, your projects or your prompts goes with it. To turn this off, open **Check for updates…** and uncheck "Look for a new version once a day".
+
+The app does not update the plugin in your terminal. It tells you when that one is older.
+
 ## Use the plugin in Claude Code together with the app
 
 With the plugin, prompts that you write in Claude Code itself also go to the graph: you write in the terminal and approve in the app. If you only write prompts in the app, skip this part.
@@ -102,7 +115,9 @@ pnpm --filter desktop dev         # its page in a browser, with made-up data
 
 To try the plugin in the terminal, open any project with `claude --plugin-dir <path to this repository>/plugin` and type `/trama:on`. Open the same project in the app to approve its plans.
 
-To publish a version, run `pnpm bump 0.2.0`, commit, and push the tag `v0.2.0`. GitHub Actions then checks everything, builds the installers of the three systems and publishes the release.
+To publish a version, run `pnpm bump 0.2.0`, commit, and push the tag `v0.2.0`. GitHub Actions then checks everything, builds the installers of the three systems, updates an old Trama to each of them and publishes the release.
+
+The updates are signed. The public key is in `apps/desktop/src-tauri/tauri.conf.json`, and the release stops without the private one, in the secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` of the repository. To make a pair, run `pnpm --filter desktop tauri signer generate -w <file outside the repository>`. Keep a copy of the private key and of its password in a safe place: the apps that are installed accept no other key, so without them everybody has to install the next version by hand.
 
 See [docs/architecture.md](docs/architecture.md) for how the parts fit together and what was measured, and [docs/protocol.md](docs/protocol.md) for the messages between the app and the engine. The specification is in [TRAMA.md](TRAMA.md), in Portuguese.
 

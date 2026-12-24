@@ -2,7 +2,9 @@ import { CircleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { useApp, useController, useProject } from "../../app/controller.ts";
 import { distroOf, type Problem } from "../../app/project.ts";
+import { isOlder } from "../../app/updates.ts";
 import type { Platform } from "../../lib/backend.ts";
+import { useStore } from "../../lib/store.ts";
 import { Pill } from "../../ui/Button.tsx";
 import { Command } from "../../ui/Command.tsx";
 
@@ -54,7 +56,31 @@ export function ProjectNotice({ otherwise }: { otherwise: ReactNode }) {
       </Notice>
     );
   }
-  return view?.enabled === false ? <FirstPrompt name={project.name} /> : otherwise;
+  if (view?.enabled === false) return <FirstPrompt name={project.name} />;
+  return <PluginNote otherwise={otherwise} />;
+}
+
+/** The app does not update the plugin of the terminal, and an old one may not open the project. */
+function PluginNote({ otherwise }: { otherwise: ReactNode }) {
+  const { updates, hidePluginNote } = useController();
+  const hidden = useApp(({ settings }) => settings.pluginNoteHidden);
+  const { terminalPlugin } = useProject();
+  const installed = useStore(updates.store, (state) => state.installed);
+  const isOld = terminalPlugin !== null && installed !== null && isOlder(terminalPlugin, installed);
+  if (!isOld || hidden === installed) return otherwise;
+  return (
+    <section className="mt-5 flex w-[600px] max-w-full items-start gap-3">
+      <div className="grid min-w-0 flex-1 gap-2 text-ink-2">
+        <h2 className="font-semibold text-ink">The plugin in your terminal is older than Trama</h2>
+        <p>
+          It is version {terminalPlugin}, and the app is {installed}. To go on writing prompts in
+          Claude Code itself, update it there:
+        </p>
+        <Command text="claude plugin update trama@trama" />
+      </div>
+      <Pill onClick={hidePluginNote}>Hide</Pill>
+    </section>
+  );
 }
 
 export function OfflineNotice({ problem }: { problem: Problem | null }) {

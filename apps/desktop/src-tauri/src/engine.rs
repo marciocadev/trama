@@ -10,6 +10,7 @@ use std::{
     process::{ChildStdin, Command, ExitStatus, Stdio},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
+    time::{Duration, Instant},
 };
 
 use serde::{Serialize, Serializer, ser::SerializeStruct};
@@ -19,7 +20,7 @@ use tauri::{AppHandle, Manager, ipc::Channel, path::BaseDirectory};
 use crate::wsl::WslFolder;
 
 /// The operations of docs/protocol.md. A test in `apps/desktop/test` compares both lists.
-const OPERATIONS: [&str; 18] = [
+const OPERATIONS: [&str; 19] = [
     "project.open",
     "project.enable",
     "prompt.submit",
@@ -34,6 +35,7 @@ const OPERATIONS: [&str; 18] = [
     "undo.preview",
     "undo.apply",
     "models.list",
+    "plugin.installed",
     "usage.total",
     "files.search",
     "files.list",
@@ -43,6 +45,7 @@ const OPERATIONS: [&str; 18] = [
 const NODE_MISSING: i32 = 41;
 const NODE_OUTDATED: i32 = 42;
 const STDERR_KEPT: usize = 4_000;
+const ENDS_WITHIN: Duration = Duration::from_secs(20);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -64,6 +67,16 @@ pub enum Error {
     EditorMissing,
     #[error("The editor stopped with an error ({0}).")]
     EditorFailed(ExitStatus),
+    #[error("GitHub did not answer as expected. Check the connection and try again.")]
+    UpdateUnreachable,
+    #[error("The download is damaged, or is not from Trama. Nothing was installed.")]
+    UpdateRefused,
+    #[error("Trama could not install the new version: {0}")]
+    UpdateFailed(String),
+    #[error("There is no new version to install.")]
+    NoUpdate,
+    #[error("A project did not close, so nothing was installed. Close it and try again.")]
+    EnginesRunning,
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -83,6 +96,11 @@ impl Error {
             Self::FileOutside => "file_outside",
             Self::EditorMissing => "editor_missing",
             Self::EditorFailed(_) => "editor_failed",
+            Self::UpdateUnreachable => "update_unreachable",
+            Self::UpdateRefused => "update_refused",
+            Self::UpdateFailed(_) => "update_failed",
+            Self::NoUpdate => "no_update",
+            Self::EnginesRunning => "engines_running",
             Self::UnknownOperation | Self::Io(_) | Self::Tauri(_) | Self::Notification(_) => {
                 "internal"
             }
@@ -197,10 +215,25 @@ impl Engines {
             .map(|engine| engine.stdin = None)
             .is_some()
     }
+
+    /// Asks all of them to end, and says whether they did. Claude has 5 seconds to stop.
+    pub fn end(&self) -> bool {
+        for engine in lock(&self.0).values_mut() {
+            engine.stdin = None;
+        }
+        let limit = Instant::now() + ENDS_WITHIN;
+        while !lock(&self.0).is_empty() {
+            if Instant::now() > limit {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        true
+    }
 }
 
 /// A panic in another thread leaves the map usable, so its poison is ignored.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -372,6 +405,31 @@ mod tests {
             send(serde_json::json!({ "op": "project.open" })),
             "not_running"
         );
+    }
+
+    /// An update may only begin when no engine is left.
+    #[test]
+    #[cfg(unix)]
+    fn every_engine_is_gone_at_the_end() {
+        let engines = Engines::default();
+        assert!(engines.end());
+        for root in ["/a", "/b"] {
+            // Like an engine, it goes on until its stdin closes.
+            let mut child = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
+            let engine = Engine {
+                stdin: child.stdin.take(),
+                output: Arc::new(Mutex::new(Channel::new(|_| Ok(())))),
+            };
+            lock(&engines.0).insert(root.into(), engine);
+            let all = engines.0.clone();
+            thread::spawn(move || {
+                child.wait().unwrap();
+                thread::sleep(Duration::from_millis(100));
+                lock(&all).remove(root);
+            });
+        }
+        assert!(engines.end());
+        assert!(lock(&engines.0).is_empty());
     }
 
     #[test]

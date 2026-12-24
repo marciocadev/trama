@@ -11,7 +11,22 @@ permissions:
   contents: read
 
 jobs:
+  # The apps only install what this key signed. Without it, the release would leave them behind.
+  key:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Look for the key that signs the updates
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::The secret TAURI_SIGNING_PRIVATE_KEY is missing. See Development in the README."
+            exit 1
+          fi
+
   check:
+    needs: key
     uses: ./.github/workflows/ci.yml
 
   build:
@@ -47,9 +62,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+          # To run an AppImage without a screen.
+          sudo apt-get install --yes libfuse2t64 xvfb
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @trama/desktop tauri build --bundles ${{ matrix.bundles }}
+      - run: >-
+          pnpm --filter @trama/desktop tauri build --bundles ${{ matrix.bundles }}
+          --config src-tauri/tauri.release.conf.json
         env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # The `strip` inside linuxdeploy does not know the libraries of recent systems.
           NO_STRIP: "true"
       - run: node scripts/check-package.mjs
@@ -61,11 +82,25 @@ jobs:
           sleep 15
           screencapture -x window.png
           pgrep -x trama-desktop
+          pkill -x trama-desktop
       - uses: actions/upload-artifact@v7
         if: runner.os == 'macOS'
         with:
           name: window-${{ matrix.os }}
           path: window.png
+      # Both kinds of Mac call it Trama.app.tar.gz.
+      - name: Name the update of macOS as its installer
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop/src-tauri/target/release/bundle
+        run: |
+          name=$(basename dmg/Trama_*.dmg .dmg)
+          mv macos/Trama.app.tar.gz "macos/$name.app.tar.gz"
+          mv macos/Trama.app.tar.gz.sig "macos/$name.app.tar.gz.sig"
+      - name: Update an old Trama to this one
+        shell: bash
+        run: ${{ runner.os == 'Linux' && 'xvfb-run --auto-servernum' || '' }} node scripts/check-update.ts
+        env:
+          NO_STRIP: "true"
       - uses: actions/upload-artifact@v7
         with:
           name: installers-${{ matrix.os }}
@@ -77,6 +112,8 @@ jobs:
             apps/desktop/src-tauri/target/release/bundle/*/*.deb
             apps/desktop/src-tauri/target/release/bundle/*/*.rpm
             apps/desktop/src-tauri/target/release/bundle/*/*.AppImage
+            apps/desktop/src-tauri/target/release/bundle/*/*.app.tar.gz
+            apps/desktop/src-tauri/target/release/bundle/*/*.sig
 
   publish:
     # Only when every system built, so that no release is incomplete.
@@ -87,6 +124,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v8
         with:
           pattern: installers-*
@@ -96,5 +137,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          find installers -type f -print0 |
-            xargs -0 gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "Trama ${GITHUB_REF_NAME#v}"
+          gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > notes.md
+          node scripts/update-manifest.ts installers notes.md
+          find installers -type f ! -name '*.sig' -print0 |
+            xargs -0 gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file notes.md --title "Trama ${GITHUB_REF_NAME#v}"

@@ -11,7 +11,9 @@ import {
 } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { UpdateButton } from "../features/update/UpdateButton.tsx";
 import type { OpenProject } from "../lib/settings.ts";
+import { useStore } from "../lib/store.ts";
 import { classes } from "../ui/classes.ts";
 import { Menu } from "../ui/Menu.tsx";
 import { Status } from "../ui/Status.tsx";
@@ -62,6 +64,7 @@ export function TitleBar() {
         <History size={16} />
       </Menu>
       <div data-tauri-drag-region className="h-full min-w-6 flex-1" />
+      <UpdateButton />
     </header>
   );
 }
@@ -77,6 +80,7 @@ function WindowControls() {
   const project = useProject();
   const maximized = useApp((state) => state.maximized);
   const root = useApp((state) => state.project?.root);
+  const installed = useStore(controller.updates.store, (state) => state.installed);
   const shortcut = useShortcutLabel();
   const isMac = backend.platform === "macos";
   return (
@@ -132,9 +136,15 @@ function WindowControls() {
             onSelect: () => void controller.cancel(),
           },
           {
+            key: "update",
+            label: "Check for updates…",
+            hint: installed ?? "",
+            separated: true,
+            onSelect: controller.updates.show,
+          },
+          {
             key: "licenses",
             label: "Licenses…",
-            separated: true,
             onSelect: () => controller.showLicenses(true),
           },
         ]}
