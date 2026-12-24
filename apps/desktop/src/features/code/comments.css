@@ -1,0 +1,19 @@
+/* The numbers of the lines open a comment. Monaco draws them and only takes the names of classes. */
+.monaco-editor .margin-view-overlays .line-numbers {
+  cursor: pointer;
+}
+.monaco-editor .margin-view-overlays .line-numbers:hover {
+  color: var(--ink);
+}
+.monaco-editor .margin-view-overlays .line-numbers:hover,
+.monaco-editor .margin-view-overlays .line-numbers.commented {
+  background: color-mix(in srgb, var(--focus) 25%, transparent);
+}
+
+.comment-room {
+  position: absolute;
+}
+/* Monaco draws its own line around whatever has the focus inside it. */
+.monaco-editor .comment-room textarea:focus {
+  outline: none;
+}

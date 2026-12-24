@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useController, useView } from "../../app/controller.ts";
 import { useShortcutLabel } from "../../app/shortcuts.ts";
 import { Pill } from "../../ui/Button.tsx";
+import { CommentsButton } from "../comments/CommentsButton.tsx";
 import { Bar } from "./BottomBar.tsx";
 import { approvalOf, notesOf, stepsToReview } from "./review.ts";
 import { TextLine } from "./TextLine.tsx";
@@ -75,6 +76,7 @@ export function ReviewBar({ prompt }: { prompt: PromptGraph }) {
   }
   return (
     <Bar>
+      <CommentsButton prompt={prompt} />
       <p role="status" className="min-w-0 flex-1 text-ink-2">
         <span className="text-ink">
           {stepIds.length === total

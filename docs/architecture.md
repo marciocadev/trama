@@ -143,6 +143,18 @@ React page  ──invoke──►  Rust  ──stdin──►  engine (one per o
 - **Limits:** a line longer than 2,000 characters and what comes after line 20,000 have no colours. "Show more" draws 2,000 lines, which takes as long as 4,000 plain ones.
 - **JSON has no colours**, here and in the Code tab: Monaco only has them together with the part that checks the file.
 
+### Comments on lines
+
+A click on the number of a line, or Enter on it, opens a box under the line, in a diff and in the Code tab. A drag, or Shift with the arrows, takes more lines.
+
+- **They are the text of a prompt.** `messageOf` in `src/lib/comments.ts` puts the reply first and then each comment, with its file, its lines and their code. There is no new request to the engine and no tool of the plugin. With the history on, that code goes to `.trama/history` with the prompt.
+- **Saved by project and prompt**, in the settings of the page (`comments`), on each letter. An empty box is not a comment: it goes away with the focus, or when the app starts.
+- **The lines move.** A comment keeps their text, and `locate` looks for it in the file: first where it was, and then in any other place, if there is only one. Otherwise the comment is "outdated", and the message says that the file changed. When the user does not know yet, Go opens the list and sends nothing. The next Go sends.
+- **Both sides of a diff.** A removed line is of the file before that change, so it is never looked for, and the message says "of an older version, before a change of P12". A choice with rows of both sides takes the new one (`src/features/detail/pick.ts`).
+- **Without a conversation to continue**, as with a prompt from the history, the comments go to the prompt box, after what is already there.
+- **In Monaco**, a view zone makes the room between two lines, but the layers of the editor cover it and no click gets there. The box is a widget above them, which follows the zone (`hold` in `monaco.ts`), and React draws in it.
+- **In a diff**, the numbers are buttons and one stop of the Tab key. What the user writes draws only the box again, and `useFitHeight` does not measure it while the text still fits: each measure lays out the whole table.
+
 ### The graph
 
 ```

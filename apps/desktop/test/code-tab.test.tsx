@@ -6,47 +6,12 @@ import { describe, expect, test, vi } from "vitest";
 import { App } from "../src/app/App.tsx";
 import { Controller, ControllerProvider } from "../src/app/controller.ts";
 import { createDemo } from "../src/demo/backend.ts";
-import type { LineMark } from "../src/features/code/authors.ts";
-import type { Reader } from "../src/features/code/monaco.ts";
+import { editor, resetEditor } from "./fake-monaco.ts";
 
-/** Monaco needs a real browser. This one shows the text and remembers what it was asked. */
-const editor = vi.hoisted(() => ({
-  line: 1,
-  wentTo: [] as number[],
-  marks: [] as readonly LineMark[],
-  choose: (_line: number) => {},
-  broken: false,
-}));
-vi.mock("../src/features/code/monaco.ts", () => ({
-  tokenize: async () => null,
-  createReader: (host: HTMLElement, onChoose: (line: number | null) => void): Reader => {
-    if (editor.broken) throw new Error("It is broken.");
-    const code = host.appendChild(document.createElement("pre"));
-    code.dataset.testid = "code";
-    editor.choose = onChoose;
-    let shown: string | null = null;
-    return {
-      show: (file, text) => {
-        code.textContent = text;
-        if (file !== shown) onChoose(null);
-        shown = file;
-      },
-      mark: (marks) => {
-        editor.marks = marks;
-      },
-      goTo: (line) => {
-        editor.wentTo.push(line);
-        onChoose(line);
-      },
-      line: () => editor.line,
-      place: () => null,
-      dispose: () => code.remove(),
-    };
-  },
-}));
+vi.mock("../src/features/code/monaco.ts", () => import("./fake-monaco.ts"));
 
 async function open(situation: string | null = "done") {
-  Object.assign(editor, { line: 1, wentTo: [], marks: [], broken: false });
+  resetEditor();
   const { backend, storage } = createDemo(situation);
   const controller = new Controller(backend, storage);
   render(

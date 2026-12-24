@@ -1,14 +1,21 @@
 import type { ChangeContent, ChangeView, PromptGraph } from "@trama/core/protocol";
 import { Check, ChevronLeft, ChevronRight, CodeXml, Undo2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { isActive, useApp, useController } from "../../app/controller.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  isActive,
+  useAllComments,
+  useApp,
+  useCommentsState,
+  useController,
+} from "../../app/controller.ts";
 import { OpenInEditor } from "../../app/OpenInEditor.tsx";
 import { problemOf } from "../../app/project.ts";
 import { OUTSIDE_NODE } from "../../app/view.ts";
 import { IconButton, Pill } from "../../ui/Button.tsx";
 import { Lines } from "../../ui/Lines.tsx";
 import { Note } from "../../ui/Note.tsx";
-import { Diff } from "./Diff.tsx";
+import { CommentBox } from "../comments/CommentBox.tsx";
+import { Diff, type DiffComments } from "./Diff.tsx";
 import { revealHidden } from "./diff.ts";
 import { groupByFile, undoable } from "./files.ts";
 
@@ -156,7 +163,12 @@ export function DiffView({
                 {change.undone && !undone && " · Undone"}
               </h3>
             )}
-            <Change file={file} change={change} />
+            <Change
+              promptId={prompt.id}
+              file={file}
+              change={change}
+              isLast={position === changes.length - 1}
+            />
           </section>
         ))}
       </div>
@@ -165,7 +177,18 @@ export function DiffView({
 }
 
 /** The last change has the line numbers of the file as it is now. */
-function Change({ file, change }: { file: string; change: ChangeView }) {
+function Change({
+  promptId,
+  file,
+  change,
+  isLast,
+}: {
+  promptId: string;
+  file: string;
+  change: ChangeView;
+  isLast: boolean;
+}) {
+  const comments = useDiffComments(promptId, file, change.id, isLast);
   const project = useApp((state) => state.project);
   const [content, setContent] = useState<ChangeContent | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -180,13 +203,16 @@ function Change({ file, change }: { file: string; change: ChangeView }) {
     };
   }, [project, change.id]);
 
+  const source = useMemo(
+    () => ({ file, before: content?.before ?? null, after: content?.after ?? null }),
+    [file, content],
+  );
   if (error) return <Note>{error}</Note>;
   if (!content) return <Note>Loading…</Note>;
   if (content.skippedReason) return <Note>{SKIPPED[content.skippedReason]}</Note>;
   if (content.patch !== null) {
     if (change.added === 0 && change.removed === 0) return <Note>The file is empty.</Note>;
-    const { patch, before, after } = content;
-    return <Diff patch={patch} source={{ file, before, after }} />;
+    return <Diff patch={content.patch} source={source} comments={comments} />;
   }
   return (
     <>
@@ -195,5 +221,48 @@ function Change({ file, change }: { file: string; change: ChangeView }) {
         {revealHidden(content.after ?? "")}
       </pre>
     </>
+  );
+}
+
+/**
+ * The comments that were written on this diff, and the ones of the Code tab on the same lines. It
+ * is the same object until they are about other lines, and not on each letter that the user writes.
+ */
+function useDiffComments(
+  promptId: string,
+  file: string,
+  changeId: string,
+  isLast: boolean,
+): DiffComments {
+  const { comments } = useController();
+  const all = useAllComments();
+  const places = useCommentsState((state) => state.places);
+  const list = all.flatMap((comment) => {
+    if (comment.promptId !== promptId || comment.file !== file) return [];
+    const { id, isOld, first, last } = comment;
+    if (comment.changeId === changeId) return { id, isOld, first, last };
+    const place = places[id];
+    if (comment.changeId !== null || !isLast || place === null) return [];
+    return { id, isOld, first, last, ...place };
+  });
+  const before = useRef(list);
+  if (JSON.stringify(before.current) !== JSON.stringify(list)) before.current = list;
+  const stable = before.current;
+  return useMemo(
+    () => ({
+      list: stable,
+      draw: (id, onDone) => <DiffBox id={id} onDone={onDone} />,
+      onPick: (picked) => comments.start({ promptId, file, changeId, ...picked }),
+    }),
+    [comments, stable, promptId, file, changeId],
+  );
+}
+
+function DiffBox({ id, onDone }: { id: string; onDone: () => void }) {
+  const comment = useAllComments().find((other) => other.id === id);
+  const isLost = useCommentsState(({ places }) => places[id] === null);
+  const isWanted = useCommentsState(({ wanted }) => wanted === id);
+  return (
+    comment && <CommentBox comment={comment} isLost={isLost} isWanted={isWanted} onDone={onDone} />
   );
 }

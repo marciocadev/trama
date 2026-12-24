@@ -1,10 +1,11 @@
 import type { Effort, PromptGraph, UndoPlan, UsageTotal } from "@trama/core/protocol";
-import { createContext, use } from "react";
+import { createContext, use, useMemo } from "react";
 import { foldersOf } from "../features/code/tree.ts";
 import { firstChangedLine } from "../features/detail/diff.ts";
 import { approvalOf, notesOf, stepsToReview, toggleStep } from "../features/plan/review.ts";
 import { hasAuto, levelOn } from "../features/prompt/models.ts";
 import { type Backend, BackendError } from "../lib/backend.ts";
+import { type LineComment, messageOf } from "../lib/comments.ts";
 import type { Editor } from "../lib/editors.ts";
 import type { PanelName } from "../lib/panels.ts";
 import {
@@ -19,10 +20,11 @@ import {
 } from "../lib/settings.ts";
 import { Store, useStore } from "../lib/store.ts";
 import type { Theme } from "../lib/theme.ts";
+import { Comments, type CommentsState, commentsOf } from "./comments.ts";
 import { describeNews, type News } from "./news.ts";
-import { EMPTY, Project, type ProjectState, problemOf } from "./project.ts";
+import { EMPTY, Project, type ProjectState, problemOf, reportError } from "./project.ts";
 import { type Unfinished, Updates } from "./updates.ts";
-import { type CodeView, type GraphView, NEW_CODE, NEW_VIEW } from "./view.ts";
+import { type CodeView, type GraphView, NEW_CODE, NEW_VIEW, OUTSIDE_NODE } from "./view.ts";
 
 export type Tab = "prompt" | "graph" | "code";
 export type Viewport = { x: number; y: number; zoom: number };
@@ -86,6 +88,7 @@ export class Controller {
   /** What is on screen now. Apart from `store`, so a drag draws the colours and not the components. */
   readonly theme: Store<{ current: Theme | null }>;
   readonly updates: Updates;
+  readonly comments: Comments;
   readonly #storage: SettingsStorage;
   readonly #projects = new Map<string, Project>();
   /** Engines that are on their way out. Two at once would want the same database. */
@@ -121,6 +124,11 @@ export class Controller {
       error: null,
     });
     this.theme = new Store({ current: this.store.get().settings.theme });
+    this.comments = new Comments({
+      project: () => this.store.get().project,
+      read: () => this.store.get().settings.comments,
+      save: (comments) => this.#save({ comments }),
+    });
     backend.followMaximized((maximized) => {
       if (maximized !== this.store.get().maximized) this.store.update({ maximized });
     });
@@ -550,14 +558,17 @@ export class Controller {
       this.openNode(promptId, stepId);
     });
 
-  /** Sends the text of the reply box as the next prompt of the same conversation. */
+  /** Goes on with the conversation: the text of the reply box, and the comments on the code. */
   readonly reply = (prompt: PromptGraph): Promise<void> =>
     this.#attempt(async () => {
-      const text = this.viewOf(prompt.id).reply.trim();
       const { project, keepHistory } = this.store.get();
-      if (!text || !project || this.#submitting) return;
+      if (!project || this.#submitting) return;
       this.#submitting = true;
       try {
+        const placed = await this.comments.toSend(project, prompt);
+        if (!placed) return;
+        const text = messageOf(this.viewOf(prompt.id).reply, placed, prompt.number);
+        if (!text) return;
         if (!(await this.#canRun(project))) {
           throw new Error("Claude Code is not ready. The Prompt tab says what is missing.");
         }
@@ -567,10 +578,48 @@ export class Controller {
           resume: prompt.sessionId,
         });
         this.changeView(prompt.id, { reply: "" });
+        this.comments.remove(placed.map(({ comment }) => comment.id));
+        this.store.update({ tab: "graph", scope: "prompt" });
       } finally {
         this.#submitting = false;
       }
     });
+
+  /** Moves the comments to the Prompt tab, when there is no conversation to go on with. */
+  readonly commentInNewPrompt = (prompt: PromptGraph | null): Promise<void> =>
+    this.#attempt(async () => {
+      const { project } = this.store.get();
+      if (!project || this.#submitting) return;
+      this.#submitting = true;
+      try {
+        const placed = await this.comments.toSend(project, prompt);
+        if (!placed) return;
+        const draft = this.store.get().settings.drafts[project.root] ?? "";
+        this.#saveDraft(project.root, messageOf(draft, placed, prompt?.number ?? null));
+        this.comments.remove(placed.map(({ comment }) => comment.id));
+        this.newPrompt();
+      } finally {
+        this.#submitting = false;
+      }
+    });
+
+  /** Whether the lines of the comments are still in the files. */
+  readonly checkComments = async (comments: readonly LineComment[]): Promise<void> => {
+    const { project } = this.store.get();
+    // Without an engine there is nothing to ask. The project already says that it is offline.
+    if (project?.store.get().connection !== "ready") return;
+    await this.comments.place(project, comments).catch(reportError);
+  };
+
+  /** Goes to the lines of a comment, in the place where the user wrote it. */
+  readonly showComment = (comment: LineComment): void => {
+    const { id, promptId, changeId, file } = comment;
+    const change = this.#graph(promptId ?? "")?.changes.find((other) => other.id === changeId);
+    if (promptId && change) this.showDiff(promptId, change.stepId ?? OUTSIDE_NODE, file);
+    else this.readFile(file, (this.comments.store.get().places[id] ?? comment).first);
+    this.comments.showList(false);
+    this.comments.want(id);
+  };
 
   readonly layoutOf = (graph: string): Positions =>
     this.#layouts.get(graph) ?? this.store.get().settings.layouts[graph] ?? {};
@@ -752,4 +801,21 @@ export function useCode(): CodeView {
 
 export function useView(promptId: string): GraphView {
   return useApp(({ views }) => views[promptId] ?? NEW_VIEW);
+}
+
+const NO_COMMENTS: readonly LineComment[] = [];
+
+/** Every comment of the open project, also the empty box that the user just opened. */
+export function useAllComments(): readonly LineComment[] {
+  return useApp(({ settings, project }) => settings.comments[project?.root ?? ""] ?? NO_COMMENTS);
+}
+
+/** The comments that go to Claude with the next message in the conversation of a prompt. */
+export function useComments(promptId: string | null): readonly LineComment[] {
+  const all = useAllComments();
+  return useMemo(() => commentsOf(all, promptId), [all, promptId]);
+}
+
+export function useCommentsState<S>(select: (state: CommentsState) => S): S {
+  return useStore(useController().comments.store, select);
 }
