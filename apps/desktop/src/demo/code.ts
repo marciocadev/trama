@@ -163,24 +163,26 @@ test("starts without orders", () => {
 
 /**
  * Enough for the demonstration. A change to a file that starts empty here shows its own lines only,
- * and what the patch expects does not have to be there.
+ * and what the patch expects does not have to be there: `before` has it.
  */
-export function applyPatch(text: string, patch: string): string {
-  const before = text.split("\n");
-  const after: string[] = [];
+export function applyPatch(text: string, patch: string): { before: string; after: string } {
+  const lines = text.split("\n");
+  const [before, after]: [string[], string[]] = [[], []];
   let next = 0;
   for (const line of parseDiff(patch)) {
     if (line.kind === "hunk") {
       const start = Math.max(Number(/-(\d+)/.exec(line.text)?.[1]) - 1, 0);
-      if (start > next) after.push(...before.slice(next, start));
+      if (start > next) for (const side of [before, after]) side.push(...lines.slice(next, start));
       next = Math.max(start, next);
     } else if (line.kind === "added") after.push(line.text);
     else if (line.kind !== "note") {
+      before.push(line.text);
       if (line.kind === "same") after.push(line.text);
       next += 1;
     }
   }
-  return [...after, ...before.slice(next)].join("\n");
+  const rest = lines.slice(next);
+  return { before: [...before, ...rest].join("\n"), after: [...after, ...rest].join("\n") };
 }
 
 /** A line that the person wrote after the prompts, so that the demonstration has one. */

@@ -151,6 +151,9 @@ importers:
       '@xyflow/react':
         specifier: ~13.1.0
         version: 13.1.0(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      diff:
+        specifier: ^9.0.0
+        version: 9.0.0
       lucide-react:
         specifier: ~1.94.0
         version: 1.94.0(@types/react@19.3.4)(react@19.3.1)

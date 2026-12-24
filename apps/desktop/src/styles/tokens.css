@@ -27,6 +27,16 @@
   --done: #7fcb95;
   --alert: #f5919a;
 
+  /* The code in a line that a change added or removed, on the green and on the red. */
+  --change-ink-2: #cfcdcd;
+  --change-ink-3: #c4c4c4;
+  --change-asked: #edb6d5;
+  --change-inferred: #eabf66;
+  --change-constraint: #b6c9d8;
+  --change-running: #9ec6ff;
+  --change-done: #88d59e;
+  --change-alert: #ffb0b5;
+
   /* The lines between nodes. */
   --link: #8b8587;
 

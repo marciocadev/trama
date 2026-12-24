@@ -1,38 +1,23 @@
 /**
  * The only file that knows Monaco. It weighs more than the rest of the page, so it loads when the
- * Code tab first needs it: import it with `import()` only.
+ * Code tab or a diff first needs it: import it with `import()` only.
  *
  * Trama only reads code. The parts that complete, check or change it stay out, and without them
  * Monaco needs no worker.
  */
+import { TokenizationRegistry } from "monaco-editor/editor/common/languages.js";
 import * as monaco from "monaco-editor/editor/editor.api.js";
+import { StandaloneServices } from "monaco-editor/editor/standalone/browser/standaloneServices.js";
 import "monaco-editor/features/bracketMatching/register.js";
 import "monaco-editor/features/codicon/register.js";
 import "monaco-editor/features/find/register.js";
 import "monaco-editor/languages/definitions/register.all.js";
 import type { LineMark } from "./authors.ts";
 import "./authors.css";
+import { STYLES } from "./colours.ts";
 import { editBetween, splitLines } from "./lines.ts";
 
 const THEME = "trama";
-
-/** The colours of the code, by the names of the tokens. */
-const COLOURS: Record<string, string> = {
-  comment: "ink-3",
-  keyword: "asked",
-  tag: "asked",
-  string: "done",
-  "attribute.value": "done",
-  number: "inferred",
-  constant: "inferred",
-  regexp: "inferred",
-  type: "running",
-  "type.identifier": "running",
-  "attribute.name": "running",
-  delimiter: "ink-2",
-  annotation: "constraint",
-  metatag: "constraint",
-};
 
 const readToken = (name: string): string =>
   getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
@@ -53,11 +38,12 @@ function defineTheme(): void {
   const brackets = ["asked", "inferred", "running"];
   monaco.editor.defineTheme(THEME, {
     base: "vs-dark",
-    inherit: true,
-    rules: Object.entries(COLOURS).map(([token, colour]) => ({
+    // Its colours are fixed, and would stay the same in every theme of the user.
+    inherit: false,
+    rules: Object.entries(STYLES).map(([token, { colour, font }]) => ({
       token,
-      foreground: readColour(colour).slice(1),
-      ...(token === "comment" ? { fontStyle: "italic" } : {}),
+      ...(colour && { foreground: readColour(colour).slice(1) }),
+      ...(font && { fontStyle: font }),
     })),
     colors: {
       // The page shows through, with its gradient and its grain.
@@ -105,6 +91,21 @@ function defineTheme(): void {
   monaco.editor.setTheme(THEME);
 }
 
+/**
+ * The keys that copy work without this service: the browser does it. The one of Monaco answers each
+ * key and click in WebKit with a request to write, which the system refuses and the console reports.
+ */
+const clipboardService = {
+  readText: async () => "",
+  writeText: async () => {},
+  readFindText: async () => "",
+  writeFindText: async () => {},
+  triggerPaste: () => undefined,
+};
+
+// Monaco only takes a service before the first thing that it is asked to do, which may be a diff.
+StandaloneServices.initialize({ clipboardService });
+
 const labels = document.head.appendChild(document.createElement("style"));
 const known = new Set<string>();
 
@@ -143,18 +144,6 @@ export type Reader = {
   dispose: () => void;
 };
 
-/**
- * The keys that copy work without this service: the browser does it. The one of Monaco answers each
- * key and click in WebKit with a request to write, which the system refuses and the console reports.
- */
-const clipboardService = {
-  readText: async () => "",
-  writeText: async () => {},
-  readFindText: async () => "",
-  writeFindText: async () => {},
-  triggerPaste: () => undefined,
-};
-
 /** `onChoose` hears of the line where the user puts the cursor, and of null in a new file. */
 export function createReader(host: HTMLElement, onChoose: (line: number | null) => void): Reader {
   const options: monaco.editor.IStandaloneEditorConstructionOptions = {
@@ -187,9 +176,8 @@ export function createReader(host: HTMLElement, onChoose: (line: number | null) 
     wordWrap: "on",
     find: { addExtraSpaceOnTop: false, seedSearchStringFromSelection: "selection" },
   };
-  // Monaco only takes a service with the first thing that it is asked to do, so the theme waits.
-  const editor = monaco.editor.create(host, options, { clipboardService });
   defineTheme();
+  const editor = monaco.editor.create(host, options);
   let file: string | null = null;
   let chosen: number | null = null;
   let isOpening = false;
@@ -298,4 +286,50 @@ export function createReader(host: HTMLElement, onChoose: (line: number | null) 
       editor.dispose();
     },
   };
+}
+
+/** Where a part of a line starts, and what it is, such as `keyword.ts`. */
+export type Token = { readonly offset: number; readonly type: string };
+
+/** How long the page may wait for the colours at a time. */
+const SLICE_MS = 8;
+const pause = () => new Promise<void>((resolve) => setTimeout(resolve));
+
+/**
+ * The parts of each line, for whoever draws code without an editor. `lines` have to start at the
+ * first one of the file, because each depends on the ones above it. Null when the language has no
+ * colours, or when `isWanted` says no: it is asked after each pause.
+ */
+export async function tokenize(
+  file: string,
+  lines: readonly string[],
+  isWanted: () => boolean,
+): Promise<Token[][] | null> {
+  // The name tells the language, or else the first line.
+  const uri = monaco.Uri.from({ scheme: "trama-diff", path: `/${file}` });
+  const model = monaco.editor.createModel(lines[0] ?? "", undefined, uri);
+  const language = model.getLanguageId();
+  model.dispose();
+  const support = await TokenizationRegistry.getOrCreate(language);
+  if (!support) return null;
+  for (;;) {
+    const read: Token[][] = [];
+    let state = support.getInitialState();
+    let until = performance.now() + SLICE_MS;
+    for (const line of lines) {
+      if (performance.now() > until) {
+        await pause();
+        if (!isWanted()) return null;
+        until = performance.now() + SLICE_MS;
+      }
+      const { tokens, endState } = support.tokenize(line, true, state);
+      read.push(tokens);
+      state = endState;
+    }
+    // A language inside this one, such as CSS in HTML, only loads when it is found.
+    const status = support.getLoadStatus?.();
+    if (!status || status.loaded) return read;
+    await status.promise;
+    if (!isWanted()) return null;
+  }
 }

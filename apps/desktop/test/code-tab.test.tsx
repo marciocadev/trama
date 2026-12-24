@@ -18,6 +18,7 @@ const editor = vi.hoisted(() => ({
   broken: false,
 }));
 vi.mock("../src/features/code/monaco.ts", () => ({
+  tokenize: async () => null,
   createReader: (host: HTMLElement, onChoose: (line: number | null) => void): Reader => {
     if (editor.broken) throw new Error("It is broken.");
     const code = host.appendChild(document.createElement("pre"));

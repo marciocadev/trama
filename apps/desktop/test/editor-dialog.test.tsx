@@ -8,6 +8,9 @@ import { Controller, ControllerProvider } from "../src/app/controller.ts";
 import { createDemo } from "../src/demo/backend.ts";
 import { type Backend, BackendError } from "../src/lib/backend.ts";
 
+// The colours cut the lines of a diff into parts, and `diff.test.tsx` is about them.
+vi.mock("../src/features/code/monaco.ts", () => ({ tokenize: async () => null }));
+
 const FILE = "src/routes/reset.ts";
 
 /** The diff of one file, on a computer with three editors. */

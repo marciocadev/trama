@@ -187,7 +187,7 @@ export class DemoProject {
       const patch = this.#contents.get(change.id)?.patch ?? null;
       if (patch === null) return { by, before: null, after: null };
       const before = text;
-      text = applyPatch(text, patch);
+      text = applyPatch(text, patch).after;
       return { by, before, after: text };
     });
     text = withOwnLine(file, text);
@@ -266,6 +266,17 @@ export class DemoProject {
   content(changeId: string): ChangeContent {
     const content = this.#contents.get(changeId);
     if (!content) throw new Error("There is no such change.");
+    if (content.patch === null) return content;
+    const changes = this.#prompts.flatMap((prompt) => prompt.changes);
+    const file = changes.find(({ id }) => id === changeId)?.file ?? "";
+    let text = CODE[file] ?? "";
+    for (const change of changes) {
+      if (change.file !== file || (change.undone && change.id !== changeId)) continue;
+      const patch = this.#contents.get(change.id)?.patch ?? null;
+      const sides = patch === null ? { before: text, after: text } : applyPatch(text, patch);
+      if (change.id === changeId) return { ...content, ...sides };
+      text = sides.after;
+    }
     return content;
   }
 
