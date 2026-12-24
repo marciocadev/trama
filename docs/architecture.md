@@ -205,7 +205,7 @@ The engine always runs in the same system as the project, and so do Claude and t
 - **Paths are arguments, never part of a script.** A folder called `$(touch x)` is just a folder.
 - **Exit codes 41 and 42** of `wsl.sh` mean that Node is missing or too old. Rust passes them on as `problem`, and the page shows the command that installs it.
 - **Closing the app closes stdin**, also through `wsl.exe`, so the engine in the distribution stops Claude as usual.
-- **`scripts/prepare-sidecar.mjs`** downloads the official Node of a fixed version and checks its hash. Tauri runs it before each build.
+- **`scripts/prepare-sidecar.mjs`** downloads the official Node of a fixed version and checks its hash. It tries again when the server is busy. Tauri runs it before each build.
 - **`apps/desktop/resources.ts`** builds the engine, the page and `THIRD_PARTY_LICENSES.txt`, with the license of everything inside the app. The list comes from what the bundlers put in the files and from the crates of the program for that system. A library without a license text stops the build: some leave it only in their repository, and `scripts/licenses` has a copy of those. The plugin has its own `THIRD_PARTY_LICENSES.txt`, because it is also installed without the app.
 
 **Each run uses its own copy of the plugin**, in the temporary folder, in which `node` is replaced by the Node of the engine. Without that, hooks could not start on a computer without Node, and nothing would block an edit. It is also faster in WSL, because the original is on a Windows disk. The copy goes away with the run. The published plugin still calls `node`, so in the terminal it needs one.
@@ -233,7 +233,7 @@ The engine always runs in the same system as the project, and so do Claude and t
 A tag `v*` starts `release.yml`: the whole CI, the installers of each system, and at the end the release. When one system fails, nothing is published. Started by hand, it does the same without publishing.
 
 - **`check-package.mjs` runs what is inside the installer**, on the system that made it: the engine opens a project and creates its database, and a hook answers. It does not open the window.
-- **`check-update.ts` updates an old Trama to the new packages** on each system, before they are published. On Windows and macOS it installs the app for real, so it only runs there in the CI.
+- **`check-update.ts` updates an old Trama to the new packages** on each system, before they are published. On Windows and macOS it installs the app for real, so it only runs there in the CI. The right package is only offered after the script saw the old app at work.
 - **The updates need the private key** of the public one in `tauri.conf.json`. Only `tauri.release.conf.json` asks for signatures, so that anybody can build Trama without it. The first job stops the release when the secret is missing.
 - **Linux packages come from Ubuntu 24.04.** They need the glibc of the system that builds them, or a later one.
 - **macOS builds have an ad-hoc signature**, because an app from the internet without any signature counts as damaged on Apple Silicon. The hardened runtime is off: Tauri turns it on for every program in the app, and Node cannot run its compiled code under it without extra entitlements. Only notarization needs it.

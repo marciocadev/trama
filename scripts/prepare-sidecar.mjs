@@ -17,6 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 /** From https://nodejs.org/dist/v24.24.0/SHASUMS256.txt. Change the version and every hash together. */
 const VERSION = "v24.24.0";
@@ -93,10 +94,30 @@ if (!ready) {
 }
 
 async function download(url, expected) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url} answered ${response.status}.`);
-  const content = Buffer.from(await response.arrayBuffer());
+  const content = await read(url);
   const found = createHash("sha256").update(content).digest("hex");
   if (found !== expected) throw new Error(`${url} is not the expected file: its hash is ${found}.`);
   return content;
+}
+
+/** A busy server gets three more chances. GitHub sometimes refuses even its own machines. */
+async function read(url) {
+  for (const wait of [5, 20, 60]) {
+    try {
+      return await ask(url);
+    } catch (error) {
+      // To ask again would not change any other answer.
+      if (error.status && error.status !== 429 && error.status < 500) throw error;
+      console.warn(`Trying ${url} again in ${wait} s: ${error.message}`);
+      await sleep(wait * 1000);
+    }
+  }
+  return ask(url);
+}
+
+async function ask(url) {
+  const response = await fetch(url);
+  const { ok, status } = response;
+  if (!ok) throw Object.assign(new Error(`${url} answered ${status}.`), { status });
+  return Buffer.from(await response.arrayBuffer());
 }
