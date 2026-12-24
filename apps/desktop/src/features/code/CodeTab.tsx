@@ -1,13 +1,22 @@
 import type { FileText, PromptGraph } from "@trama/core/protocol";
-import { FolderOpen, GitCompare, Lock, PanelRight } from "lucide-react";
+import { FolderOpen, GitCompare, Lock, MessageSquarePlus, PanelRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useApp, useCode, useController, useProject } from "../../app/controller.ts";
+import {
+  useAllComments,
+  useApp,
+  useCode,
+  useCommentsState,
+  useController,
+  useProject,
+} from "../../app/controller.ts";
 import { OpenInEditor } from "../../app/OpenInEditor.tsx";
 import { type Project, problemOf } from "../../app/project.ts";
 import { OUTSIDE_NODE } from "../../app/view.ts";
+import type { Placed } from "../../lib/comments.ts";
 import { IconButton, Pill } from "../../ui/Button.tsx";
 import { Centered, Loading } from "../../ui/Centered.tsx";
 import { Note } from "../../ui/Note.tsx";
+import { CommentsBar } from "../comments/CommentsBar.tsx";
 import { revealHidden } from "../detail/diff.ts";
 import { OfflineNotice } from "../prompt/ProjectNotice.tsx";
 import { lineMarks, type Origin, originOf } from "./authors.ts";
@@ -80,17 +89,20 @@ function Files({ project }: { project: Project }) {
   }, [project]);
 
   return (
-    <div className="absolute inset-0 flex border-t border-line-soft">
-      <Explorer files={files} problem={problem} prompt={prompt ?? summary} marks={marks} />
-      {file === null ? (
-        <div className="relative min-w-0 flex-1">
-          <Centered>
-            <p className="text-ink-3">Choose a file to read it.</p>
-          </Centered>
-        </div>
-      ) : (
-        <OneFile project={project} file={file} prompt={prompt} mark={marks.get(file)} />
-      )}
+    <div className="absolute inset-0 flex flex-col border-t border-line-soft">
+      <div className="flex min-h-0 flex-1">
+        <Explorer files={files} problem={problem} prompt={prompt ?? summary} marks={marks} />
+        {file === null ? (
+          <div className="relative min-w-0 flex-1">
+            <Centered>
+              <p className="text-ink-3">Choose a file to read it.</p>
+            </Centered>
+          </div>
+        ) : (
+          <OneFile project={project} file={file} prompt={prompt} mark={marks.get(file)} />
+        )}
+      </div>
+      {(prompt || !summary) && <CommentsBar prompt={prompt ?? null} />}
     </div>
   );
 }
@@ -145,6 +157,7 @@ function OneFile({
   const content = reading?.content ?? null;
   const origin = content ? originOf(content, line) : undefined;
   const hasReasons = content !== null && content.reasons.length > 0;
+  const hasCode = Boolean(content?.text);
   const name = nameOf(file);
   const isLate = reading?.file !== file;
   const code = (
@@ -170,6 +183,15 @@ function OneFile({
             <GitCompare size={14} aria-hidden="true" />
             <span className="@max-[600px]:sr-only">Diff</span>
           </Pill>
+        )}
+        {hasCode && (
+          <IconButton
+            label="Comment on the selected lines"
+            shortcut="Enter"
+            onClick={() => reader.current?.comment()}
+          >
+            <MessageSquarePlus size={16} aria-hidden="true" />
+          </IconButton>
         )}
         <OpenInEditor
           key={file}
@@ -225,8 +247,10 @@ function Content({
   onReader: (reader: Reader | null) => void;
   onChoose: (line: number | null) => void;
 }) {
+  const controller = useController();
   const { line, file: wanted } = useCode();
   const selected = useProject((state) => state.selectedId);
+  const comments = useFileComments(file, selected);
   const marks = useMemo(
     () => (content ? lineMarks(content, origin, selected) : []),
     [content, origin, selected],
@@ -244,9 +268,36 @@ function Content({
       file={file}
       text={text}
       marks={marks}
+      comments={comments}
       goTo={file === wanted ? line : null}
       onReader={onReader}
       onChoose={onChoose}
+      onComment={(lines) =>
+        controller.comments.start({
+          promptId: selected,
+          file,
+          changeId: null,
+          isOld: false,
+          ...lines,
+        })
+      }
     />
+  );
+}
+
+/** The comments on the file as it is now, and the ones of a diff whose lines are still in it. */
+function useFileComments(file: string, promptId: string | null): readonly Placed[] {
+  const all = useAllComments();
+  const places = useCommentsState((state) => state.places);
+  return useMemo(
+    () =>
+      all.flatMap((comment) => {
+        const { id, changeId, isOld } = comment;
+        if (comment.file !== file || comment.promptId !== promptId || isOld) return [];
+        const place = places[id];
+        if (changeId !== null && !place) return [];
+        return { comment, place: place === undefined ? comment : place };
+      }),
+    [all, places, file, promptId],
   );
 }

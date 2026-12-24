@@ -1,6 +1,7 @@
 /** What the app remembers between sessions. Everything about prompts lives in the project. */
 import { Effort } from "@trama/core/protocol";
 import { z } from "zod";
+import { LineComment } from "./comments.ts";
 import { Editor } from "./editors.ts";
 import { PanelWidths } from "./panels.ts";
 import { Theme } from "./theme.ts";
@@ -24,6 +25,8 @@ const Stored = z.object({
   open: z.array(OpenProject).max(MAX_OPEN).nullable().catch(null).default(null),
   /** Text not sent yet, by project. The empty key is for when no project is open. */
   drafts: z.record(z.string(), z.string()).default({}),
+  /** Comments on lines of the code that were not sent yet, by project. */
+  comments: z.record(z.string(), z.array(LineComment)).catch({}).default({}),
   model: z.string().nullable().default(null),
   effort: Effort.nullable().catch(null).default(null),
   /** Whether Claude Code decides on commands. Only a clear yes turns it on. */

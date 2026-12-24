@@ -4,6 +4,7 @@ import { useFitHeight } from "../../ui/useFitHeight.ts";
 /** A text box of one line that grows. Enter sends and Shift+Enter breaks the line. */
 export function TextLine({
   label,
+  name = label,
   value,
   onChange,
   onSend,
@@ -11,6 +12,8 @@ export function TextLine({
   autoFocus = false,
 }: {
   label: string;
+  /** For screen readers, when the label does not say it all. */
+  name?: string;
   value: string;
   onChange: (value: string) => void;
   onSend: () => void;
@@ -42,7 +45,7 @@ export function TextLine({
       ref={input}
       rows={1}
       value={value}
-      aria-label={label}
+      aria-label={name}
       placeholder={label}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}

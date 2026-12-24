@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { isActive, useController, useProject } from "../../app/controller.ts";
 import { Pill } from "../../ui/Button.tsx";
 import { Status } from "../../ui/Status.tsx";
+import { CommentsButton, NewPromptButton } from "../comments/CommentsButton.tsx";
 import { ReplyBox } from "./ReplyBox.tsx";
 import { ReviewBar } from "./ReviewBar.tsx";
 import { stepsToReview } from "./review.ts";
@@ -28,6 +29,7 @@ function ProgressBar({ prompt }: { prompt: PromptGraph }) {
   const step = prompt.steps.find(({ status }) => status === "running");
   return (
     <Bar>
+      <CommentsButton prompt={prompt} />
       {step ? (
         <button
           type="button"
@@ -55,8 +57,10 @@ function EndBar({ prompt }: { prompt: PromptGraph }) {
   const canEdit = ["failed", "interrupted", "rejected"].includes(prompt.status);
   return (
     <Bar>
+      <CommentsButton prompt={prompt} />
       {prompt.resumable ? <ReplyBox prompt={prompt} /> : <Status {...prompt} />}
       {!prompt.resumable && <span className="flex-1" />}
+      {!prompt.resumable && <NewPromptButton prompt={prompt} />}
       {canEdit && (
         <Pill className="shrink-0" onClick={() => controller.editAgain(prompt)}>
           Edit and send again

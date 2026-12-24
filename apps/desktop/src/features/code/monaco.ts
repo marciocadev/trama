@@ -12,9 +12,11 @@ import "monaco-editor/features/bracketMatching/register.js";
 import "monaco-editor/features/codicon/register.js";
 import "monaco-editor/features/find/register.js";
 import "monaco-editor/languages/definitions/register.all.js";
+import type { Lines } from "../../lib/comments.ts";
 import type { LineMark } from "./authors.ts";
 import "./authors.css";
 import { STYLES } from "./colours.ts";
+import "./comments.css";
 import { editBetween, splitLines } from "./lines.ts";
 
 const THEME = "trama";
@@ -132,11 +134,24 @@ const widthOf = (marks: readonly LineMark[]): number =>
 /** Where someone was in a file: the scroll, the cursor, what was selected and the chosen line. */
 export type Place = { view: monaco.editor.ICodeEditorViewState; line: number | null };
 
+/** Lines that the user wants to say something about, and their text. */
+export type Selected = Lines & { lines: string[] };
+
+/** What the page draws under the last of some lines. */
+export type Box = Lines & { id: string };
+
 export type Reader = {
   /** Shows a file. When it is the one on screen, only what is different changes. */
   show: (file: string, text: string, place: Place | null) => void;
   /** Who wrote the lines that are on screen now. */
   mark: (marks: readonly LineMark[]) => void;
+  /** Makes room under the lines of each box. Returns the elements where the page draws them. */
+  hold: (boxes: readonly Box[]) => ReadonlyMap<string, HTMLElement>;
+  /** Moves as little as it needs to show all of a box. */
+  reveal: (id: string) => void;
+  /** Says that the user wants to write about the lines that they selected. */
+  comment: () => void;
+  focus: () => void;
   goTo: (line: number) => void;
   /** The line of the cursor, or the first one on screen when the cursor is somewhere else. */
   line: () => number;
@@ -144,8 +159,18 @@ export type Reader = {
   dispose: () => void;
 };
 
-/** `onChoose` hears of the line where the user puts the cursor, and of null in a new file. */
-export function createReader(host: HTMLElement, onChoose: (line: number | null) => void): Reader {
+/** The widest box, so that a long line of text can still be read. */
+const WIDEST = 720;
+
+/**
+ * `onChoose` hears of the line where the user puts the cursor, and of null in a new file.
+ * `onComment` hears of the lines whose number they click, or that are selected when they press Enter.
+ */
+export function createReader(
+  host: HTMLElement,
+  onChoose: (line: number | null) => void,
+  onComment: (selected: Selected) => void,
+): Reader {
   const options: monaco.editor.IStandaloneEditorConstructionOptions = {
     model: null,
     readOnly: true,
@@ -193,12 +218,142 @@ export function createReader(host: HTMLElement, onChoose: (line: number | null) 
   editor.onMouseUp(({ target }) => {
     if (target.position) choose(editor.getPosition()?.lineNumber ?? null);
   });
-  // Monaco does nothing with a click on the space of the marks.
-  editor.onMouseDown(({ target }) => {
-    if (target.type !== monaco.editor.MouseTargetType.GUTTER_LINE_DECORATIONS) return;
-    editor.setPosition({ lineNumber: target.position.lineNumber, column: 1 });
-    editor.focus();
+
+  const comment = (): void => {
+    const model = editor.getModel();
+    const selection = editor.getSelection();
+    if (!model || !selection) return;
+    const { startLineNumber: first, endLineNumber, endColumn } = selection;
+    // Whole lines are selected until the beginning of the next one.
+    const last = endColumn === 1 && endLineNumber > first ? endLineNumber - 1 : endLineNumber;
+    // Otherwise the cursor stays on the line after them, and the arrows would skip it.
+    editor.setPosition({ lineNumber: last, column: 1 });
+    onComment({ first, last, lines: model.getLinesContent().slice(first - 1, last) });
+  };
+  editor.onMouseDown(({ target, event }) => {
+    const { GUTTER_LINE_DECORATIONS, GUTTER_LINE_NUMBERS } = monaco.editor.MouseTargetType;
+    if (target.type === GUTTER_LINE_DECORATIONS) {
+      // Monaco does nothing with a click on the space of the marks.
+      editor.setPosition({ lineNumber: target.position.lineNumber, column: 1 });
+      editor.focus();
+    } else if (target.type === GUTTER_LINE_NUMBERS && event.leftButton) {
+      // Until then, Monaco selects the lines that the mouse goes through.
+      window.addEventListener("mouseup", comment, { once: true });
+    }
   });
+  editor.onKeyDown((event) => {
+    if (!event.equals(monaco.KeyCode.Enter)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    comment();
+  });
+
+  /** Changes the room between lines, and leaves the line at the top of the window where it is. */
+  const changeRoom = (change: (zones: monaco.editor.IViewZoneChangeAccessor) => void): void => {
+    const top = editor.getVisibleRanges()[0]?.startLineNumber ?? 1;
+    const offset = editor.getScrollTop() - editor.getTopForLineNumber(top);
+    editor.changeViewZones(change);
+    editor.setScrollTop(editor.getTopForLineNumber(top) + offset);
+  };
+
+  // Monaco covers the room between two lines with its own layers, where nothing hears a click. What
+  // the user sees is a widget above them, which follows the room as it moves.
+  type Room = {
+    node: HTMLElement;
+    zone: monaco.editor.IViewZone;
+    zoneId: string;
+    remove: () => void;
+  };
+  let rooms: ReadonlyMap<string, Room> = new Map();
+  let nodes: ReadonlyMap<string, HTMLElement> = new Map();
+  const commented = editor.createDecorationsCollection();
+
+  const reveal = (id: string): void => {
+    const room = rooms.get(id);
+    if (!room) return;
+    fit(room);
+    const line = room.zone.afterLineNumber;
+    const bottom = editor.getBottomForLineNumber(line) + room.node.offsetHeight;
+    const lowest = editor.getTopForLineNumber(line);
+    const highest = bottom - editor.getLayoutInfo().height;
+    const now = editor.getScrollTop();
+    if (now < highest || now > lowest) editor.setScrollTop(Math.min(highest, lowest));
+  };
+  /** Makes the room as high as what is in it. */
+  const fit = ({ node, zone, zoneId }: Room): void => {
+    if (zone.heightInPx === node.offsetHeight) return;
+    zone.heightInPx = node.offsetHeight;
+    changeRoom((zones) => zones.layoutZone(zoneId));
+  };
+  const widen = (node: HTMLElement): void => {
+    const { contentLeft, contentWidth, verticalScrollbarWidth } = editor.getLayoutInfo();
+    node.style.left = `${contentLeft}px`;
+    node.style.width = `${Math.min(contentWidth - verticalScrollbarWidth, WIDEST)}px`;
+  };
+  /** The user still sees what they write when the box grows, or when the window gets smaller. */
+  const follow = (): void => {
+    for (const [id, { node }] of rooms) if (node.contains(document.activeElement)) reveal(id);
+  };
+  editor.onDidLayoutChange(() => {
+    for (const { node } of rooms.values()) widen(node);
+    follow();
+  });
+
+  const createRoom = (id: string, line: number): Room => {
+    const node = document.createElement("div");
+    node.className = "comment-room";
+    widen(node);
+    const widget = { getId: () => `room-${id}`, getDomNode: () => node, getPosition: () => null };
+    editor.addOverlayWidget(widget);
+    const zone: monaco.editor.IViewZone = {
+      afterLineNumber: line,
+      heightInPx: 0,
+      domNode: document.createElement("div"),
+      onDomNodeTop: (top) => {
+        node.style.top = `${top}px`;
+      },
+    };
+    let zoneId = "";
+    changeRoom((zones) => {
+      zoneId = zones.addZone(zone);
+    });
+    const observer = new ResizeObserver(() => {
+      const room = rooms.get(id);
+      if (!room || node.offsetHeight === 0) return;
+      fit(room);
+      follow();
+    });
+    observer.observe(node);
+    const remove = () => {
+      observer.disconnect();
+      editor.removeOverlayWidget(widget);
+      changeRoom((zones) => zones.removeZone(zoneId));
+    };
+    return { node, zone, zoneId, remove };
+  };
+  const hold = (boxes: readonly Box[]): ReadonlyMap<string, HTMLElement> => {
+    const count = editor.getModel()?.getLineCount() ?? 0;
+    const next = new Map<string, Room>();
+    for (const { id, last } of count > 0 ? boxes : []) {
+      const line = Math.min(last, count);
+      const room = rooms.get(id) ?? createRoom(id, line);
+      next.set(id, room);
+      if (room.zone.afterLineNumber === line) continue;
+      room.zone.afterLineNumber = line;
+      changeRoom((zones) => zones.layoutZone(room.zoneId));
+    }
+    for (const [id, room] of rooms) if (!next.has(id)) room.remove();
+    const isSame = next.size === rooms.size && [...next.keys()].every((id) => rooms.has(id));
+    rooms = next;
+    if (!isSame) nodes = new Map([...next].map(([id, { node }]) => [id, node]));
+    commented.set(
+      boxes.map(({ first, last }) => ({
+        range: new monaco.Range(first, 1, last, 1),
+        options: { isWholeLine: true, lineNumberClassName: "commented" },
+      })),
+    );
+    return nodes;
+  };
 
   // The theme of the user is in the style of the root element, and each drag writes it again.
   const observer = new MutationObserver(defineTheme);
@@ -231,6 +386,7 @@ export function createReader(host: HTMLElement, onChoose: (line: number | null) 
         update(before, text);
         return;
       }
+      hold([]);
       file = next;
       isOpening = true;
       // The name is what tells the language.
@@ -238,7 +394,9 @@ export function createReader(host: HTMLElement, onChoose: (line: number | null) 
       const model = monaco.editor.createModel(text, undefined, uri);
       model.setEOL(monaco.editor.EndOfLineSequence.LF);
       editor.setModel(model);
-      editor.updateOptions({ ariaLabel: `${next}, read only` });
+      editor.updateOptions({
+        ariaLabel: `${next}, read only. Enter writes a comment on the line.`,
+      });
       before?.dispose();
       if (place) editor.restoreViewState(place.view);
       isOpening = false;
@@ -260,6 +418,10 @@ export function createReader(host: HTMLElement, onChoose: (line: number | null) 
         })),
       );
     },
+    hold,
+    reveal,
+    comment,
+    focus: () => editor.focus(),
     goTo: (line) => {
       const last = editor.getModel()?.getLineCount() ?? 1;
       const lineNumber = Math.max(1, Math.min(line, last));
@@ -282,6 +444,7 @@ export function createReader(host: HTMLElement, onChoose: (line: number | null) 
     },
     dispose: () => {
       observer.disconnect();
+      hold([]);
       editor.getModel()?.dispose();
       editor.dispose();
     },
