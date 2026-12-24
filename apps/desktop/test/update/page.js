@@ -39,13 +39,14 @@ async function open(root) {
     "trama.settings",
     JSON.stringify({ projects: [root], open: [{ root, tone: 0 }], findUpdates: false }),
   );
+  const output = new Channel();
   const enabled = new Promise((resolve, reject) => {
-    const output = new Channel((message) => {
+    output.onmessage = (message) => {
       if (message.type !== "line") reject(new Error(`The engine ended: ${message.stderr}`));
       else if (JSON.parse(message.line).id === 2) resolve();
-    });
-    invoke("engine_start", { root, output }).catch(reject);
+    };
   });
+  await invoke("engine_start", { root, output });
   await invoke("engine_send", { root, request: { id: 1, op: "project.open" } });
   await invoke("engine_send", { root, request: { id: 2, op: "project.enable", history: false } });
   await enabled;

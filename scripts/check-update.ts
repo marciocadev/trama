@@ -76,6 +76,18 @@ const KINDS: Partial<Record<NodeJS.Platform, () => Kind[]>> = {
     const [ofUser, ofAll] = [process.env.LOCALAPPDATA, process.env.PROGRAMFILES].map(windowsApp);
     if (!ofUser || !ofAll) throw new Error("Windows did not say where programs go.");
     return [
+      // The .exe leaves its folder in the registry, and the .msi would go there instead.
+      {
+        bundle: "msi",
+        target: "windows-x86_64-msi",
+        old: `msi/Trama_${OLD}_x64_en-US.msi`,
+        start: (old) => {
+          run("msiexec", ["/i", old, "/qn"]);
+          open(ofAll);
+        },
+        installed: () => programVersion(ofAll),
+        remove: () => run("msiexec", ["/x", packageOf("windows-x86_64-msi"), "/qn"]),
+      },
       {
         bundle: "nsis",
         target: "windows-x86_64-nsis",
@@ -86,17 +98,6 @@ const KINDS: Partial<Record<NodeJS.Platform, () => Kind[]>> = {
         },
         installed: () => programVersion(ofUser),
         remove: () => run(join(ofUser, "../uninstall.exe"), ["/S"]),
-      },
-      {
-        bundle: "msi",
-        target: "windows-x86_64-msi",
-        old: `msi/Trama_${OLD}_x64_en-US.msi`,
-        start: (old) => {
-          run("msiexec", ["/i", old, "/qn"]);
-          open(ofAll);
-        },
-        installed: () => programVersion(ofAll),
-        remove: () => {},
       },
     ];
   },
