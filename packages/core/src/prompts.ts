@@ -2,7 +2,7 @@ import { monotonicFactory } from "ulid";
 import { z } from "zod";
 import { type Db, transaction } from "./db.ts";
 import { type Failure, PromptStatus, StepStatus } from "./model.ts";
-import type { Setup } from "./protocol.ts";
+import type { Chosen } from "./protocol.ts";
 import { recordEvent } from "./sessions.ts";
 import { recordChosen } from "./setups.ts";
 
@@ -33,7 +33,7 @@ export function createAppPrompt(
   db: Db,
   sessionId: string,
   text: string,
-  chosen: Setup = { model: null, effort: null },
+  chosen: Chosen = { model: null, effort: null, auto: false },
 ): string {
   return transaction(db, () => {
     const promptId = insertPrompt(db, { sessionId, text, source: "app", status: "queued" });

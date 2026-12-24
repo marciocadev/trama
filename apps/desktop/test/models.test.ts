@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import {
   choiceLabel,
   describeSetup,
+  hasAuto,
   lastDefaults,
   levelOn,
   modelsToChoose,
@@ -10,7 +11,7 @@ import {
 
 const OPUS = "claude-opus-5-5";
 const HAIKU = "claude-haiku-4-5-20251001";
-const NOTHING = { model: null, effort: null };
+const NOTHING = { model: null, effort: null, auto: false };
 
 test("a model has the name that people use", () => {
   expect(modelName("claude-opus-4-6[1m]")).toBe("Opus 4.6");
@@ -35,6 +36,7 @@ const OFFERED: Model[] = [
   efforts: Effort.options.filter(
     (level) => value !== HAIKU && !(value === "claude-opus-4-6" && level === "xhigh"),
   ),
+  auto: value !== HAIKU,
   earlier: value.startsWith("claude-"),
 }));
 
@@ -69,43 +71,60 @@ test("a level that a model does not have becomes the one below", () => {
 
 test("the button says both choices, and never guesses a default", () => {
   const label = (model: string | null, effort: Effort | null) =>
-    choiceLabel(modelsToChoose(OFFERED, model), model, effort);
+    choiceLabel(modelsToChoose(OFFERED, model), { model, effort, auto: false });
   expect(label(null, null)).toBe("Default model and effort");
   expect(label("opus", null)).toBe("Opus 5.6 · Default effort");
   expect(label(null, "xhigh")).toBe("Default model · Extra high");
   expect(label("claude-opus-5-5", "high")).toBe("Opus 5.5 · High");
   expect(label("claude-opus-4-6", "xhigh")).toBe("Opus 4.6 · High");
   expect(label(HAIKU, "high")).toBe("Haiku 4.5");
-  expect(choiceLabel(modelsToChoose([], "opus"), "opus", "high")).toBe("Opus · High");
+  const opus = { model: "opus", effort: "high", auto: true } as const;
+  expect(choiceLabel(modelsToChoose([], "opus"), opus)).toBe("Opus · High · Auto");
+});
+
+test("auto mode is said only where the model has it", () => {
+  const label = (model: string | null) =>
+    choiceLabel(modelsToChoose(OFFERED, model), { model, effort: null, auto: true });
+  expect(label(null)).toBe("Default model and effort · Auto");
+  expect(label("opus")).toBe("Opus 5.6 · Default effort · Auto");
+  expect(label(HAIKU)).toBe("Haiku 4.5");
+  expect(hasAuto(OFFERED, HAIKU)).toBe(false);
+  // Nothing is known about the default model.
+  expect(hasAuto(OFFERED, null)).toBe(true);
 });
 
 describe("what a prompt ran with", () => {
   const high = { model: OPUS, effort: "high" };
 
   test("is nothing until Claude says it", () => {
-    expect(describeSetup({ chosen: { model: "opus", effort: "max" }, ran: [] })).toBeNull();
+    expect(
+      describeSetup({ chosen: { model: "opus", effort: "max", auto: false }, ran: [] }),
+    ).toBeNull();
   });
 
   test("is the model and the level", () => {
     expect(describeSetup({ chosen: null, ran: [high] })).toBe("Opus 5.5 · High");
     expect(describeSetup({ chosen: NOTHING, ran: [high] })).toBe("Opus 5.5 · High");
-    expect(describeSetup({ chosen: { model: "opus", effort: "high" }, ran: [high] })).toBe(
-      "Opus 5.5 · High",
-    );
+    expect(
+      describeSetup({ chosen: { model: "opus", effort: "high", auto: false }, ran: [high] }),
+    ).toBe("Opus 5.5 · High");
   });
 
   test("comes with the choice when it was another", () => {
-    expect(describeSetup({ chosen: { model: "opus", effort: "max" }, ran: [high] })).toBe(
-      "Opus 5.5 · High, you chose Max",
-    );
-    expect(describeSetup({ chosen: { model: "fable", effort: "max" }, ran: [high] })).toBe(
-      "Opus 5.5 · High, you chose Fable · Max",
-    );
+    expect(
+      describeSetup({ chosen: { model: "opus", effort: "max", auto: false }, ran: [high] }),
+    ).toBe("Opus 5.5 · High, you chose Max");
+    expect(
+      describeSetup({ chosen: { model: "fable", effort: "max", auto: false }, ran: [high] }),
+    ).toBe("Opus 5.5 · High, you chose Fable · Max");
   });
 
   test("tells the versions of a model apart", () => {
     const ranOn = (model: string, chosen: string) =>
-      describeSetup({ chosen: { model: chosen, effort: null }, ran: [{ model, effort: "high" }] });
+      describeSetup({
+        chosen: { model: chosen, effort: null, auto: false },
+        ran: [{ model, effort: "high" }],
+      });
     expect(ranOn(OPUS, OPUS)).toBe("Opus 5.5 · High");
     expect(ranOn(OPUS, "claude-opus-5")).toBe("Opus 5.5 · High, you chose Opus 5");
     expect(ranOn("claude-opus-5-6", OPUS)).toBe("Opus 5.6 · High, you chose Opus 5.5");
@@ -116,13 +135,13 @@ describe("what a prompt ran with", () => {
   test("is the model alone when it has no levels", () => {
     const ran = [{ model: HAIKU, effort: null }];
     expect(describeSetup({ chosen: NOTHING, ran })).toBe("Haiku 4.5");
-    expect(describeSetup({ chosen: { model: null, effort: "low" }, ran })).toBe(
+    expect(describeSetup({ chosen: { model: null, effort: "low", auto: false }, ran })).toBe(
       "Haiku 4.5, you chose Low",
     );
   });
 
   test("is the level alone with an earlier Claude Code, also one that Trama does not know", () => {
-    const chosen = { model: "opus", effort: null };
+    const chosen = { model: "opus", effort: null, auto: false };
     expect(describeSetup({ chosen, ran: [{ model: null, effort: "huge" }] })).toBe("huge");
   });
 
@@ -151,17 +170,18 @@ test("the defaults are those of the last prompt that used them with the same mod
     createdAt: 0,
     chosen,
     ran: model || effort ? [{ model, effort }] : [],
+    auto: null,
   });
   const prompts = [
     // Still without an answer, and one of the terminal, where the level may have been chosen.
     sent(NOTHING, null, null),
     sent(null, HAIKU, "max"),
-    sent({ model: "haiku", effort: null }, HAIKU, "low"),
-    sent({ model: null, effort: "xhigh" }, OPUS, "xhigh"),
+    sent({ ...NOTHING, model: "haiku" }, HAIKU, "low"),
+    sent({ ...NOTHING, effort: "xhigh" }, OPUS, "xhigh"),
     sent(NOTHING, "claude-opus-5", "high"),
   ];
   expect(lastDefaults(prompts, null)).toEqual({ model: OPUS, effort: "high" });
   expect(lastDefaults(prompts, "haiku")).toEqual({ model: OPUS, effort: "low" });
   expect(lastDefaults(prompts, "fable")).toEqual({ model: OPUS, effort: null });
-  expect(lastDefaults([], null)).toEqual(NOTHING);
+  expect(lastDefaults([], null)).toEqual({ model: null, effort: null });
 });

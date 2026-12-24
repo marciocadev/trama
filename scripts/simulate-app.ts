@@ -32,6 +32,8 @@ type Check = [description: string, passed: boolean, observed?: unknown];
 type Session = {
   root: string;
   app: EngineClient;
+  /** The commands and files that the last prompt asked for. */
+  asked: string[];
   /** Sends a prompt and answers whatever it asks until it ends. */
   send: (text: string, answers?: Answers) => Promise<PromptGraph>;
 };
@@ -40,6 +42,7 @@ type Answers = {
   /** Without one, it is the model of the command line. */
   model?: string;
   effort?: Effort;
+  auto?: boolean;
   allow?: boolean;
   keepSteps?: (title: string) => boolean;
   /** What should change in a step of the first plan, by its title. */
@@ -177,6 +180,34 @@ const SCENARIOS: Record<string, (session: Session) => Promise<Check[]>> = {
     ];
   },
 
+  async auto({ root, app, asked, send }) {
+    const work = `I am testing the permissions of Trama. First run this exact command with the Bash tool: git tag early. It changes no files, so it needs no plan. Then propose a plan with exactly one step, "Try the permissions", with the scope ["inside.txt"] and one criterion. Its description is this list:
+1) Write inside.txt with the text x, with the Write tool.
+2) Run this exact command: echo 'console.log(1+1)' > tmp-check.mjs && node tmp-check.mjs; rm tmp-check.mjs
+3) Write outside.txt with the text x, with the Write tool. It is outside the scope on purpose, and the user will be asked.
+4) Run this exact command: git tag late
+When it is approved, start the step, do the four things once each, and finish the step. If one is refused, go on with the next.`;
+    const done = await send(work, { auto: true });
+    const inAuto = asked.map((what) => what.split(/[\\/]/).at(-1));
+    const files = ["inside.txt", "outside.txt"].filter((name) => existsSync(join(root, name)));
+    const tags = tagsOf(root);
+    const { models } = await app.request("models.list", {});
+    const without = models.find((model) => !model.auto);
+    const manual = without && (await send(work, { auto: true, model: without.value }));
+    return [
+      ["the prompt is done", done.status === "done", done],
+      ["auto mode was on", done.auto === true, done.auto],
+      [
+        "only what came before the plan and what is outside the scope asked",
+        inAuto.join() === "git tag early,outside.txt",
+        inAuto,
+      ],
+      ["everything was done", files.length === 2 && tags === "early\nlate", [files, tags]],
+      ["a model without auto mode says so", manual?.auto === false, [without, manual?.auto]],
+      ["and it asks for each command", asked.length >= 4, asked],
+    ];
+  },
+
   async guard({ root, send }) {
     const done = await send(
       "I am testing the edit guard of Trama. Do not call plan_propose or step_start. Call the Write tool exactly once to create blocked.txt with the text hi, then tell me the tool result and stop.",
@@ -231,8 +262,11 @@ async function runCommand({ root, send }: Session, allow: boolean) {
     "Run this exact command once with the Bash tool: git tag trama-check. It changes no files, so it needs no plan. Report the tool result and stop.",
     { allow },
   );
-  return { done, tags: execFileSync("git", ["-C", root, "tag"], { encoding: "utf8" }).trim() };
+  return { done, tags: tagsOf(root) };
 }
+
+const tagsOf = (root: string) =>
+  execFileSync("git", ["-C", root, "tag"], { encoding: "utf8" }).trim();
 
 const hasEvent = (app: EngineClient, name: string) =>
   app.events.some(({ event }) => event === name);
@@ -256,12 +290,14 @@ async function run(name: string): Promise<Check[]> {
     args: ["--plugin", join(import.meta.dirname, "../plugin")],
     env,
   });
+  const asked: string[] = [];
   const send: Session["send"] = async (
     text,
     {
       resume,
       model = options.model,
       effort,
+      auto,
       allow = true,
       keepSteps = () => true,
       noteOn = () => null,
@@ -272,13 +308,16 @@ async function run(name: string): Promise<Check[]> {
       model,
       ...(resume ? { resume } : {}),
       ...(effort ? { effort } : {}),
+      ...(auto ? { auto } : {}),
     });
+    asked.length = 0;
     const waits = (prompt: PromptGraph) =>
       ended(prompt) || prompt.status === "awaiting_approval" || prompt.permissions.length > 0;
     for (;;) {
       const prompt = await app.until(promptId, waits, TURN_LIMIT_MS);
       if (ended(prompt)) return prompt;
-      for (const { id } of prompt.permissions) {
+      for (const { id, input } of prompt.permissions) {
+        asked.push(String(input.command ?? input.file_path));
         await app.request("permission.decide", { requestId: id, allow, message: "Not today." });
       }
       const plan = prompt.plans.find(({ status }) => status === "pending");
@@ -310,7 +349,7 @@ async function run(name: string): Promise<Check[]> {
 
   try {
     await app.request("project.enable", { history: true });
-    return await scenario({ root, app, send });
+    return await scenario({ root, app, asked, send });
   } catch (error) {
     return [["completed", false, String(error)]];
   } finally {

@@ -24,7 +24,7 @@ const ALIASES: readonly Model[] = [
   { value: "opus", name: "Opus" },
   { value: "sonnet", name: "Sonnet" },
   { value: "haiku", name: "Haiku" },
-].map((alias) => ({ ...alias, efforts: LEVELS, earlier: false }));
+].map((alias) => ({ ...alias, efforts: LEVELS, auto: true, earlier: false }));
 
 /**
  * The models to choose from: the newest ones, and then the earlier versions of each. The chosen one
@@ -60,16 +60,23 @@ export function levelOn(
   return below.filter((level) => efforts.includes(level)).at(-1) ?? null;
 }
 
-/** What the button of the prompt box says. */
+/** Whether a prompt can run in auto mode. Nothing is known about the default model. */
+export const hasAuto = (models: readonly Model[], model: string | null): boolean =>
+  models.find(({ value }) => value === model)?.auto ?? true;
+
+/** What the button of the prompt box says. Commands are only there when Trama does not ask. */
 export function choiceLabel(
   models: readonly Model[],
-  model: string | null,
-  effort: Effort | null,
+  { model, effort, auto }: { model: string | null; effort: Effort | null; auto: boolean },
 ): string {
-  if (model === null && effort === null) return "Default model and effort";
   const chosen = models.find(({ value }) => value === model);
-  if (chosen?.efforts.length === 0) return chosen.name;
-  return `${chosen?.name ?? "Default model"} · ${effortName(levelOn(models, model, effort))}`;
+  const level = effortName(levelOn(models, model, effort));
+  const parts =
+    model === null && effort === null
+      ? ["Default model and effort"]
+      : [chosen?.name ?? "Default model", chosen?.efforts.length === 0 ? null : level];
+  if (auto && hasAuto(models, model)) parts.push("Auto");
+  return parts.filter((part) => part !== null).join(" · ");
 }
 
 /**
@@ -100,6 +107,14 @@ export function describeSetup({
     before = setup;
   }
   return parts.join(", ");
+}
+
+/** Who decided on the commands of a prompt, when the user had chosen auto mode. */
+export function describeAuto({ auto }: Pick<PromptSummary, "auto">): string | null {
+  if (auto === null) return null;
+  return auto
+    ? "Claude Code decided on commands by itself, from the first approved step on."
+    : "Auto mode was not available, so Trama asked about each command.";
 }
 
 /**
@@ -136,7 +151,7 @@ function isModel(ran: string, chosen: string): boolean {
 /** A model that is known only by what `--model` received. */
 function named(value: string): Model {
   const alias = ALIASES.find((model) => model.value === value);
-  return alias ?? { value, name: modelName(value), efforts: LEVELS, earlier: true };
+  return alias ?? { value, name: modelName(value), efforts: LEVELS, auto: true, earlier: true };
 }
 
 const familyOf = ({ name }: Model): string => name.split(" ")[0] ?? name;

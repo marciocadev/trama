@@ -68,6 +68,12 @@ The permissions of the file are stored with its text, and whether it was a link.
 - **What the user asked to change** is one text in `plans.feedback`, which Claude reads, with the number and the title of each step that has a note. An `events` row of kind `plan.asked` keeps each note with the id of its step, for the app. It needed no migration, so version 0.4.0 still opens the project and shows the text.
 - **The list of models** comes from Claude Code, so that a new version needs no new Trama. The engine starts `claude -p` with `--input-format stream-json`, sends the `initialize` request of the [Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) and reads `models` from the answer (`packages/engine/src/models.ts`). No prompt is sent, so it uses nothing of the plan, and hooks, MCP servers and the storage of the session are off. Without an answer, the app offers the aliases, without versions.
 - **The model and the effort level** of a prompt are `events` too, for the same reason: `prompt.chosen` when the app sends it, and `prompt.ran` from the input of `PreToolUse` and `Stop`, only when it is different from the last one. What a subagent runs with is left out. The first message of `claude` has no level, so the app shows none before a prompt runs, and never works it out from the settings of the user.
+- **Auto mode** is a choice of the user, "Commands: Auto" in the prompt box, kept in `prompt.chosen`. Without it, every command asks. A run always starts in `manual`. When Claude starts the first approved step, `PreToolUse` gives no decision for `step_start`, Claude Code fires `PermissionRequest`, and the answer allows it with `setMode: auto` for the session. So a command before the approval still asks, and Claude cannot turn it on. In auto mode nothing asks when a hook is silent, so the hooks do more:
+  - An edit outside the scope waits for the user inside `PreToolUse`, with the same request in the app. Without an answer it is denied.
+  - Edits and commands are denied when the engine is gone or the prompt is closed.
+  - The copy of the plugin of that run gives `PreToolUse` 30 minutes and `onFailure: "block"`.
+  - `prompt.auto` keeps whether auto mode was on while a step was active. False means that Claude Code did not allow it, for example for the model or by a rule of the organization. Then it goes on asking, and the app says so.
+  - `bypassPermissions` is never offered.
 - **Failures** of a run are `events` of kind `prompt.failed`. Failures of a hook are `hook.failed`.
 
 ### When the engine dies
@@ -87,7 +93,7 @@ React page  ──invoke──►  Rust  ──stdin──►  engine (one per o
 - **Engines stay alive** when the user moves to another project, so its run goes on. An engine ends when its stdin closes, which also happens if the app crashes.
 - **Closing a project** closes the stdin of its engine (`engine_stop`), after a question when that stops a prompt of the app. Opening it again waits until the old engine is gone, because two would want the same database. The letters of the title bar are the open projects, up to four, and each keeps its colour (`open` in `src/lib/settings.ts`). A closed one stays in the list of the prompt box, still trusted.
 - **After the page reloads**, Rust hands it the engine that is already running.
-- **A folder is opened only after the user says they trust it.** `claude -p` runs the hooks and MCP servers of a project without asking. The page remembers the answer, the drafts, the model, the effort level and the recent and open projects in its local storage.
+- **A folder is opened only after the user says they trust it.** `claude -p` runs the hooks and MCP servers of a project without asking. The page remembers the answer, the drafts, the model, the effort level, who decides on commands and the recent and open projects in its local storage.
 - **In a normal browser**, `src/demo` takes the place of Tauri and the engine and speaks the same protocol. `?demo=` opens each situation: `empty`, `new`, `loading`, `missing`, `logged_out`, `already_open`, `stopped`, `no_node`, `running`, `permission`, `done`, `large`.
 - **The page freezes `Object.prototype` itself**, in `main.tsx`, after its libraries load. `freezePrototype` of Tauri does it before, and the graph library cannot start then. That only fails in the packaged app, so the page does the same everywhere. `src/lib/prototype.ts` also lets an object have its own `toString` or `constructor` by assignment, which the code editor does and a frozen prototype refuses.
 - **Notifications** go through a command of Rust, only when the window does not have the focus: when a plan or a permission waits, and when a prompt ends, also one from the terminal. A prompt that the user stopped, or that came from the history, sends none (`src/app/news.ts`). A click on one brings the window back.
@@ -213,6 +219,9 @@ The last test used a separate `CLAUDE_CONFIG_DIR` and a local fake of the Messag
 
 - **SessionStart runs before `system/init`.** The engine can check `hooks_seen_at` as soon as `init` arrives.
 - **`--permission-mode manual` is reported as `default`** in `system/init` and in hook inputs.
+- **Auto mode asks nobody by itself.** Measured on 2026-12-23 with 2.1.357. A silent `PreToolUse` lets an edit through. `"ask"` is a denial in `claude -p`, without a `PermissionRequest`, in the manual mode too. A `PreToolUse` that waits before it answers works. After three blocks in a row of the classifier, `PermissionRequest` is called again.
+- **`updatedPermissions` with `setMode`** in the answer to a `PermissionRequest` changes the mode in the middle of a run. Where auto mode is not available, the answer counts and the mode stays `default`.
+- **`onFailure` is ignored before 2.1.295**, and the hooks still load. Checked with 2.1.275.
 - **Trama's tools are deferred.** Claude calls `ToolSearch` before the first one, which costs one extra step per session.
 - **The bare `/on` is not a command**, because the skill has no `name` in its frontmatter. Do not add one: it would create a way to run the skill without the hook recognising it.
 - **Background results arrive as prompts.** In the interactive terminal, `plan_propose` moves to the background after two minutes. When it ends, Claude Code fires `UserPromptSubmit` with a text that starts with `<task-notification>`. The input has no other field to tell it apart, so the hook skips that prefix. In `-p` the call stays in the foreground.
@@ -227,8 +236,10 @@ The last test used a separate `CLAUDE_CONFIG_DIR` and a local fake of the Messag
 | `manual`        | not set     | Goes to the normal permission prompt |
 | `acceptEdits`   | not set     | **Goes through**                     |
 | `acceptEdits`   | `"block"`   | Blocked                              |
+| `auto`          | not set     | **Goes through**                     |
+| `auto`          | `"block"`   | Blocked                              |
 
-**Decision (2026-12-22):** `hooks.json` does not set `onFailure`. With `"block"`, a missing `node` would also stop edits in projects that do not use Trama, because the hook is what checks for `.trama/`, and the plugin must not interfere there. It would also need Claude Code 2.1.295 or later. The app runs in `manual` mode, so the gap only affects terminal users in `acceptEdits` mode. The plugin's README says so.
+**Decision (2026-12-22):** `hooks.json` does not set `onFailure`. With `"block"`, a missing `node` would also stop edits in projects that do not use Trama, because the hook is what checks for `.trama/`, and the plugin must not interfere there. It would also need Claude Code 2.1.295 or later. In the app, runs in `manual` mode ask, and runs in auto mode have a copy of the plugin with `"block"`. So the gap only affects terminal users in `acceptEdits` and `auto` mode. The plugin's README says so.
 
 ## Phase 1 results
 

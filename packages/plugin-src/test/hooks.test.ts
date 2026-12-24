@@ -9,6 +9,8 @@ import {
   getSession,
   openProjectDb,
   readGraph,
+  registerSession,
+  startStep,
 } from "@trama/core";
 import { decidePermission, undoChanges } from "@trama/core/decisions";
 import { describe, expect, test } from "vitest";
@@ -217,6 +219,133 @@ describe("the model and the level", () => {
     const strange = { ...write(root, "docs/a.md"), model: { id: "x" }, effort: "high" };
     expect(await before(root, strange)).toBe("allow");
     expect(setups(project)).toEqual([[]]);
+  });
+});
+
+describe("auto mode", () => {
+  const AUTO = { permission_mode: "auto" };
+  const start = (step_id: string) => ({
+    tool_name: "mcp__plugin_trama_trama__step_start",
+    tool_input: { session_id: "made up", step_id },
+    permission_mode: "default",
+  });
+
+  /** A prompt of the app with an approved step that did not start. */
+  function approved({ auto = true, scope = ["docs/**"] } = {}) {
+    const project = createProject();
+    const { db, root } = project;
+    registerSession(db, SESSION, null);
+    const runId = createAppPrompt(db, SESSION, "Work", { model: null, effort: null, auto });
+    beat(db, process.pid);
+    const plan = project.propose([step("docs", { scope })]);
+    project.approve(plan.planId);
+    const stepId = plan.id("docs");
+    const run = (event: string, input: Record<string, unknown>) =>
+      hook(root, event, input, { TRAMA_RUN_ID: runId });
+    const decision = async (input: Record<string, unknown>) =>
+      (await run("pre-tool-use", input)).output?.hookSpecificOutput ?? null;
+    const request = () =>
+      pollUntil(() => readGraph(db, root, runId).prompts[0]?.permissions[0] ?? null, {
+        everyMs: 25,
+        limitMs: 45_000,
+      });
+    const isAuto = () => readGraph(db, root, runId).prompts[0]?.auto;
+    return { ...project, runId, stepId, run, decision, request, isAuto };
+  }
+
+  test("starts with an approved step, through the answer to its permission", async () => {
+    const { run, decision, stepId } = approved();
+    // Silent, so that Claude Code asks: only the answer can change the mode.
+    expect(await decision(start(stepId))).toEqual({
+      hookEventName: "PreToolUse",
+      updatedInput: { session_id: SESSION, step_id: stepId },
+    });
+    const { output } = await run("permission-request", start(stepId));
+    expect(output.hookSpecificOutput.decision).toEqual({
+      behavior: "allow",
+      updatedPermissions: [{ type: "setMode", mode: "auto", destination: "session" }],
+    });
+    // It is on already.
+    expect(await decision({ ...start(stepId), ...AUTO })).toMatchObject({
+      permissionDecision: "allow",
+    });
+  });
+
+  test("does not start without the choice, or with a step that cannot start", async () => {
+    const manual = approved({ auto: false });
+    expect(await manual.decision(start(manual.stepId))).toMatchObject({
+      permissionDecision: "allow",
+    });
+    const { db, decision, stepId } = approved();
+    expect(await decision(start("ghost"))).toMatchObject({ permissionDecision: "allow" });
+    db.prepare("UPDATE steps SET status = 'proposed' WHERE id = ?").run(stepId);
+    expect(await decision(start(stepId))).toMatchObject({ permissionDecision: "allow" });
+  });
+
+  test("still needs an approved step for an edit, and closes .trama", async () => {
+    const { decision, db, root, stepId } = approved();
+    const edit = { ...write(root, "docs/a.md"), ...AUTO };
+    expect((await decision(edit)).permissionDecision).toBe("deny");
+    startStep(db, SESSION, stepId);
+    expect((await decision(edit)).permissionDecision).toBe("allow");
+    expect(await decision({ ...bash("ls"), ...AUTO })).toBeNull();
+    const closed = { ...write(root, ".trama/config.json"), ...AUTO };
+    expect((await decision(closed)).permissionDecision).toBe("deny");
+  });
+
+  test.each([true, false])("asks in the app outside the scope (allow: %s)", async (allow) => {
+    const { decision, db, root, stepId, request } = approved();
+    startStep(db, SESSION, stepId);
+    const waiting = decision({ ...write(root, "src/a.ts"), ...AUTO });
+    const asked = await request();
+    expect(asked).toMatchObject({ edit: { file: "src/a.ts", outOfScope: true } });
+    decidePermission(db, asked?.id ?? "", { allow, message: "Not there" });
+    expect(await waiting).toMatchObject(
+      allow
+        ? { permissionDecision: "allow" }
+        : { permissionDecision: "deny", permissionDecisionReason: "Not there" },
+    );
+  });
+
+  test("blocks everything when the app is gone, because nothing else asks", async () => {
+    const { decision, db, root, stepId, request } = approved();
+    startStep(db, SESSION, stepId);
+    const waiting = decision({ ...write(root, "src/a.ts"), ...AUTO });
+    await request();
+    db.prepare("UPDATE engine_heartbeat SET updated_at = ?").run(Date.now() - 60_000);
+    expect(await waiting).toMatchObject({ permissionDecision: "deny" });
+    for (const input of [write(root, "docs/a.md"), write(root, "src/a.ts"), bash("make")]) {
+      expect(await decision({ ...input, ...AUTO })).toMatchObject({ permissionDecision: "deny" });
+    }
+  });
+
+  test("blocks everything when the prompt is over", async () => {
+    const { decision, db, runId } = approved();
+    finishPrompt(db, runId, { kind: "interrupted" });
+    expect(await decision({ ...bash("make"), ...AUTO })).toMatchObject({
+      permissionDecision: "deny",
+    });
+  });
+
+  test("in a terminal asks there for an edit outside the scope, and says nothing of it", async () => {
+    const project = createProject();
+    const { root } = project;
+    project.work(["docs/**"]);
+    expect(await before(root, { ...write(root, "src/a.ts"), ...AUTO })).toBe("ask");
+    expect(await before(root, { ...write(root, "docs/a.md"), ...AUTO })).toBe("allow");
+    expect(await before(root, { ...bash("make"), ...AUTO })).toBeNull();
+    expect(readGraph(project.db, root, null).prompts[0]?.auto).toBeNull();
+  });
+
+  test("is known only from the work on a step on", async () => {
+    const { decision, db, stepId, isAuto } = approved();
+    await decision({ ...bash("ls"), permission_mode: "default" });
+    expect(isAuto()).toBeNull();
+    startStep(db, SESSION, stepId);
+    await decision({ ...bash("ls"), permission_mode: "default" });
+    expect(isAuto()).toBe(false);
+    await decision({ ...bash("ls"), ...AUTO });
+    expect(isAuto()).toBe(true);
   });
 });
 

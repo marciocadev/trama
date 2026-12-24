@@ -21,6 +21,7 @@ const Offered = z.object({
   resolvedModel: z.string().optional(),
   displayName: z.string(),
   supportedEffortLevels: z.array(z.string()).default([]),
+  supportsAutoMode: z.boolean().default(false),
   /** Not in the documents: the picker of the terminal keeps these apart. */
   overflow: z.boolean().default(false),
 });
@@ -57,13 +58,14 @@ function readModels(line: string): Model[] {
     const offered = Offered.safeParse(entry);
     // Trama has its own line for the default, which can be another model in the settings of the user.
     if (!offered.success || offered.data.value === "default") return [];
-    const { value, resolvedModel, displayName, supportedEffortLevels, overflow } = offered.data;
+    const { value, resolvedModel, displayName, supportedEffortLevels, ...rest } = offered.data;
     const model = Model.safeParse({
       value,
       // The name has to say the version, also where it is only "Opus".
       name: /\d/.test(displayName) ? displayName : modelName(resolvedModel ?? displayName),
       efforts: Effort.options.filter((effort) => supportedEffortLevels.includes(effort)),
-      earlier: overflow,
+      auto: rest.supportsAutoMode,
+      earlier: rest.overflow,
     });
     return model.success ? [model.data] : [];
   });

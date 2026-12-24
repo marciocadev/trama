@@ -2,6 +2,7 @@ import { authorsOf, type Version } from "@trama/core/authors";
 import {
   type Asked,
   type ChangeContent,
+  type Chosen,
   Effort,
   type Event,
   type FileReason,
@@ -44,14 +45,14 @@ type Decision = Extract<Request, { op: "plan.decide" }>["decision"];
 type Submission = Omit<Extract<Request, { op: "prompt.submit" }>, "id" | "op">;
 /** What Claude Code runs without a choice, in this demonstration. */
 const DEFAULTS = { model: "opus", effort: "medium" };
-const NOTHING: Setup = { model: null, effort: null };
+const NOTHING: Chosen = { model: null, effort: null, auto: false };
 const NEWEST: Record<string, string> = {
   opus: "claude-opus-5-6",
   sonnet: "claude-sonnet-5-6",
   fable: "claude-fable-5-2",
   haiku: "claude-haiku-5-5",
 };
-/** Without `xhigh` in Opus 4.6, and without any level in Haiku 4.5, as in Claude Code. */
+/** Without `xhigh` in Opus 4.6, and without any level or auto mode in Haiku 4.5, as in Claude Code. */
 export const DEMO_MODELS: Model[] = [
   ...Object.entries(NEWEST).map(([value, id]) => ({ value, id, earlier: false })),
   ...[
@@ -73,6 +74,7 @@ export const DEMO_MODELS: Model[] = [
     id === "claude-haiku-4-5"
       ? []
       : Effort.options.filter((level) => id !== "claude-opus-4-6" || level !== "xhigh"),
+  auto: id !== "claude-haiku-4-5",
   earlier,
 }));
 const setupOf = ({ model, effort }: Setup): Setup => {
@@ -223,8 +225,8 @@ export class DemoProject {
     };
   }
 
-  submit({ text, model, effort, resume }: Submission) {
-    const chosen = { model: model ?? null, effort: effort ?? null };
+  submit({ text, model, effort, auto = false, resume }: Submission) {
+    const chosen = { model: model ?? null, effort: effort ?? null, auto };
     const prompt = this.#add(text, { chosen, ...(resume ? { sessionId: resume } : {}) });
     this.#startNext();
     return { promptId: prompt.id };
@@ -355,6 +357,7 @@ export class DemoProject {
       createdAt: Date.now(),
       chosen: null,
       ran: [],
+      auto: null,
       sessionId: crypto.randomUUID(),
       resumable: true,
       imported: false,
@@ -409,7 +412,7 @@ export class DemoProject {
   /** Puts the last prompt in the middle of something. */
   #play(scene: Scene): void {
     if (scene === "done") {
-      const chosen = { model: "opus", effort: "high" };
+      const chosen = { model: "opus", effort: "high", auto: false };
       const prompt = this.#add(RESET_PROMPT, { status: "running", chosen, ran: [setupOf(chosen)] });
       this.#propose(prompt.id, resetPlan(lastStepOf(10)), "approved");
       this.#setSteps(prompt.id, () => ({ status: "approved" }));
@@ -523,7 +526,8 @@ export class DemoProject {
       status: accepted.has(id) ? "approved" : "skipped",
       criteria: criteria.filter((criterion) => !dropped.has(criterion.id)),
     }));
-    this.#change(promptId, { status: "running" });
+    const { chosen } = this.#get(promptId);
+    this.#change(promptId, { status: "running", auto: chosen?.auto ? true : null });
     for (const { id, ordinal } of this.#get(promptId).steps) {
       if (!accepted.has(id)) continue;
       this.#setSteps(promptId, (step) => (step.id === id ? { status: "running" } : {}));
@@ -572,8 +576,10 @@ export class DemoProject {
         },
       },
     ];
-    this.#change(promptId, { permissions: requests });
-    await Promise.all(requests.map(({ id }) => this.#ask(id)));
+    // In auto mode only the edit outside the scope of the step asks.
+    const asked = requests.filter(({ edit }) => edit !== null || !this.#get(promptId).auto);
+    this.#change(promptId, { permissions: asked });
+    await Promise.all(asked.map(({ id }) => this.#ask(id)));
   }
 
   /** Ends a step, with its files and what Claude says about its criteria. */

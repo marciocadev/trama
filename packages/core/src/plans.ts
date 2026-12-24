@@ -354,42 +354,58 @@ function words(text: string): Set<string> {
 
 export function startStep(db: Db, sessionId: string, stepId: string): void {
   transaction(db, () => {
-    const step = requireStep(db, stepId);
-    if (!getSession(db, sessionId)) {
-      throw new RuleError("Trama does not know this session. Ask the user to type /trama:on.");
-    }
-    checkRunIsOpen(db, sessionId);
-    if (step.kind === "constraint") {
-      throw new RuleError(
-        `"${step.title}" is a constraint: respect it while you work on the other steps, then call step_finish on it with the evidence.`,
-      );
-    }
-    if (!["approved", "running", "failed"].includes(step.status)) {
-      throw new RuleError(
-        `Step "${step.title}" is ${step.status}. Only an approved step can start: call plan_propose for new work, or plan_wait if the plan is still pending.`,
-      );
-    }
-    const active = activeStep(db, sessionId);
-    if (active && active.id !== step.id) {
-      throw new RuleError(
-        `Step "${active.title}" (${active.id}) is still active. Call step_finish on it before you start another one.`,
-      );
-    }
-    const missing = dependenciesOf(db, step.id).filter(
-      // A constraint is only checked at the end, so it cannot hold back other steps.
-      (dependency) => dependency.kind !== "constraint" && dependency.status !== "done",
-    );
-    if (missing.length > 0) {
-      throw new RuleError(
-        `Step "${step.title}" depends on steps that are not done: ${missing.map(describe).join(", ")}. Finish them first.`,
-      );
-    }
+    const step = checkCanStart(db, sessionId, stepId);
     db.prepare(
       `UPDATE steps SET status = 'running', started_at = coalesce(started_at, ?), finished_at = NULL
        WHERE id = ?`,
     ).run(Date.now(), step.id);
     db.prepare("UPDATE sessions SET active_step_id = ? WHERE id = ?").run(step.id, sessionId);
   });
+}
+
+/** Whether `startStep` would accept it: the user approved it, and it is its turn. */
+export function canStartStep(db: Db, sessionId: string, stepId: string): boolean {
+  try {
+    checkCanStart(db, sessionId, stepId);
+    return true;
+  } catch (error) {
+    if (error instanceof RuleError) return false;
+    throw error;
+  }
+}
+
+function checkCanStart(db: Db, sessionId: string, stepId: string): Step {
+  const step = requireStep(db, stepId);
+  if (!getSession(db, sessionId)) {
+    throw new RuleError("Trama does not know this session. Ask the user to type /trama:on.");
+  }
+  checkRunIsOpen(db, sessionId);
+  if (step.kind === "constraint") {
+    throw new RuleError(
+      `"${step.title}" is a constraint: respect it while you work on the other steps, then call step_finish on it with the evidence.`,
+    );
+  }
+  if (!["approved", "running", "failed"].includes(step.status)) {
+    throw new RuleError(
+      `Step "${step.title}" is ${step.status}. Only an approved step can start: call plan_propose for new work, or plan_wait if the plan is still pending.`,
+    );
+  }
+  const active = activeStep(db, sessionId);
+  if (active && active.id !== step.id) {
+    throw new RuleError(
+      `Step "${active.title}" (${active.id}) is still active. Call step_finish on it before you start another one.`,
+    );
+  }
+  const missing = dependenciesOf(db, step.id).filter(
+    // A constraint is only checked at the end, so it cannot hold back other steps.
+    (dependency) => dependency.kind !== "constraint" && dependency.status !== "done",
+  );
+  if (missing.length > 0) {
+    throw new RuleError(
+      `Step "${step.title}" depends on steps that are not done: ${missing.map(describe).join(", ")}. Finish them first.`,
+    );
+  }
+  return step;
 }
 
 /** Closes a step. It is `failed` when a criterion was not met. */

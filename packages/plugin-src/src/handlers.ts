@@ -1,5 +1,6 @@
 import {
   activeStep,
+  canStartStep,
   closeSession,
   currentPrompt,
   type Db,
@@ -15,6 +16,7 @@ import {
   markUndosDelivered,
   projectPath,
   readPermission,
+  recordAuto,
   recordCutOffTools,
   recordPendingTools,
   recordPrompt,
@@ -24,6 +26,7 @@ import {
   registerSession,
   releaseStep,
   requestPermission,
+  setupsOf,
   snapshotFile,
   snapshotGit,
   snapshotPrompt,
@@ -45,6 +48,7 @@ export const ENABLE_COMMAND = /^\/trama:on(?:\s+|$)/;
 const BACKGROUND_RESULT = "<task-notification>";
 /** Below the 1800 s of hooks.json, so the request is marked as expired before the hook is killed. */
 const PERMISSION_LIMIT_MS = 1_790_000;
+const CLOSED = "This prompt was closed in Trama.";
 
 export const Input = z.object({
   session_id: z.string(),
@@ -55,6 +59,8 @@ export const Input = z.object({
   tool_use_id: z.string().default(""),
   stop_hook_active: z.boolean().default(false),
   last_assistant_message: z.string().nullable().default(null),
+  /** `default` is the manual one. */
+  permission_mode: z.string().nullable().catch(null).default(null),
   /** Only inside a subagent. */
   agent_id: z.string().nullable().catch(null).default(null),
   // Not in every event, version or model. They are only shown, so no edit may fail for them.
@@ -121,20 +127,51 @@ function userPromptSubmit({ db, root, input, runId }: Context): Output {
 
 /** A subagent has its own model and level, which say nothing about the prompt. */
 function noteSetup({ db, input }: Context): void {
-  const { model, effort, agent_id, session_id } = input;
-  if (agent_id !== null || (model === null && effort === null)) return;
+  const { model, effort, agent_id, session_id, permission_mode } = input;
   const prompt = currentPrompt(db, session_id);
-  if (prompt) recordRan(db, prompt, { model, effort: effort?.level ?? null });
+  if (agent_id !== null || !prompt) return;
+  if (model !== null || effort !== null) {
+    recordRan(db, prompt, { model, effort: effort?.level ?? null });
+  }
+  if (permission_mode !== null && choseAuto(db, session_id) && activeStep(db, session_id)) {
+    recordAuto(db, prompt, permission_mode === "auto");
+  }
 }
 
-function preToolUse(context: Context): Output {
-  const { db, root, input } = context;
+function choseAuto(db: Db, sessionId: string): boolean {
+  const prompt = currentPrompt(db, sessionId);
+  return prompt !== null && setupsOf(db, prompt.id).chosen?.auto === true;
+}
+
+/**
+ * Whether this call is the one that turns auto mode on. Until the user has approved a step, commands
+ * ask as always: one of them could change files, and no plan would explain it.
+ */
+function turnsAutoOn({ db, input }: Context): boolean {
+  return (
+    input.tool_name === `${TRAMA_TOOL}step_start` &&
+    input.permission_mode !== "auto" &&
+    choseAuto(db, input.session_id) &&
+    canStartStep(db, input.session_id, String(input.tool_input.step_id))
+  );
+}
+
+async function preToolUse(context: Context): Promise<Output> {
+  const { db, root, input, runId } = context;
   noteSetup(context);
   const sessionId = input.session_id;
   if (input.tool_name.startsWith(TRAMA_TOOL)) {
-    return decide("allow", "Trama tool", {
-      updatedInput: { ...input.tool_input, session_id: sessionId },
-    });
+    const updatedInput = { ...input.tool_input, session_id: sessionId };
+    // Only the answer to a permission request can change the mode. Without a decision, there is one.
+    return turnsAutoOn(context)
+      ? { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput } }
+      : decide("allow", "Trama tool", { updatedInput });
+  }
+
+  const isAuto = input.permission_mode === "auto";
+  // Nothing else stops Claude in auto mode when the app is gone, because nothing asks.
+  if (isAuto && runId !== null && (isRunClosed(db, sessionId) || !isEngineAlive(db))) {
+    return decide("deny", CLOSED);
   }
 
   if (isShell(input.tool_name)) {
@@ -159,10 +196,18 @@ function preToolUse(context: Context): Output {
     );
   }
   snapshotFile(db, { root, sessionId, toolUseId: input.tool_use_id, file });
-  // Outside the scope the hook stays silent, and Claude Code asks the user.
-  return path !== null && isInScope(step.scope, path)
-    ? decide("allow", `Within the step "${step.title}"`)
-    : null;
+  if (path !== null && isInScope(step.scope, path)) {
+    return decide("allow", `Within the step "${step.title}"`);
+  }
+  // Outside the scope the hook stays silent, and Claude Code asks the user. In auto mode it would
+  // not. "ask" makes it do so in a terminal, but is a denial in the runs of the app.
+  if (!isAuto) return null;
+  if (runId === null) return decide("ask", `Outside the scope of the step "${step.title}"`);
+  const answer = await askInTrama(context);
+  if (answer === null) return decide("deny", "Nobody answered in Trama, so this edit was blocked.");
+  return answer.allowed
+    ? decide("allow", "The user allowed this in Trama.")
+    : decide("deny", answer.message);
 }
 
 function postToolUse({ db, root, input }: Context): Output {
@@ -170,13 +215,32 @@ function postToolUse({ db, root, input }: Context): Output {
   return null;
 }
 
-async function permissionRequest({ db, input, runId }: Context): Promise<Output> {
+async function permissionRequest(context: Context): Promise<Output> {
+  const { db, input, runId } = context;
   // Prompts sent from the terminal are answered in the terminal.
   if (runId === null || !isEngineAlive(db)) return null;
   if (isRunClosed(db, input.session_id)) {
-    return answerPermission({ behavior: "deny", message: "This prompt was closed in Trama." });
+    return answerPermission({ behavior: "deny", message: CLOSED });
   }
+  if (turnsAutoOn(context)) {
+    // Where auto mode is not available, Claude Code stays in the manual one and goes on asking.
+    return answerPermission({
+      behavior: "allow",
+      updatedPermissions: [{ type: "setMode", mode: "auto", destination: "session" }],
+    });
+  }
+  const answer = await askInTrama(context);
+  if (answer === null) return null;
+  return answerPermission(
+    answer.allowed ? { behavior: "allow" } : { behavior: "deny", message: answer.message },
+  );
+}
 
+/** Shows the request in the app and waits. Null when nobody answered. */
+async function askInTrama({
+  db,
+  input,
+}: Context): Promise<{ allowed: boolean; message: string } | null> {
   const requestId = requestPermission(db, {
     sessionId: input.session_id,
     toolName: input.tool_name,
@@ -195,11 +259,10 @@ async function permissionRequest({ db, input, runId }: Context): Promise<Output>
     expirePermission(db, requestId);
     return null;
   }
-  return answerPermission(
-    answer.status === "allowed"
-      ? { behavior: "allow" }
-      : { behavior: "deny", message: answer.message ?? "The user declined this in Trama." },
-  );
+  return {
+    allowed: answer.status === "allowed",
+    message: answer.message ?? "The user declined this in Trama.",
+  };
 }
 
 function stop(context: Context): Output {
@@ -254,7 +317,7 @@ function editedFile(input: Input): string {
 }
 
 export function decide(
-  permissionDecision: "allow" | "deny",
+  permissionDecision: "allow" | "deny" | "ask",
   permissionDecisionReason: string,
   extra: Record<string, unknown> = {},
 ): Output {
@@ -268,7 +331,11 @@ export function decide(
   };
 }
 
-function answerPermission(decision: { behavior: "allow" | "deny"; message?: string }): Output {
+function answerPermission(decision: {
+  behavior: "allow" | "deny";
+  message?: string;
+  updatedPermissions?: object[];
+}): Output {
   return { hookSpecificOutput: { hookEventName: "PermissionRequest", decision } };
 }
 

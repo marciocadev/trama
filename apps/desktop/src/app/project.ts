@@ -186,6 +186,7 @@ export class Project {
     options: {
       model: string | null;
       effort: Effort | null;
+      auto: boolean;
       history: boolean;
       resume?: string;
     },
@@ -199,6 +200,7 @@ export class Project {
       text,
       ...(options.model ? { model: options.model } : {}),
       ...(options.effort ? { effort: options.effort } : {}),
+      ...(options.auto ? { auto: true } : {}),
       ...(options.resume ? { resume: options.resume } : {}),
     });
     this.store.update({ selectedId: promptId });

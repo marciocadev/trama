@@ -5,6 +5,7 @@ import {
   finishPrompt,
   getPrompt,
   readGraph,
+  recordAuto,
   recordRan,
   setupsOf,
   touchedSince,
@@ -22,11 +23,16 @@ function ran(db: Db, promptId: string, setup: typeof HIGH): void {
 describe("the model and the level of a prompt", () => {
   test("keep what the user chose, also when it was nothing", () => {
     const { db } = createProject();
-    const chosen = { model: "opus", effort: "max" };
-    expect(setupsOf(db, createAppPrompt(db, SESSION, "One", chosen))).toEqual({ chosen, ran: [] });
-    expect(setupsOf(db, createAppPrompt(db, SESSION, "Two"))).toEqual({
-      chosen: { model: null, effort: null },
+    const chosen = { model: "opus", effort: "max", auto: true };
+    expect(setupsOf(db, createAppPrompt(db, SESSION, "One", chosen))).toEqual({
+      chosen,
       ran: [],
+      auto: null,
+    });
+    expect(setupsOf(db, createAppPrompt(db, SESSION, "Two"))).toEqual({
+      chosen: { model: null, effort: null, auto: false },
+      ran: [],
+      auto: null,
     });
   });
 
@@ -55,6 +61,19 @@ describe("the model and the level of a prompt", () => {
     finishPrompt(db, promptId, { kind: "completed", answer: "Done" });
     ran(db, promptId, MAX);
     expect(setupsOf(db, promptId).ran).toEqual([HIGH]);
+  });
+
+  test("say whether auto mode was on, and what an earlier Trama wrote did not choose it", () => {
+    const { db } = createProject();
+    const promptId = createAppPrompt(db, SESSION, "One");
+    const prompt = getPrompt(db, promptId);
+    if (!prompt) throw new Error("No prompt");
+    recordAuto(db, prompt, false);
+    recordAuto(db, prompt, true);
+    db.prepare("UPDATE events SET detail = ? WHERE kind = 'prompt.chosen'").run(
+      JSON.stringify({ model: "opus", effort: null }),
+    );
+    expect(setupsOf(db, promptId)).toMatchObject({ chosen: { auto: false }, auto: true });
   });
 
   test("need no new version of the database", () => {

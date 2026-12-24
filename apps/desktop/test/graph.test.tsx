@@ -15,6 +15,7 @@ import { App } from "../src/app/App.tsx";
 import { Controller, ControllerProvider } from "../src/app/controller.ts";
 import { folderName } from "../src/app/project.ts";
 import { createDemo } from "../src/demo/backend.ts";
+import { PermissionCard } from "../src/features/detail/PermissionCard.tsx";
 
 /** The Graph tab over the demonstration project, whose last prompt is in the given situation. */
 async function open(situation: string | null = null) {
@@ -357,6 +358,41 @@ describe("while Claude works", () => {
       { requestId: "prompt-0012-permission-1", allow: false },
       { requestId: "prompt-0012-permission-2", allow: true },
     ]);
+  });
+
+  test("in auto mode only the edit outside the scope asks, and the prompt says it later", async () => {
+    const { user, controller } = await open();
+    act(() => controller.setAuto(true));
+    await user.keyboard("{Control>}n{/Control}Add a login{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+    const card = within(await screen.findByRole("region", { name: "Permission request" }));
+    expect(card.getByRole("heading", { name: "Claude wants to change a file" })).toBeTruthy();
+    expect(card.queryByText(/more after this/)).toBeNull();
+    fireEvent.click(node("Prompt P13"));
+    expect(await detail().findByText(/^Claude Code decided on commands by itself/)).toBeTruthy();
+  });
+
+  test.each([
+    [null, "Auto starts with the first step that you approve."],
+    [true, "Claude Code did not approve this one by itself."],
+    [false, "Auto mode is not available for this prompt, so Trama asks."],
+  ])("a command that asks in auto mode says why (on: %s)", async (auto, reason) => {
+    const { controller } = await open("permission");
+    await screen.findByRole("region", { name: "Permission request" });
+    const { graphs, selectedId } = controller.store.get().project?.store.get() ?? {};
+    const prompt = graphs?.[selectedId ?? ""];
+    if (!prompt) throw new Error("No prompt");
+    const chosen = { model: null, effort: null, auto: true };
+    const { rerender } = render(<PermissionCard prompt={{ ...prompt, chosen, auto }} />, {
+      wrapper: ({ children }) => (
+        <ControllerProvider value={controller}>{children}</ControllerProvider>
+      ),
+    });
+    expect(screen.getByText(reason)).toBeTruthy();
+    rerender(
+      <PermissionCard prompt={{ ...prompt, chosen: { ...chosen, auto: false }, auto: null }} />,
+    );
+    expect(screen.queryByText(reason)).toBeNull();
   });
 
   test("the user is told once when a plan or a permission waits", async () => {
