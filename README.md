@@ -10,6 +10,7 @@ Trama is a desktop app for Claude Code. You write a prompt, see how Claude split
 - **Choose who decides on commands.** With "Ask me", you answer each command in the app, once or always for that kind of command. With "Auto", Claude Code decides, once you approve a step. The plan and the edits outside it still ask you. Auto is not a guarantee of safety: a command that it lets through can change files outside the plan, and Trama shows them as out of scope.
 - **Read the code without leaving.** The **Code** tab has the files of the project, and marks the ones that a prompt changed. Beside each line is the step that wrote it, and on the right, why.
 - **Find out why a file changed.** Each step has the files it wrote, their diffs and how its criteria were checked. Changes outside the plan stand out, and any file opens in your editor at the line that changed.
+- **Know what a prompt used.** Each one says how long Claude worked, the tokens of each model and an estimated cost. "Usage…" in the "…" menu adds up the week and the month of the project.
 - **Undo what you do not want.** Put back a whole step or one of its files. Trama shows what will happen first, and never writes over a file that changed since.
 
 ![The same prompt when it is done, with the files of a step](docs/images/done.png)

@@ -15,9 +15,12 @@ import { z } from "zod";
 
 const TRAMA = "mcp__plugin_trama_trama__";
 const args = process.argv.slice(2);
+/** Before 2.1.277, a conversation that continued did not count what it had spent. */
+const OLD_VERSION = "2.1.276";
+const VERSION = process.env.FAKE_VERSION ?? "2.1.356";
 
 if (args[0] === "--version") {
-  console.log("2.1.356 (Claude Code)");
+  console.log(`${VERSION} (Claude Code)`);
   process.exit(0);
 }
 if (args[0] === "auth") {
@@ -459,6 +462,9 @@ const SCENARIOS: Record<string, (prompt: string) => Promise<string>> = {
 
   limit: async () => {
     emit({ type: "rate_limit_event", rate_limit_info: { status: "rejected" } });
+    // Claude Code writes the error as if Claude had said it.
+    const content = [{ type: "text", text: "You've hit your limit" }];
+    emit({ type: "assistant", error: "rate_limit", message: { content } });
     throw new Error("You've hit your limit");
   },
 
@@ -468,9 +474,42 @@ const SCENARIOS: Record<string, (prompt: string) => Promise<string>> = {
   },
 };
 
-async function finish(result: object): Promise<void> {
+/** What each answer uses. The subagent only shows up in `modelUsage`. */
+const USED = {
+  [setup.model]: { inputTokens: 10, outputTokens: 200, cacheReadInputTokens: 9_000, costUSD: 0.25 },
+  "claude-haiku-4-5": { inputTokens: 5, outputTokens: 20, cacheReadInputTokens: 0, costUSD: 0.01 },
+};
+
+/** Adds this run to what the conversation had spent, and saves it for the next one, as Claude does. */
+function addUp(): Record<string, object> {
+  const saved = join(cwd, `.git/spent-${sessionId}.json`);
+  const continues = flags.resume && VERSION !== OLD_VERSION && existsSync(saved);
+  const total: Record<string, Record<string, unknown>> = continues
+    ? JSON.parse(readFileSync(saved, "utf8"))
+    : {};
+  for (const [model, used] of Object.entries(USED)) {
+    const before = total[model] ?? {};
+    const sum = Object.entries(used).map(([key, value]) => [key, value + Number(before[key] ?? 0)]);
+    total[model] = {
+      ...Object.fromEntries(sum),
+      cacheCreationInputTokens: 500 + Number(before.cacheCreationInputTokens ?? 0),
+      webSearchRequests: 0,
+      contextWindow: 1_000_000,
+      costBasis: "list",
+    };
+  }
+  if (existsSync(dirname(saved))) writeFileSync(saved, JSON.stringify(total));
+  return total;
+}
+
+async function finish(result: { subtype: string; is_error: boolean; [key: string]: unknown }) {
   await runHook("SessionEnd", { reason: "other" });
-  emit({ type: "result", num_turns: 1, ...result });
+  // An error of the API has used nothing. A run that the user interrupts has.
+  const modelUsage = result.is_error && result.subtype === "success" ? {} : addUp();
+  const costs = Object.values(modelUsage).map((used) => ("costUSD" in used ? used.costUSD : 0));
+  const total_cost_usd = costs.reduce((sum: number, cost) => sum + Number(cost), 0);
+  const usage = { input_tokens: 10, output_tokens: 200 };
+  emit({ type: "result", num_turns: 1, usage, modelUsage, total_cost_usd, ...result });
   await mcp.close();
 }
 
@@ -491,6 +530,7 @@ await mcp.connect(
 emit({
   type: "system",
   subtype: "init",
+  claude_code_version: VERSION,
   plugins: process.env.FAKE_NO_PLUGIN ? [] : [{ name: "trama", path: plugin }],
   mcp_servers: [{ name: "plugin:trama:trama", status: process.env.FAKE_MCP_STATUS ?? "connected" }],
 });

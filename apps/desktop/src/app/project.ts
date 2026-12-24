@@ -12,6 +12,7 @@ import type {
   PromptGraph,
   PromptSummary,
   UndoPlan,
+  UsageTotal,
 } from "@trama/core/protocol";
 import { type Backend, BackendError, type EngineOutput } from "../lib/backend.ts";
 import { newestFirst } from "../lib/order.ts";
@@ -243,6 +244,10 @@ export class Project {
 
   async undo(changeIds: string[]): Promise<void> {
     await this.#connected.request("undo.apply", { changeIds });
+  }
+
+  usageSince(since: number): Promise<UsageTotal> {
+    return this.#connected.request("usage.total", { since });
   }
 
   async loadMore(): Promise<void> {

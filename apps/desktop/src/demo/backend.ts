@@ -137,6 +137,7 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
         "change.assign": ({ changeId, stepId }) => project.assign(changeId, stepId),
         "undo.preview": ({ changeIds }) => project.previewUndo(changeIds),
         "undo.apply": ({ changeIds }) => project.undo(changeIds),
+        "usage.total": ({ since }) => project.usage(since),
         "models.list": () => ({ models: DEMO_MODELS }),
         "files.search": ({ query }) => project.search(query),
         "files.list": () => ({ files: project.files(), truncated: false }),

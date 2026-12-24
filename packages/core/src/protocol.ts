@@ -67,6 +67,7 @@ export const Request = z.discriminatedUnion("op", [
   z.object({ id, op: z.literal("undo.preview"), changeIds: z.array(z.string()).min(1) }),
   z.object({ id, op: z.literal("undo.apply"), changeIds: z.array(z.string()).min(1) }),
   z.object({ id, op: z.literal("models.list") }),
+  z.object({ id, op: z.literal("usage.total"), since: z.number().int() }),
   z.object({ id, op: z.literal("files.search"), query: z.string() }),
   z.object({ id, op: z.literal("files.list") }),
   z.object({ id, op: z.literal("file.read"), file: z.string().min(1) }),
@@ -261,6 +262,35 @@ export const PermissionView = z.object({
 });
 export type PermissionView = z.infer<typeof PermissionView>;
 
+/** What a model used. The cache has other prices, so its tokens are never added to the others. */
+export const ModelUsage = z.object({
+  /** "Opus 5.6". */
+  name: z.string(),
+  input: z.number(),
+  cacheRead: z.number(),
+  cacheWrite: z.number(),
+  output: z.number(),
+  /** An estimate of Claude Code, in dollars. Null when it has no price for the model. */
+  cost: z.number().nullable(),
+});
+export type ModelUsage = z.infer<typeof ModelUsage>;
+
+export const Usage = z.object({
+  /** In milliseconds, without the time that Claude waited for the user. */
+  worked: z.number(),
+  /** With the subagents. The dearest comes first. Empty when that is not known. */
+  models: z.array(ModelUsage),
+});
+export type Usage = z.infer<typeof Usage>;
+
+export const UsageTotal = Usage.extend({
+  /** How many prompts are in `models`. */
+  prompts: z.number(),
+  /** How many ended and are not there, such as the ones of the terminal. */
+  missing: z.number(),
+});
+export type UsageTotal = z.infer<typeof UsageTotal>;
+
 export const PromptGraph = PromptSummary.extend({
   /** Send it as `resume` to continue the conversation. */
   sessionId: z.string(),
@@ -271,6 +301,8 @@ export const PromptGraph = PromptSummary.extend({
   answer: z.string().nullable(),
   failure: Failure.nullable(),
   finishedAt: z.number().nullable(),
+  /** What only this prompt used, once it is over. Null when nothing is known. */
+  usage: Usage.nullable(),
   /** Approved plans and the last one, oldest first. */
   plans: z.array(PlanView),
   steps: z.array(StepView),
@@ -411,6 +443,7 @@ export const RESPONSE_DATA = {
   "undo.preview": UndoPlan,
   "undo.apply": Done,
   "models.list": z.object({ models: z.array(Model) }),
+  "usage.total": UsageTotal,
   "files.search": z.object({ files: z.array(z.string()) }),
   "files.list": FileList,
   "file.read": FileText,

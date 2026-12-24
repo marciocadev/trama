@@ -15,3 +15,4 @@ export * from "./revision.ts";
 export * from "./scope.ts";
 export * from "./sessions.ts";
 export * from "./setups.ts";
+export * from "./usage.ts";

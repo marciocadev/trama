@@ -20,10 +20,12 @@ import {
   readGraph,
   recentEngines,
   recordCutOffTools,
+  recordUsed,
   setPromptStatus,
   stopBeating,
   toSummary,
   touchedSince,
+  usageSince,
 } from "@trama/core";
 import {
   assignChange,
@@ -124,7 +126,7 @@ export class Engine {
   /** Stops the current run and closes the database. Nothing is left running. */
   async close(): Promise<void> {
     this.#closing = true;
-    for (const { promptId } of this.#queue.splice(0)) this.#finish(promptId);
+    for (const { promptId } of this.#queue.splice(0)) this.#dismiss(promptId);
     this.#active?.run.cancel();
     await this.#active?.closed;
     for (const timer of this.#timers) clearInterval(timer);
@@ -160,7 +162,7 @@ export class Engine {
       const queued = this.#queue.findIndex((turn) => turn.promptId === promptId);
       if (queued !== -1) {
         this.#queue.splice(queued, 1);
-        this.#finish(promptId);
+        this.#dismiss(promptId);
       } else if (this.#active?.promptId === promptId) {
         this.#active.run.cancel();
       } else {
@@ -201,6 +203,7 @@ export class Engine {
       undoChanges(this.#database, this.#options.root, changeIds);
       return {};
     },
+    "usage.total": ({ since }) => usageSince(this.#database, since),
     "models.list": async () => ({ models: await listModels(this.#options) }),
     "files.search": ({ query }) => ({ files: searchFiles(this.#options.root, query) }),
     "files.list": () => listFiles(this.#options.root),
@@ -245,7 +248,9 @@ export class Engine {
     // The process that was running these is gone.
     for (const prompt of listPrompts(db, { limit: -1 })) {
       const open = ["queued", "reading", "awaiting_approval", "running"].includes(prompt.status);
-      if (prompt.source === "app" && open) finishPrompt(db, prompt.id, { kind: "interrupted" });
+      if (prompt.source !== "app" || !open) continue;
+      if (prompt.status === "queued") recordUsed(db, prompt.id, null);
+      finishPrompt(db, prompt.id, { kind: "interrupted" });
     }
     const { prompts, touched } = touchedSince(db, 0);
     for (const { id, status } of prompts) this.#statuses.set(id, status);
@@ -293,6 +298,7 @@ export class Engine {
     } catch (error) {
       // For example, there is no space for the copy of the plugin.
       const failure = { code: "claude_error" as const, message: errorMessage(error) };
+      recordUsed(this.#database, promptId, null);
       finishPrompt(this.#database, promptId, { kind: "failed", failure });
       this.#startNext();
       return;
@@ -304,6 +310,7 @@ export class Engine {
       }))
       .then((outcome) => {
         const { root } = this.#options;
+        this.#guarded(() => recordUsed(this.#database, promptId, run.used()));
         this.#guarded(() => recordCutOffTools(this.#database, { root, sessionId: turn.sessionId }));
         this.#guarded(() => finishPrompt(this.#database, promptId, outcome));
         this.#active = null;
@@ -313,7 +320,9 @@ export class Engine {
     this.#active = { promptId, run, closed };
   }
 
-  #finish(promptId: string): void {
+  /** Ends a prompt that Claude did not start. */
+  #dismiss(promptId: string): void {
+    this.#guarded(() => recordUsed(this.#database, promptId, null));
     this.#guarded(() => finishPrompt(this.#database, promptId, { kind: "interrupted" }));
   }
 

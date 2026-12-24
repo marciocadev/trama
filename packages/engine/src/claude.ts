@@ -2,12 +2,19 @@ import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { extname } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { type Effort, type Failure, getSession, openProjectDb } from "@trama/core";
+import {
+  type Effort,
+  type Failure,
+  getSession,
+  openProjectDb,
+  type Run,
+  type Spent,
+} from "@trama/core";
 import type { ProjectView } from "@trama/core/protocol";
 import { z } from "zod";
 import { findClaude } from "./find.ts";
 import { copyPlugin, deletePlugin } from "./plugin.ts";
-import { type Message, parseMessage } from "./stream.ts";
+import { type Message, parseMessage, spentIn } from "./stream.ts";
 
 const run = promisify(execFile);
 
@@ -16,6 +23,8 @@ const KILL_AFTER_MS = 5_000;
 const HOOKS_WAIT_MS = 3_000;
 const STDERR_KEPT = 4_000;
 const ANSWER_LIMIT = 16 * 1024 * 1024;
+/** From this version on, a conversation that continues counts what it had spent before. */
+const ADDS_UP_SINCE = "2.1.277";
 
 export type ClaudeOptions = {
   /** Null looks for the installed one. */
@@ -99,6 +108,9 @@ export class ClaudeRun {
   #limited = false;
   #loggedOut = false;
   #result: Extract<Message, { type: "result" }> | null = null;
+  #worked = false;
+  #spent: Spent[] | null = null;
+  #addsUp = true;
   #stderr = "";
   #killTimer: NodeJS.Timeout | undefined;
 
@@ -127,6 +139,17 @@ export class ClaudeRun {
       windowsHide: true,
     });
     this.finished = this.#follow(turn.prompt).finally(() => deletePlugin(this.#plugin));
+  }
+
+  /** What the run used, once it is over. Null when Claude did nothing, as when nobody is signed in. */
+  used(): Run | null {
+    if (!this.#worked && !this.#spent) return null;
+    return {
+      startedAt: this.#startedAt,
+      endedAt: Date.now(),
+      spent: this.#spent,
+      addsUp: this.#addsUp,
+    };
   }
 
   cancel(): void {
@@ -161,16 +184,22 @@ export class ClaudeRun {
     if (!message) return;
     switch (message.type) {
       case "system":
-        if (message.subtype === "init") await this.#checkPlugin(message);
+        if (message.subtype !== "init") break;
+        this.#addsUp = !isBefore(message.claude_code_version, ADDS_UP_SINCE);
+        await this.#checkPlugin(message);
         break;
       case "rate_limit_event":
         this.#limited = message.rate_limit_info.status === "rejected";
         break;
       case "assistant":
         if (message.error === "authentication_failed") this.#loggedOut = true;
+        // Claude Code writes its own errors as if they were an answer.
+        this.#worked ||= message.error === undefined;
         break;
       case "result":
         this.#result = message;
+        // Work in the background may add another one, with more. The one of a crash has only zeros.
+        if (spentIn(message).length > 0) this.#spent = spentIn(message);
         break;
       case "stream_event":
         break;
@@ -262,3 +291,6 @@ export class ClaudeRun {
     }
   }
 }
+
+const isBefore = (version: string | undefined, other: string): boolean =>
+  version?.localeCompare(other, "en", { numeric: true }) === -1;

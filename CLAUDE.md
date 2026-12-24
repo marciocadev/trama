@@ -21,6 +21,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - `apps/desktop`: the window. `src` is React, `src-tauri` is Rust.
   - `src/app/controller.ts` has every action of the user; components call it and follow its store.
   - `src/features/graph` draws the graph, `plan` approves it, `detail` shows steps, diffs and permissions.
+  - `src/features/usage` shows the time, the tokens and the estimated cost of a prompt and of the project.
   - `src/features/code` shows the files, their code and which step wrote each line. Only its `monaco.ts` knows Monaco, and loads with the tab or with a diff.
   - `src-tauri/src/wsl.rs` starts the engine inside WSL, and `login.sh` finds the user's `PATH`.
   - `src/lib/editors.ts` knows how each editor opens a file, and `src-tauri/src/editor.rs` starts it.
@@ -35,7 +36,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - `pnpm bump <version>`: the same version in every manifest. Then commit and tag it.
 - `pnpm --filter desktop dev`: the page in a browser, with demonstration data.
 - `pnpm --filter desktop tauri dev`: the real app. `tauri build` makes the installers of this system.
-- `pnpm simulate [plan] [partial] [notes] [question] [effort] [auto] [always] [guard] [allow] [deny] [failing] [cancel]`: real integration. Spends the user's Claude usage.
+- `pnpm simulate [plan] [partial] [notes] [question] [usage] [effort] [auto] [always] [guard] [allow] [deny] [failing] [cancel]`: real integration. Spends the user's Claude usage.
 - `claude plugin validate --strict ./plugin` and `claude plugin validate --strict .`
 
 ## Rules

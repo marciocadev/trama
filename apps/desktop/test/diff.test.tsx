@@ -67,6 +67,8 @@ describe("the colours of a diff", () => {
       { file: "a.ts", before, after: before.replace("old", "now") },
     );
     await waitFor(() => expect(parts("const b = 2;")).toContain("const: text-asked"));
+    // The words and the colours come in any order.
+    await waitFor(() => expect(marks(" * const now = 1;")).toEqual(["now"]));
     expect(parts(" * more")).toEqual([" * more: text-ink-3 italic"]);
     const comment = (part: string) => `${part}: text-change-ink-3 italic`;
     expect(parts(" * const now = 1;")).toEqual([" * const ", "now", " = 1;"].map(comment));

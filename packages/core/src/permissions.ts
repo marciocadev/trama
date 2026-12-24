@@ -82,8 +82,9 @@ export function readPermission(db: Db, requestId: string): PermissionAnswer {
 /** Nobody answered. The user's decision, if it arrived meanwhile, is kept. */
 export function expirePermission(db: Db, requestId: string): void {
   db.prepare(
-    "UPDATE permission_requests SET status = 'expired' WHERE id = ? AND status = 'pending'",
-  ).run(requestId);
+    `UPDATE permission_requests SET status = 'expired', decided_at = ?
+     WHERE id = ? AND status = 'pending'`,
+  ).run(Date.now(), requestId);
 }
 
 export function beat(db: Db, pid: number): void {

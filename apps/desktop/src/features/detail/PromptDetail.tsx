@@ -3,13 +3,14 @@ import { useProject } from "../../app/controller.ts";
 import { Status } from "../../ui/Status.tsx";
 import { timeAgo } from "../../ui/time.ts";
 import { describeAuto, describeSetup } from "../prompt/models.ts";
+import { PromptUsage } from "../usage/PromptUsage.tsx";
 import { Answer } from "./Answer.tsx";
 import { AskedFor } from "./AskedFor.tsx";
 import { Panel, Section } from "./DetailPanel.tsx";
 
 export function PromptDetail({ prompt }: { prompt: PromptGraph }) {
   const streamed = useProject(({ live }) => live[prompt.id]?.text ?? "");
-  const { status, failure, permissions, plans, source } = prompt;
+  const { status, failure, permissions, plans, source, usage } = prompt;
   const answer = prompt.answer ?? streamed.trim();
   const plan = plans.at(-1);
   const setup = describeSetup(prompt);
@@ -32,6 +33,7 @@ export function PromptDetail({ prompt }: { prompt: PromptGraph }) {
         </Section>
       )}
       <AskedFor prompt={prompt} />
+      {usage && <PromptUsage usage={usage} />}
       <p className="text-small text-ink-3">
         Sent from {source === "app" ? "Trama" : "the terminal"}, {timeAgo(prompt.createdAt)}
         {setup && ` · ${setup}`}

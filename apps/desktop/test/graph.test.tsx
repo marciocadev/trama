@@ -557,7 +557,7 @@ describe("changes", () => {
 
   test("the answer is Markdown, without links that lead anywhere", async () => {
     await open("done");
-    expect(detail().getByRole("table")).toBeTruthy();
+    expect(detail().getByRole("columnheader", { name: "Route" })).toBeTruthy();
     expect(detail().getByText("once").tagName).toBe("STRONG");
     expect(detail().queryByRole("link")).toBeNull();
     expect(detail().getByText("(https://example.com/mailer)")).toBeTruthy();
