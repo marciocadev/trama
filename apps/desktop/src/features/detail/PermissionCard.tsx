@@ -124,7 +124,7 @@ function Request({
       ) : (
         <>
           <Whole>{content}</Whole>
-          <footer className="flex items-center justify-end gap-2 px-4 py-3">
+          <footer className="flex flex-wrap items-center justify-end gap-2 px-4 py-3">
             <Pill disabled={answered} onClick={() => void answer(false)}>
               Deny
             </Pill>
@@ -221,8 +221,8 @@ function Always({
         <h4 className="border-t border-line-soft px-4 pt-2.5 text-small text-ink-3">Asked now</h4>
         {children}
       </Whole>
-      <footer className="flex items-center justify-end gap-2 px-4 py-3">
-        <p className="min-w-0 flex-1 text-small text-ink-3">
+      <footer className="flex flex-wrap items-center justify-end gap-2 px-4 py-3">
+        <p className="min-w-[180px] flex-1 text-small text-ink-3">
           Saved in <code className="font-mono">.claude/settings.local.json</code>. Take it out there
           to be asked again.
         </p>

@@ -143,6 +143,14 @@ They have no background, so each one is only threads on whatever is behind it. T
 
 Do not run `tauri icon` on `icon.svg` over this folder: it makes every size from one drawing, without the small one and without the margin. To draw a size again, run it with `--png <size>` and `-o` for another folder.
 
+### The panels at the sides
+
+The history, the files, "Why this file changed" and the detail have an edge that changes their width (`src/app/SidePanel.tsx`). A double click on it, or Enter, brings the first width back. The limits are in `src/lib/panels.ts`.
+
+- **The rest of the row comes first.** Each panel leaves a fixed room to it, so in the smallest window a panel may get less than the user chose. The browser applies that limit with `min()` in CSS, and the choice stays in the settings for when there is room again.
+- **A drag changes a variable of CSS** on the panel, without React. The width is saved when the pointer is released, also outside the window.
+- **"Why this file changed" goes under the code** when there is little room, and then it has no edge.
+
 ### The theme
 
 "Theme…" in the menu of the title bar opens an editor with one to three colours, their intensity and grain. `src/lib/theme.ts` turns that into values for the tokens of `tokens.css`, and `src/app/theme.ts` writes them on the root element.

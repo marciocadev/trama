@@ -2,6 +2,7 @@
 import { Effort } from "@trama/core/protocol";
 import { z } from "zod";
 import { Editor } from "./editors.ts";
+import { PanelWidths } from "./panels.ts";
 import { Theme } from "./theme.ts";
 
 /** The title bar has room for this many letters, and `tone` is the colour of one. */
@@ -28,6 +29,8 @@ const Stored = z.object({
   /** Whether Claude Code decides on commands. Only a clear yes turns it on. */
   auto: z.boolean().catch(false).default(false),
   historyOpen: z.boolean().default(false),
+  /** The widths that the user chose, for all the projects. */
+  panels: PanelWidths.catch({}).default({}),
   /** Where the user left the nodes, by graph. A graph they never touched is not here. */
   layouts: z
     .record(z.string(), z.record(z.string(), z.object({ x: z.number(), y: z.number() })))

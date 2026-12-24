@@ -2,6 +2,7 @@ import type { FileList, PromptGraph, PromptSummary } from "@trama/core/protocol"
 import { Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useCode, useController } from "../../app/controller.ts";
+import { SidePanel } from "../../app/SidePanel.tsx";
 import { IconButton } from "../../ui/Button.tsx";
 import { Loading } from "../../ui/Centered.tsx";
 import { classes } from "../../ui/classes.ts";
@@ -83,12 +84,9 @@ export function Explorer({
   };
 
   return (
-    <aside
-      aria-label="Files"
-      className="flex w-[260px] shrink-0 flex-col border-r border-line-soft"
-    >
+    <SidePanel name="files" label="Files" className="flex flex-col border-r border-line-soft">
       {query === null ? (
-        <div className="flex h-[49px] shrink-0 items-center gap-2 border-b border-line-soft pr-2 pl-3">
+        <div className="@container flex h-[49px] shrink-0 items-center gap-2 border-b border-line-soft pr-2 pl-3">
           {prompt ? (
             <div className="flex rounded-pill border border-line p-0.5 text-small">
               <Option
@@ -101,7 +99,7 @@ export function Explorer({
                 active={onlyChanged}
                 onClick={() => controller.changeCode({ changedOnly: true })}
               >
-                Changed by P{prompt.number}
+                Changed <span className="@max-[234px]:sr-only">by P{prompt.number}</span>
               </Option>
             </div>
           ) : (
@@ -124,7 +122,7 @@ export function Explorer({
           The first {files.files.length.toLocaleString("en")} files. Find the others by name.
         </p>
       )}
-    </aside>
+    </SidePanel>
   );
 }
 

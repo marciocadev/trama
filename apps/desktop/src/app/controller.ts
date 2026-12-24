@@ -6,6 +6,7 @@ import { approvalOf, notesOf, stepsToReview, toggleStep } from "../features/plan
 import { hasAuto, levelOn } from "../features/prompt/models.ts";
 import type { Backend } from "../lib/backend.ts";
 import type { Editor } from "../lib/editors.ts";
+import type { PanelName } from "../lib/panels.ts";
 import {
   loadSettings,
   MAX_PROJECTS,
@@ -126,6 +127,12 @@ export class Controller {
 
   readonly toggleHistory = (): void => {
     this.#save({ historyOpen: !this.store.get().settings.historyOpen });
+  };
+
+  /** Null brings back the first one. */
+  readonly setPanelWidth = (name: PanelName, width: number | null): void => {
+    const { panels } = this.store.get().settings;
+    this.#save({ panels: { ...panels, [name]: width ?? undefined } });
   };
 
   readonly setModel = (model: string | null): void => this.#save({ model });

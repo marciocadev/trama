@@ -2,6 +2,7 @@ import type { FileReason, FileText } from "@trama/core/protocol";
 import { UserRound } from "lucide-react";
 import type { ReactNode } from "react";
 import { useController } from "../../app/controller.ts";
+import { SidePanel } from "../../app/SidePanel.tsx";
 import { OUTSIDE_NODE } from "../../app/view.ts";
 import { classes } from "../../ui/classes.ts";
 import { timeAgo } from "../../ui/time.ts";
@@ -24,9 +25,11 @@ export function Why({
   const goToNext = (target: Origin) =>
     controller.changeCode({ line: nextBlock(content, target, line ?? 0) });
   return (
-    <aside
-      aria-label="Why this file changed"
-      className="w-[300px] shrink-0 overflow-y-auto border-l border-line-soft px-[18px] py-4 @max-[680px]:h-[42%] @max-[680px]:w-auto @max-[680px]:border-t @max-[680px]:border-l-0"
+    <SidePanel
+      name="why"
+      label="Why this file changed"
+      edgeClassName="@max-[680px]:hidden"
+      className="overflow-y-auto border-l border-line-soft px-[18px] py-4 @max-[680px]:h-[42%] @max-[680px]:w-auto @max-[680px]:border-t @max-[680px]:border-l-0"
     >
       <h2 className="text-title font-semibold">Why this file changed</h2>
       {content.text && (
@@ -63,7 +66,7 @@ export function Why({
           </li>
         )}
       </ul>
-    </aside>
+    </SidePanel>
   );
 }
 

@@ -2,15 +2,17 @@ import { Pill } from "../ui/Button.tsx";
 import { Status } from "../ui/Status.tsx";
 import { timeAgo } from "../ui/time.ts";
 import { useApp, useController, useProject } from "./controller.ts";
+import { SidePanel } from "./SidePanel.tsx";
 
 export function HistoryPanel() {
   const controller = useController();
   const { project, tab } = useApp();
   const { prompts, nextCursor, selectedId, connection } = useProject();
   return (
-    <aside
-      aria-label="History"
-      className="flex w-[260px] shrink-0 flex-col overflow-y-auto border-r border-line-soft px-1.5 pb-3"
+    <SidePanel
+      name="history"
+      label="History"
+      className="flex flex-col overflow-y-auto border-r border-line-soft px-1.5 pb-3"
     >
       <h2 className="px-2.5 pt-1 pb-2 text-label font-semibold text-ink-3">History</h2>
       {prompts.length === 0 && (
@@ -36,7 +38,7 @@ export function HistoryPanel() {
                 <span className="truncate">{text}</span>
               </span>
               <span className="flex items-center justify-between gap-2 text-small text-ink-3">
-                <Status status={status} />
+                <Status status={status} canShrink />
                 <span className="shrink-0">{timeAgo(createdAt)}</span>
               </span>
             </button>
@@ -48,6 +50,6 @@ export function HistoryPanel() {
           Show older prompts
         </Pill>
       )}
-    </aside>
+    </SidePanel>
   );
 }
