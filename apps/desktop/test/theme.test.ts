@@ -62,6 +62,8 @@ function unreadable(tokens: Record<string, string | undefined>): string[] {
   const cards = flat("raised", "raised-2");
   const content = [...page, ...cards];
   const rows = [...tinted("done", 0.12, page), ...tinted("alert", 0.12, page)];
+  // The words that a change replaced are painted twice.
+  const words = ["done", "alert"].flatMap((name) => tinted(name, 0.2, tinted(name, 0.12, page)));
   const quotes = ["asked", "inferred", "constraint"].flatMap((kind) => tinted(kind, 0.13, page));
 
   type Pair = [string, Rgb, [string, Rgb][], number];
@@ -73,6 +75,12 @@ function unreadable(tokens: Record<string, string | undefined>): string[] {
     ["ink-2", of("ink-2"), [...content, ...pointed(content), ...rows], 4.5],
     ["ink-2 of the frame", onFrame("ink-2"), frame, 4.5],
     ["ink-3", of("ink-3"), [...content, ...pointed([...page, ...flat("raised")])], 4.5],
+    // The code of a diff: plain text, and what the language gives a colour to.
+    ["ink", of("ink"), [...words, ...tinted("done", 0.2, tinted("done", 0.12, cards))], 4.5],
+    ...["ink-2", "ink-3", ...STATUS].map((name): Pair => {
+      const colour = `change-${name}`;
+      return [colour, of(colour), [...rows, ...words], 4.5];
+    }),
     // Icons, which are white under the pointer.
     ["ink-3 of the frame", onFrame("ink-3"), frame, 3],
     ["ink", of("ink"), pointed(frame), 3],
@@ -133,6 +141,8 @@ describe("tokens", () => {
     for (const intensity of [0, 0.6, 1]) {
       const tokens = tokensOf(themed([{ hue: 212, saturation: 0, lightness: 0.6 }], intensity));
       for (const [name, value] of Object.entries(tokens)) {
+        // Code has its colours in every theme.
+        if (STATUS.some((colour) => name === `change-${colour}`)) continue;
         for (const [hex] of value.matchAll(/#[\da-f]{6}/g)) {
           expect(new Set([hex.slice(1, 3), hex.slice(3, 5), hex.slice(5)]).size, name).toBe(1);
         }
@@ -162,6 +172,15 @@ describe("tokens", () => {
     for (const name of names) expect(css).toContain(`--${name}:`);
   });
 
+  test("the code of a diff starts from the colours that carry meaning", () => {
+    // On a dark page they are light enough, or almost.
+    const dark = tokensOf(themed([{ hue: 0, saturation: 0, lightness: 0 }], 0));
+    for (const name of STATUS) {
+      const [now, meaning] = [dark[`change-${name}`], TODAY[name]];
+      expect(distance(now, meaning), name).toBeLessThanOrEqual(24);
+    }
+  });
+
   test("the colours go from top to bottom, and grain lets the texture through", () => {
     const two = addPoint(START);
     const stops = (theme: Theme) => tokensOf(theme)["page-fill"]?.match(/#[\da-f]{6}/g)?.length;
@@ -177,10 +196,12 @@ describe("tokens", () => {
 
   test("the editor starts close to the look without a theme", () => {
     const start = tokensOf(START);
+    const names = Object.keys(start);
     for (const name of ["frame-a", "frame-b", "page-a", "page-b", "pinned", "tab-hover"]) {
       expect(distance(start[name], TODAY[name]), name).toBeLessThanOrEqual(2);
     }
-    for (const name of ["line", "link", "ink-2", "ink-3", "on-action"]) {
+    const changed = names.filter((name) => name.startsWith("change-"));
+    for (const name of ["line", "link", "ink-2", "ink-3", "on-action", ...changed]) {
       expect(distance(start[name], TODAY[name]), name).toBeLessThanOrEqual(9);
     }
     // The accents of today lean more to purple than the frame does.

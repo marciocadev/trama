@@ -147,6 +147,18 @@ const CARDS: Rgb[] = [
   [45 / 255, 45 / 255, 45 / 255],
   [56 / 255, 54 / 255, 56 / 255],
 ];
+/** The colours that carry meaning, which every theme leaves as they are. Code has them too. */
+const MEANINGS = {
+  asked: "#e0a9c8",
+  inferred: "#e3b95f",
+  constraint: "#a9bccb",
+  running: "#8ab6f5",
+  done: "#7fcb95",
+  alert: "#f5919a",
+};
+/** What a diff paints over a line that changed, and once more over the words that did. */
+const LINE_TINT = 0.12;
+const WORD_TINT = 0.2;
 /** What `--fill-hover` adds to a surface under the pointer. */
 const HOVER = 0.07;
 const WHITE: Rgb = [1, 1, 1];
@@ -203,6 +215,17 @@ export function tokensOf(theme: Theme): Record<string, string> {
     const chroma = Math.min(first[1] * intensity * hint, 0.13);
     return toHex(lightened([lightness, chroma, first[2]], surfaces, least));
   };
+  const changed = page.flatMap((under) =>
+    [MEANINGS.done, MEANINGS.alert].map((hex) => {
+      const tint = fromHex(hex) ?? WHITE;
+      return over(tint, WORD_TINT, over(tint, LINE_TINT, under));
+    }),
+  );
+  /** The same colour, as light as it takes to read it in a line that changed. */
+  const inChange = Object.entries(MEANINGS).map(([name, hex]) => [
+    `change-${name}`,
+    toHex(lightened(toLch(fromHex(hex) ?? WHITE), changed, TEXT)),
+  ]);
   const lightestPage = Math.max(...page.map((rgb) => toLch(rgb)[0]));
 
   return {
@@ -227,6 +250,9 @@ export function tokensOf(theme: Theme): Record<string, string> {
     "on-action": toHex(fromLch([0.242, first[1] * intensity * 0.4, first[2]])),
     focus: light(0.795, 1.1, content, SHAPE),
     link: light(0.623, 0.12, page, SHAPE),
+    ...Object.fromEntries(inChange),
+    "change-ink-2": light(0.85, 0.05, changed, TEXT),
+    "change-ink-3": light(0.741, 0.05, changed, TEXT),
     "frame-fill": fill(frame, grain),
     "page-fill": fill(page, grain),
     "tab-fill": grain === 0 ? "none" : fill([pageA, pageA], grain),

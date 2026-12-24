@@ -31,6 +31,14 @@
   --color-running: var(--running);
   --color-done: var(--done);
   --color-alert: var(--alert);
+  --color-change-ink-2: var(--change-ink-2);
+  --color-change-ink-3: var(--change-ink-3);
+  --color-change-asked: var(--change-asked);
+  --color-change-inferred: var(--change-inferred);
+  --color-change-constraint: var(--change-constraint);
+  --color-change-running: var(--change-running);
+  --color-change-done: var(--change-done);
+  --color-change-alert: var(--change-alert);
   --color-link: var(--link);
   --color-thread-1: var(--thread-1);
   --color-thread-2: var(--thread-2);

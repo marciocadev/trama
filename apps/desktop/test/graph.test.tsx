@@ -18,6 +18,10 @@ import { folderName } from "../src/app/project.ts";
 import { createDemo } from "../src/demo/backend.ts";
 import { PermissionCard } from "../src/features/detail/PermissionCard.tsx";
 
+// The colours cut the lines of a diff into parts, and `diff.test.tsx` is about them.
+const tokenize = vi.hoisted(() => vi.fn(async (_file: string, _lines: string[]) => null));
+vi.mock("../src/features/code/monaco.ts", () => ({ tokenize }));
+
 /** The Graph tab over the demonstration project, whose last prompt is in the given situation. */
 async function open(situation: string | null = null) {
   const { backend, storage } = createDemo(situation, 0.05);
@@ -523,6 +527,13 @@ describe("changes", () => {
       await screen.findByRole("region", { name: "Changes in src/routes/reset.ts" }),
     );
     expect(await diff.findByText(/app\.post\("\/reset"/)).toBeTruthy();
+    // The colours come from the whole file.
+    await waitFor(() => expect(tokenize).toHaveBeenCalled());
+    const [file, lines] = tokenize.mock.lastCall ?? [];
+    expect([file, lines?.[0]]).toEqual([
+      "src/routes/reset.ts",
+      "export function resetRoute(app: FastifyInstance): void {",
+    ]);
     await user.click(diff.getByRole("button", { name: "Mark as reviewed" }));
     expect(await diff.findByRole("button", { name: "Reviewed", pressed: true })).toBeTruthy();
     await user.click(diff.getByRole("button", { name: "Previous file" }));

@@ -7,6 +7,9 @@ import { App } from "../src/app/App.tsx";
 import { Controller, ControllerProvider } from "../src/app/controller.ts";
 import { createDemo } from "../src/demo/backend.ts";
 
+// The colours cut the lines of a diff into parts, and `diff.test.tsx` is about them.
+vi.mock("../src/features/code/monaco.ts", () => ({ tokenize: async () => null }));
+
 function show(controller: Controller) {
   render(
     <ControllerProvider value={controller}>

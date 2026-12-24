@@ -107,13 +107,25 @@ React page  ──invoke──►  Rust  ──stdin──►  engine (one per o
 
 - **The engine lists and reads the files** (`files.list` and `file.read`), without what git ignores. It refuses what is outside the project after links are followed, and `.trama`. Sensitive, binary and large files have a reason and no text, as in the diffs.
 - **The tab only reads.** An edit in Trama would need saving, a way out when Claude writes the same file, and a way to tell it from the work of a step. "Open in editor" goes to the line on screen.
-- **Monaco loads when the tab first shows a file**, and weighs more than the rest of the page. `src/features/code/monaco.ts` is the only file that knows it, and leaves out what completes, checks or changes code. What is left needs no worker.
+- **Monaco loads when the tab first shows a file, or with the first diff**, and weighs more than the rest of the page. `src/features/code/monaco.ts` is the only file that knows it, and leaves out what completes, checks or changes code. What is left needs no worker.
 - **The files are read again** when Claude changes one, after an undo, with Refresh and when the window gets the focus (`filesVersion` in `src/app/project.ts`). Only the lines that are different change (`lines.ts`), and the line at the top of the window stays where it is.
 - **Who wrote a line** comes from the text before and after each recorded change (`authors.ts` in the core). The lines that stay the same from one text to the next keep their author. What was undone is left out, and so is the undo. A line without a certain author has no mark: a text may be missing, or a tool may still be at work. After a second of comparing it gives up, because the engine does nothing else meanwhile.
 - **The lines that came from nowhere are "You"**, but Trama only knows that no recorded prompt wrote them. They may also come from a pull or from another program, and the panel says "Outside Trama".
 - **Monaco takes the names of classes for the marks, and no text**, so each label, such as "S5", gets a rule of its own in a style element.
 - **Only the lines of the explorer that are on screen exist.** The tree itself has the focus and names the active line, so it is one stop of the keyboard.
-- **The colours come from the tokens**, and are read again when the theme of the user changes. The build writes `#ffffff` as `#fff`, which Monaco refuses, so each one goes through a canvas first.
+- **The colours come from the tokens**, by the table in `colours.ts`, and are read again when the theme of the user changes. The colours of Monaco itself stay out, because no theme would change them. The build writes `#ffffff` as `#fff`, which Monaco refuses, so each one goes through a canvas first.
+
+### The diffs
+
+- **The text appears at once, and its looks come after.** First the words that changed (`words.ts`), then the colours of the language (`looks.ts`), both in slices of 8 ms. The first diff also loads Monaco: about 0.2 s, and twice that on a computer four times slower. With 10,000 lines the colours come in 0.3 to 0.6 s.
+- **The colours come from the whole text** before and after the change, because a part of a file does not say what it is in the middle of. A line of the diff that is not the one of the file stays plain.
+- **A permission has only the patch, so there only the words stand out.** A wrong colour could make code look like a comment, in the place where the user decides.
+- **React draws the parts as text.** `monaco.editor.colorize` returns HTML, and `monaco.editor.tokenize` reads the whole file at once, so `monaco.ts` takes the reader of the language from inside Monaco. `test/diff.test.tsx` runs the real one, for when its version changes.
+- **Monaco takes its services only once**, before the first thing that it is asked to do. That may be a diff, so `monaco.ts` gives them when it loads.
+- **The code in a changed line has its own colours** (`--change-*`), as light as it takes to read them on the green and on the red. `theme.ts` computes them for each theme, and `theme.test.ts` measures them.
+- **A line is compared with the one that it replaced** when half of it is the same. Otherwise all of it is new, and no word stands out.
+- **Limits:** a line longer than 2,000 characters and what comes after line 20,000 have no colours. "Show more" draws 2,000 lines, which takes as long as 4,000 plain ones.
+- **JSON has no colours**, here and in the Code tab: Monaco only has them together with the part that checks the file.
 
 ### The graph
 

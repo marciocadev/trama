@@ -156,7 +156,7 @@ export function DiffView({
                 {change.undone && !undone && " · Undone"}
               </h3>
             )}
-            <Change change={change} />
+            <Change file={file} change={change} />
           </section>
         ))}
       </div>
@@ -165,7 +165,7 @@ export function DiffView({
 }
 
 /** The last change has the line numbers of the file as it is now. */
-function Change({ change }: { change: ChangeView }) {
+function Change({ file, change }: { file: string; change: ChangeView }) {
   const project = useApp((state) => state.project);
   const [content, setContent] = useState<ChangeContent | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -185,7 +185,8 @@ function Change({ change }: { change: ChangeView }) {
   if (content.skippedReason) return <Note>{SKIPPED[content.skippedReason]}</Note>;
   if (content.patch !== null) {
     if (change.added === 0 && change.removed === 0) return <Note>The file is empty.</Note>;
-    return <Diff patch={content.patch} />;
+    const { patch, before, after } = content;
+    return <Diff patch={patch} source={{ file, before, after }} />;
   }
   return (
     <>
