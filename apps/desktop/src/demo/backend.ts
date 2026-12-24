@@ -14,9 +14,11 @@
  *   permission    the same, and Claude asks for permission
  *   done          finished, with changes to review and some outside the plan
  *   large         a plan of 60 steps, approved
+ *   update        there is a newer version of the app
+ *   old_plugin    the plugin in the terminal is older than the app
  */
 import type { Event, Op, Request, ResponseData } from "@trama/core/protocol";
-import type { Backend, EngineOutput, Platform } from "../lib/backend.ts";
+import type { Backend, EngineOutput, NewVersion, Platform } from "../lib/backend.ts";
 import type { Settings, SettingsStorage } from "../lib/settings.ts";
 import { DEMO_MODELS, DemoProject, type Scene } from "./project.ts";
 
@@ -45,6 +47,16 @@ function memory(settings: Partial<Settings>): SettingsStorage {
     },
   };
 }
+
+const NEW_VERSION: NewVersion = {
+  version: "0.6.0",
+  notes: [
+    "- Colour the code in the diffs",
+    "- Show what each prompt used",
+    "- Update the app from inside it",
+  ].join("\n"),
+  canInstall: true,
+};
 
 type Handlers = {
   [O in Op]: (request: Extract<Request, { op: O }>) => ResponseData<O>;
@@ -139,6 +151,7 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
         "undo.apply": ({ changeIds }) => project.undo(changeIds),
         "usage.total": ({ since }) => project.usage(since),
         "models.list": () => ({ models: DEMO_MODELS }),
+        "plugin.installed": () => ({ version: situation === "old_plugin" ? "0.1.0" : null }),
         "files.search": ({ query }) => project.search(query),
         "files.list": () => ({ files: project.files(), truncated: false }),
         "file.read": ({ file }) => project.read(file),
@@ -159,6 +172,16 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
     openFile: async () => {},
 
     readLicenses: async () => "The app has the licenses. This demonstration does not.",
+    readVersion: async () => "0.5.0",
+    findUpdate: async () => (situation === "update" ? NEW_VERSION : null),
+    downloadUpdate: async (onProgress) => {
+      for (let percent = 0; percent <= 100; percent += 4) {
+        onProgress(percent);
+        await new Promise((resolve) => setTimeout(resolve, 120 * pace));
+      }
+    },
+    installUpdate: async () => window.location.reload(),
+    openReleasePage: async () => {},
     notify: (title, body) => console.info(`Notification: ${title}. ${body}`),
     minimize: () => {},
     toggleMaximize: () => {

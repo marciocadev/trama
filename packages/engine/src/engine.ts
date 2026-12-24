@@ -49,6 +49,7 @@ import {
 import { z } from "zod";
 import { type ClaudeOptions, ClaudeRun, type ClaudeTurn, checkClaude } from "./claude.ts";
 import { listFiles, readText, searchFiles } from "./files.ts";
+import { installedPlugin } from "./installed.ts";
 import { listModels } from "./models.ts";
 import { describeTool, type Message, textDelta } from "./stream.ts";
 
@@ -205,6 +206,7 @@ export class Engine {
     },
     "usage.total": ({ since }) => usageSince(this.#database, since),
     "models.list": async () => ({ models: await listModels(this.#options) }),
+    "plugin.installed": async () => ({ version: await installedPlugin(this.#options) }),
     "files.search": ({ query }) => ({ files: searchFiles(this.#options.root, query) }),
     "files.list": () => listFiles(this.#options.root),
     "file.read": ({ file }) => readText(this.#options.root, this.#db, file),

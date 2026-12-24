@@ -32,6 +32,8 @@ export type ProjectState = {
   view: ProjectView | null;
   /** What Claude Code offers. Empty until it says, and when it does not. */
   models: readonly Model[];
+  /** The version of the plugin that the user installed for their terminal. */
+  terminalPlugin: string | null;
   /** Newest first. */
   prompts: readonly PromptSummary[];
   nextCursor: string | null;
@@ -54,6 +56,7 @@ export const EMPTY: ProjectState = {
   problem: null,
   view: null,
   models: [],
+  terminalPlugin: null,
   prompts: [],
   nextCursor: null,
   graphs: {},
@@ -128,6 +131,12 @@ export class Project {
     }
   }
 
+  /** Starts another engine in place of one that is gone or on its way out. */
+  async restart(): Promise<void> {
+    await this.close();
+    await this.connect();
+  }
+
   async #connect(): Promise<void> {
     this.store.update({ connection: "loading", problem: null });
     const client = new ProtocolClient(
@@ -154,8 +163,9 @@ export class Project {
     const view = await client.request("project.open", {});
     this.store.update({ connection: "ready", problem: null, view });
     this.markFilesStale();
-    // It takes about a second, and nothing else waits for it.
+    // They take about a second, and nothing else waits for them.
     if (view.claude.status === "ready") void this.#readModels().catch(reportError);
+    if (view.claude.status !== "missing") void this.#readPlugin().catch(reportError);
     if (!view.enabled) return;
     const { prompts, nextCursor } = await client.request("prompt.list", {});
     this.store.update({
@@ -173,6 +183,11 @@ export class Project {
   async #readModels(): Promise<void> {
     const { models } = await this.#connected.request("models.list", {});
     if (models.length > 0) this.store.update({ models });
+  }
+
+  async #readPlugin(): Promise<void> {
+    const { version } = await this.#connected.request("plugin.installed", {});
+    this.store.update({ terminalPlugin: version });
   }
 
   /** Reads every prompt. From then on, `graph.changed` keeps them up to date. */

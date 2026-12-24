@@ -1,9 +1,16 @@
 /** The only file that calls Tauri. */
+import { getVersion } from "@tauri-apps/api/app";
 import { Channel, type InvokeArgs, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { z } from "zod";
-import { type Backend, BackendError, type EngineOutput, type Platform } from "./backend.ts";
+import {
+  type Backend,
+  BackendError,
+  type EngineOutput,
+  type NewVersion,
+  type Platform,
+} from "./backend.ts";
 
 const CommandError = z.object({ code: z.string(), message: z.string() });
 
@@ -35,6 +42,12 @@ export function createTauriBackend(): Backend {
     openFile: (root, file, line, { program, args }) =>
       call<void>("file_open", { root, file, line, program, args }),
     readLicenses: () => call<string>("licenses"),
+    readVersion: getVersion,
+    findUpdate: () => call<NewVersion | null>("update_find"),
+    downloadUpdate: (onProgress) =>
+      call<void>("update_download", { progress: new Channel<number>(onProgress) }),
+    installUpdate: () => call<void>("update_install"),
+    openReleasePage: () => call<void>("update_page"),
     notify: (title, body) => {
       if (document.hasFocus()) return;
       // A system without notifications is not a problem: the app shows the same on screen.

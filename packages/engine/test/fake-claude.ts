@@ -29,6 +29,11 @@ if (args[0] === "auth") {
   process.exit(loggedIn ? 0 : 1);
 }
 
+if (args.join(" ") === "plugin list --json") {
+  console.log(process.env.FAKE_PLUGINS ?? "[]");
+  process.exit(0);
+}
+
 // Strict: a flag that Claude Code does not have makes the run fail.
 const { values: flags } = parseArgs({
   args,

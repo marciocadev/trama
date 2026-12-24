@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 
-function appOf(file: string) {
+function configOf(file: string) {
   const path = new URL(`../src-tauri/${file}`, import.meta.url);
-  return JSON.parse(readFileSync(path, "utf8")).app;
+  return JSON.parse(readFileSync(path, "utf8"));
 }
+
+const appOf = (file: string) => configOf(file).app;
 
 const windowOf = (file: string): Record<string, unknown> => appOf(file).windows[0];
 
@@ -34,4 +36,21 @@ test("only styles may be inline, and nothing comes from another place", () => {
   const inline = [...directives].filter(([, sources]) => String(sources).includes("unsafe"));
   expect(inline.map(([name]) => name)).toEqual(["style-src-elem", "style-src-attr"]);
   expect(csp).not.toMatch(/https?:\/\/(?!ipc\.localhost)|\*|data:|blob:/);
+});
+
+test("an update only comes from the releases, signed, and never older than it says", () => {
+  const { pubkey, ...others } = configOf("tauri.conf.json").plugins.updater;
+  expect(others).toEqual({
+    endpoints: ["https://github.com/marciocadev/trama/releases/latest/download/latest.json"],
+    requireSignedVersion: true,
+  });
+  const [, key = ""] = Buffer.from(pubkey, "base64").toString().split("\n");
+  expect(Buffer.from(key, "base64").subarray(0, 2).toString(), "the kind of key").toBe("Ed");
+});
+
+// It needs the key of the releases, which nobody else has.
+test("only a release signs its packages", () => {
+  expect(configOf("tauri.conf.json").bundle.createUpdaterArtifacts).toBeUndefined();
+  const { $schema: _, ...release } = configOf("tauri.release.conf.json");
+  expect(release).toEqual({ bundle: { createUpdaterArtifacts: true } });
 });

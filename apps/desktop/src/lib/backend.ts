@@ -7,6 +7,9 @@ export type EngineOutput =
 
 export type Platform = "windows" | "macos" | "linux";
 
+/** A newer Trama. `canInstall` is false when it came in a package of the system. */
+export type NewVersion = { version: string; notes: string; canInstall: boolean };
+
 /** What the page needs from outside. Tauri provides it, and `src/demo` in a normal browser. */
 export type Backend = {
   platform: Platform;
@@ -30,6 +33,16 @@ export type Backend = {
   ) => Promise<void>;
   /** The licenses of the software inside the app, as one text. */
   readLicenses: () => Promise<string>;
+  /** The version of this app. */
+  readVersion: () => Promise<string>;
+  /** Asks GitHub for a newer version. Null when there is none. */
+  findUpdate: () => Promise<NewVersion | null>;
+  /** Downloads what `findUpdate` found, and fails when Trama did not sign it. */
+  downloadUpdate: (onProgress: (percent: number) => void) => Promise<void>;
+  /** Ends every engine, installs what was downloaded and opens it. Settles only when that fails. */
+  installUpdate: () => Promise<void>;
+  /** Shows the page of the latest release in the browser of the user. */
+  openReleasePage: () => Promise<void>;
   /** Shows a system notification, unless the user is looking at the app. */
   notify: (title: string, body: string) => void;
   minimize: () => void;

@@ -82,7 +82,8 @@ fn fill(args: &[String], file: &Path, line: u32) -> Vec<String> {
         .collect()
 }
 
-fn run(mut command: Command) -> Result<(), Error> {
+/// Starts a program of the user, and leaves it on its own.
+pub fn run(mut command: Command) -> Result<(), Error> {
     hide_console(&mut command);
     // It may outlive Trama, and a pipe would not.
     let mut editor = command

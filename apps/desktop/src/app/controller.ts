@@ -21,6 +21,7 @@ import { Store, useStore } from "../lib/store.ts";
 import type { Theme } from "../lib/theme.ts";
 import { describeNews, type News } from "./news.ts";
 import { EMPTY, Project, type ProjectState, problemOf } from "./project.ts";
+import { type Unfinished, Updates } from "./updates.ts";
 import { type CodeView, type GraphView, NEW_CODE, NEW_VIEW } from "./view.ts";
 
 export type Tab = "prompt" | "graph" | "code";
@@ -84,6 +85,7 @@ export class Controller {
   readonly store: Store<AppState>;
   /** What is on screen now. Apart from `store`, so a drag draws the colours and not the components. */
   readonly theme: Store<{ current: Theme | null }>;
+  readonly updates: Updates;
   readonly #storage: SettingsStorage;
   readonly #projects = new Map<string, Project>();
   /** Engines that are on their way out. Two at once would want the same database. */
@@ -124,6 +126,11 @@ export class Controller {
     });
     const [last] = this.store.get().settings.open;
     if (last) void this.openProject(last.root);
+    this.updates = new Updates(backend, {
+      isWanted: () => this.store.get().settings.findUpdates,
+      unfinished: () => this.#unfinished(),
+      onFailure: () => void this.store.get().project?.restart(),
+    });
   }
 
   readonly setTab = (tab: Tab): void => this.store.update({ tab });
@@ -141,6 +148,11 @@ export class Controller {
   readonly setModel = (model: string | null): void => this.#save({ model });
   readonly setEffort = (effort: Effort | null): void => this.#save({ effort });
   readonly setAuto = (auto: boolean): void => this.#save({ auto });
+  readonly setFindUpdates = (findUpdates: boolean): void => this.#save({ findUpdates });
+
+  /** Until the next version of the app. */
+  readonly hidePluginNote = (): void =>
+    this.#save({ pluginNoteHidden: this.updates.store.get().installed });
 
   readonly showTheme = (themeOpen: boolean): void => this.store.update({ themeOpen });
 
@@ -274,12 +286,8 @@ export class Controller {
   readonly closeProject = (root = this.store.get().project?.root): void => {
     if (root === undefined) return;
     const project = this.#projects.get(root);
-    const prompts = project?.store
-      .get()
-      .prompts.filter(({ source, status }) => source === "app" && isActive(status))
-      .map(({ number }) => number)
-      .toSorted((a, b) => a - b);
-    if (project && prompts?.length) {
+    const prompts = project ? unfinishedOf(project.store.get()) : [];
+    if (project && prompts.length > 0) {
       this.store.update({ closing: { root, name: project.name, prompts } });
     } else this.#close(root);
   };
@@ -305,6 +313,12 @@ export class Controller {
     if (current?.root !== root) return;
     this.store.update({ project: null, scope: "prompt", error: null });
     if (open[0]) void this.openProject(open[0].root);
+  }
+
+  #unfinished(): Unfinished[] {
+    return [...this.#projects.values()]
+      .map((project) => ({ name: project.name, prompts: unfinishedOf(project.store.get()) }))
+      .filter(({ prompts }) => prompts.length > 0);
   }
 
   readonly answerTrust = (trusted: boolean): void => {
@@ -671,6 +685,16 @@ export function cancellable({ prompts, selectedId }: ProjectState): string | nul
   const target =
     active.find(({ id }) => id === selectedId) ?? active.find(({ status }) => status !== "queued");
   return target?.id ?? null;
+}
+
+/** The numbers of the prompts that end with the engine. */
+function unfinishedOf({ connection, prompts }: ProjectState): number[] {
+  // The engine already ended, and its prompts with it.
+  if (connection === "offline") return [];
+  return prompts
+    .filter(({ source, status }) => source === "app" && isActive(status))
+    .map(({ number }) => number)
+    .toSorted((a, b) => a - b);
 }
 
 export function isActive(status: PromptGraph["status"]): boolean {
