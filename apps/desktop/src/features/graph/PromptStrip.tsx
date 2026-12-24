@@ -2,6 +2,7 @@ import type { PromptGraph, StepView } from "@trama/core/protocol";
 import { memo, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useController } from "../../app/controller.ts";
 import { classes } from "../../ui/classes.ts";
+import { SentImages } from "../images/SentImages.tsx";
 import { useHighlight, useIsHighlighted } from "./highlight.ts";
 import { KINDS } from "./kinds.ts";
 import { type Segment, segmentPrompt } from "./quotes.ts";
@@ -56,6 +57,7 @@ export const PromptStrip = memo(({ prompt }: { prompt: PromptGraph }) => {
             <Quoted key={segment.start} promptId={prompt.id} segment={segment} lanes={lanes} />
           ))}
         </h1>
+        <SentImages prompt={prompt} />
         {inferred.length > 0 && (
           <p
             className={classes(

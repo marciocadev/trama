@@ -165,6 +165,7 @@ test("the defaults are those of the last prompt that used them with the same mod
     id: "",
     number: 1,
     text: "",
+    images: 0,
     status: "answered",
     source: "app",
     createdAt: 0,

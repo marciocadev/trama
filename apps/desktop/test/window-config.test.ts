@@ -21,6 +21,14 @@ test("macOS changes only the title bar of the window", () => {
   });
 });
 
+// Tauri would keep the files that the user drops, and the page would never hear of them. On Linux
+// it is the page that does not hear, and src-tauri/src/drops.rs tells it.
+test("Linux changes only who receives the files that are dropped", () => {
+  const { dragDropEnabled, ...shared } = windowOf("tauri.conf.json");
+  expect(dragDropEnabled).toBe(false);
+  expect(windowOf("tauri.linux.conf.json")).toEqual(shared);
+});
+
 // The code editor writes its own styles. Nothing else may come from inside the page.
 test("only styles may be inline, and nothing comes from another place", () => {
   const { csp, ...others } = appOf("tauri.conf.json").security;
@@ -35,7 +43,12 @@ test("only styles may be inline, and nothing comes from another place", () => {
   expect(directives.get("script-src")).toBe("'self'");
   const inline = [...directives].filter(([, sources]) => String(sources).includes("unsafe"));
   expect(inline.map(([name]) => name)).toEqual(["style-src-elem", "style-src-attr"]);
-  expect(csp).not.toMatch(/https?:\/\/(?!ipc\.localhost)|\*|data:|blob:/);
+  // The images of a prompt, which the page has in its memory.
+  expect(directives.get("img-src")).toBe("'self' blob:");
+  directives.delete("img-src");
+  expect([...directives.values()].join(" ")).not.toMatch(
+    /https?:\/\/(?!ipc\.localhost)|\*|data:|blob:/,
+  );
 });
 
 test("an update only comes from the releases, signed, and never older than it says", () => {

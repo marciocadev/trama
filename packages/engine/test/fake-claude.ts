@@ -56,7 +56,7 @@ const { values: flags } = parseArgs({
   },
 });
 
-if (flags["input-format"] === "stream-json") {
+if (flags["input-format"] === "stream-json" && !flags["plugin-dir"]) {
   await answerModels();
   process.exit(0);
 }
@@ -336,6 +336,9 @@ async function hang(): Promise<never> {
 const SCENARIOS: Record<string, (prompt: string) => Promise<string>> = {
   answer: async () => say("It is a greeting app."),
 
+  /** Repeats what came with the text. */
+  images: async () => say(images.join(", ") || "There are no images."),
+
   /** Two chained steps and an optional one, each writing a file named after it. */
   complete: async () => {
     const plan = await propose([
@@ -525,7 +528,34 @@ process.on("SIGINT", () => {
   );
 });
 
-const prompt = await text(process.stdin);
+/** Claude Code takes the prompt as it is, or as a message, which may have images. */
+const Sent = z.object({
+  type: z.literal("user"),
+  message: z.object({
+    role: z.literal("user"),
+    content: z.array(
+      z.discriminatedUnion("type", [
+        z.object({ type: z.literal("text"), text: z.string() }),
+        z.object({
+          type: z.literal("image"),
+          source: z.object({
+            type: z.literal("base64"),
+            media_type: z.string(),
+            data: z.base64(),
+          }),
+        }),
+      ]),
+    ),
+  }),
+});
+const input = await text(process.stdin);
+const sent = flags["input-format"] === "stream-json" ? Sent.parse(JSON.parse(input)) : null;
+const images = (sent?.message.content ?? []).flatMap((part) =>
+  part.type === "image" ? [`${part.source.media_type} ${part.source.data}`] : [],
+);
+const prompt = sent
+  ? sent.message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
+  : input;
 await runHook("SessionStart", { source: flags.resume ? "resume" : "startup" });
 const { trama: server } = ServersFile.parse(read(".mcp.json")).mcpServers;
 const env = { PATH: process.env.PATH ?? "", CLAUDE_PROJECT_DIR: cwd };

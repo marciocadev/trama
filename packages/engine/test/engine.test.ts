@@ -553,6 +553,61 @@ describe.concurrent("what a prompt used", () => {
   });
 });
 
+describe.concurrent("images", () => {
+  const PNG = { type: "image/png" as const, data: Buffer.from("a picture").toString("base64") };
+  const JPEG = { type: "image/jpeg" as const, data: Buffer.from("another").toString("base64") };
+
+  test("go to Claude with the text, in order, and can be read again", async ({ open, start }) => {
+    const { root, app } = await open();
+    const text = "[images] Like these";
+    const { promptId } = await app.request("prompt.submit", { text, images: [PNG, JPEG] });
+    const done = await app.until(promptId, ended);
+    expect(done).toMatchObject({
+      text,
+      images: 2,
+      status: "answered",
+      answer: `image/png ${PNG.data}, image/jpeg ${JPEG.data}`,
+    });
+    // A reply goes as text again.
+    const { promptId: reply } = await app.request("prompt.submit", {
+      text: "[images] And now?",
+      resume: done.sessionId,
+    });
+    expect((await app.until(reply, ended)).answer).toBe("There are no images.");
+
+    await app.close();
+    const next = start(root);
+    await next.request("project.open", {});
+    expect(await next.request("prompt.image", { promptId, index: 1 })).toEqual(JPEG);
+    await expect(next.request("prompt.image", { promptId: reply, index: 0 })).rejects.toThrow(
+      "no such image",
+    );
+  });
+
+  test("do not change how a plan goes", async ({ open }) => {
+    const { app } = await open();
+    const text = "[complete] Add a greeting";
+    const { promptId } = await app.request("prompt.submit", { text, images: [PNG] });
+    await approve(app, await app.until(promptId, pending));
+    const done = await app.until(promptId, ended);
+    expect(done).toMatchObject({ status: "done", text, changes: [{}, {}, {}] });
+  });
+
+  test("a prompt that lost one before its turn fails, and the next one goes on", async ({
+    open,
+  }) => {
+    const { root, app } = await open();
+    const { promptId: running } = await app.request("prompt.submit", { text: "[hang]" });
+    const { promptId } = await app.request("prompt.submit", { text: "[images]", images: [PNG] });
+    const { promptId: last } = await app.request("prompt.submit", { text: "[answer]" });
+    rmSync(join(root, ".trama/local/images"), { recursive: true });
+    await app.request("prompt.cancel", { promptId: running });
+    const failed = await app.until(promptId, ended);
+    expect(failed.failure?.message).toBe("The image is no longer on this computer.");
+    expect((await app.until(last, ended)).status).toBe("answered");
+  });
+});
+
 describe.concurrent("queue and cancellation", () => {
   test("one prompt runs at a time, and the queue goes on after a cancellation", async ({
     open,

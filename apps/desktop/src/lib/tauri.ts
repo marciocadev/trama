@@ -11,6 +11,7 @@ import {
   type NewVersion,
   type Platform,
 } from "./backend.ts";
+import { followDrops } from "./drops.ts";
 
 const CommandError = z.object({ code: z.string(), message: z.string() });
 
@@ -29,9 +30,15 @@ export { isTauri } from "@tauri-apps/api/core";
 
 export function createTauriBackend(): Backend {
   const appWindow = getCurrentWindow();
+  const platform = currentPlatform();
+  if (platform === "linux") {
+    const onDrop = followDrops((index) => call<ArrayBuffer>("drop_read", { index }));
+    const dropped = new Channel<string[]>((names) => void onDrop(names));
+    call<void>("drops_follow", { dropped }).catch(console.error);
+  }
   let coloured: Promise<unknown> = Promise.resolve();
   return {
-    platform: currentPlatform(),
+    platform,
     pickFolder: () => call<string | null>("pick_folder"),
     startEngine: (root, onOutput) =>
       call<void>("engine_start", { root, output: new Channel<EngineOutput>(onOutput) }),

@@ -10,7 +10,7 @@ import {
   type Run,
   type Spent,
 } from "@trama/core";
-import type { ProjectView } from "@trama/core/protocol";
+import type { ProjectView, PromptImage } from "@trama/core/protocol";
 import { z } from "zod";
 import { findClaude } from "./find.ts";
 import { copyPlugin, deletePlugin } from "./plugin.ts";
@@ -35,6 +35,7 @@ export type ClaudeOptions = {
 
 export type ClaudeTurn = {
   prompt: string;
+  images: readonly PromptImage[];
   sessionId: string;
   runId: string;
   resume: boolean;
@@ -123,6 +124,7 @@ export class ClaudeRun {
     const [file, args] = command(options.claude ?? findClaude() ?? "claude", [
       "-p",
       ...["--output-format", "stream-json", "--verbose", "--include-partial-messages"],
+      ...(turn.images.length > 0 ? ["--input-format", "stream-json"] : []),
       ...["--plugin-dir", this.#plugin],
       ...[turn.resume ? "--resume" : "--session-id", turn.sessionId],
       ...["--permission-mode", "manual"],
@@ -138,7 +140,7 @@ export class ClaudeRun {
       detached: process.platform !== "win32",
       windowsHide: true,
     });
-    this.finished = this.#follow(turn.prompt).finally(() => deletePlugin(this.#plugin));
+    this.finished = this.#follow(inputOf(turn)).finally(() => deletePlugin(this.#plugin));
   }
 
   /** What the run used, once it is over. Null when Claude did nothing, as when nobody is signed in. */
@@ -157,7 +159,7 @@ export class ClaudeRun {
     this.#stop();
   }
 
-  async #follow(prompt: string): Promise<RunResult> {
+  async #follow(input: string): Promise<RunResult> {
     const { stdin, stdout, stderr } = this.#child;
     if (!stdin || !stdout || !stderr) throw new Error("Claude started without pipes");
     const exit = new Promise<{ code: number | null; error: Error | null }>((resolve) => {
@@ -168,7 +170,7 @@ export class ClaudeRun {
     });
     // Claude may exit before it reads the prompt. `exit` reports the reason.
     stdin.on("error", () => {});
-    stdin.end(prompt);
+    stdin.end(input);
     stderr.setEncoding("utf8").on("data", (text: string) => {
       this.#stderr = (this.#stderr + text).slice(-STDERR_KEPT);
     });
@@ -290,6 +292,23 @@ export class ClaudeRun {
       // The whole group has already ended.
     }
   }
+}
+
+/**
+ * What goes to the stdin of `claude -p`. Only a message can carry images, and it is one line. They
+ * come first, which is what Claude reads best, and the hooks see the text alone.
+ */
+function inputOf({ prompt, images }: ClaudeTurn): string {
+  if (images.length === 0) return prompt;
+  const content = [
+    ...images.map(({ type, data }) => ({
+      type: "image",
+      source: { type: "base64", media_type: type, data },
+    })),
+    { type: "text", text: prompt },
+  ];
+  const message = { type: "user", message: { role: "user", content }, parent_tool_use_id: null };
+  return `${JSON.stringify(message)}\n`;
 }
 
 const isBefore = (version: string | undefined, other: string): boolean =>

@@ -20,7 +20,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { type Effort, modelName, type PromptGraph } from "@trama/core/protocol";
+import { crc32, deflateSync } from "node:zlib";
+import { type Effort, modelName, type PromptGraph, type PromptImage } from "@trama/core/protocol";
 import { buildEngine } from "@trama/engine/build";
 import { EngineClient } from "../packages/engine/test/client.ts";
 
@@ -46,6 +47,7 @@ type Session = {
 };
 type Answers = {
   resume?: string;
+  images?: PromptImage[];
   /** Without one, it is the model of the command line. */
   model?: string;
   effort?: Effort;
@@ -149,6 +151,31 @@ const SCENARIOS: Record<string, (session: Session) => Promise<Check[]>> = {
       ["a question needs no plan", first.status === "answered" && first.steps.length === 0, first],
       ["the conversation continues", /lighthouse/i.test(second.answer ?? ""), second.answer],
       ["in the same session", second.sessionId === first.sessionId],
+    ];
+  },
+
+  async image({ root, app, send }) {
+    const images = [square(255, 0, 0), square(0, 0, 255)];
+    const done = await send(
+      "Create colour.txt with one lowercase word: the name of the colour that fills the second image.",
+      { images },
+    );
+    const again = await send(
+      "Which colour fills the first image that I sent before? Reply with that word only.",
+      { resume: done.sessionId },
+    );
+    const file = join(root, "colour.txt");
+    const text = existsSync(file) ? readFileSync(file, "utf8").trim() : null;
+    const kept = await app.request("prompt.image", { promptId: done.id, index: 1 });
+    const status = execFileSync("git", ["-C", root, "status", "--porcelain", "-uall"], {
+      encoding: "utf8",
+    });
+    return [
+      ["the prompt is done, with a plan", done.status === "done" && done.steps.length > 0, done],
+      ["Claude saw the second image", text === "blue", text],
+      ["and the first one, in the next prompt", /red/i.test(again.answer ?? ""), again.answer],
+      ["the image can be read again", kept.data === images[1]?.data],
+      ["git does not see the images", !/local|images/.test(status), status],
     ];
   },
 
@@ -356,6 +383,30 @@ async function runCommand({ root, send }: Session, allow: boolean) {
   return { done, tags: tagsOf(root) };
 }
 
+/** A PNG of one colour. */
+function square(...colour: [number, number, number]): PromptImage {
+  const size = 64;
+  const chunk = (name: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(name), data]);
+    const [length, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+    length.writeUInt32BE(data.length);
+    sum.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, sum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header.set([8, 2], 8);
+  const row = Buffer.from([0, ...Array.from({ length: size }, () => colour).flat()]);
+  const png = Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.concat(Array.from({ length: size }, () => row)))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+  return { type: "image/png", data: png.toString("base64") };
+}
+
 const tagsOf = (root: string) =>
   execFileSync("git", ["-C", root, "tag"], { encoding: "utf8" }).trim();
 
@@ -386,6 +437,7 @@ async function run(name: string): Promise<Check[]> {
     text,
     {
       resume,
+      images,
       model = options.model,
       effort,
       auto,
@@ -399,6 +451,7 @@ async function run(name: string): Promise<Check[]> {
       text,
       model,
       ...(resume ? { resume } : {}),
+      ...(images ? { images } : {}),
       ...(effort ? { effort } : {}),
       ...(auto ? { auto } : {}),
     });

@@ -74,6 +74,7 @@ The permissions of the file are stored with its text, and whether it was a link.
   - A run that was killed has no `result`. Claude Code did not save its count either, so it is not in the next one. On Windows that is every cancellation, because there Claude cannot be asked to stop.
   - Before Claude Code 2.1.277, each run counted from zero. The engine reads the version from the first message.
   - The time is the one of the run, without the waits for a plan or for a permission.
+- **The images of a prompt** are files in `.trama/local/images/<prompt>/`, which git ignores and the history never has. Their types are an `events` row of kind `prompt.images`, for the same reason. The engine reads them when the turn of the prompt comes. Then the prompt goes to `claude` as one message of `--input-format stream-json`, with the images before the text, and stdin closes. Without images nothing changed: the text goes alone. Measured with the real Claude: `UserPromptSubmit` gets exactly the text of the user, so the quotes of the steps still match, and a later reply still sees the images. The path of a file in the text would not do, because Claude asks for permission to read it. Nothing in an image counts as an approval: the hooks only listen to the app.
 - **Auto mode** is a choice of the user, "Commands: Auto" in the prompt box, kept in `prompt.chosen`. Without it, every command asks. A run always starts in `manual`. When Claude starts the first approved step, `PreToolUse` gives no decision for `step_start`, Claude Code fires `PermissionRequest`, and the answer allows it with `setMode: auto` for the session. So a command before the approval still asks, and Claude cannot turn it on. In auto mode nothing asks when a hook is silent, so the hooks do more:
   - Edits and commands are denied when the engine is gone or the prompt is closed.
   - `prompt.auto` keeps whether auto mode was on while a step was active. False means that Claude Code did not allow it, for example for the model or by a rule of the organization. Then it goes on asking, and the app says so.
@@ -156,6 +157,18 @@ A click on the number of a line, or Enter on it, opens a box under the line, in 
 - **Without a conversation to continue**, as with a prompt from the history, the comments go to the prompt box, after what is already there.
 - **In Monaco**, a view zone makes the room between two lines, but the layers of the editor cover it and no click gets there. The box is a widget above them, which follows the zone (`hold` in `monaco.ts`), and React draws in it.
 - **In a diff**, the numbers are buttons and one stop of the Tab key. What the user writes draws only the box again, and `useFitHeight` does not measure it while the text still fits: each measure lays out the whole table.
+
+### Images in a prompt
+
+- **Two places keep them.** Until they are sent, they belong to the page (`src/app/images.ts`): those of the prompt box in IndexedDB, by project, because the settings have no room for them, and those of a reply in memory, like its text. Then they belong to the prompt.
+- **The page makes them ready** (`src/lib/images.ts`). A PNG, JPEG, GIF or WebP goes as it is, up to 2 MB and 2,576 pixels, which is what Claude sees of an image. A larger one becomes a smaller PNG, or a JPEG if that is too heavy, and so does another format that the system can open. A prompt with 10 of them stays under the 32 MB of a request.
+- **A paste on Linux does not say that it brings an image.** In WebKitGTK the event is empty, but `navigator.clipboard.read()` finds the image, without a question to the user. It does not find a file that was copied in a file manager, so the message says to drop it.
+- **Text wins** when the clipboard has both, as with cells of a sheet, except when the text is only the name of the file, as the Finder does.
+- **A file is dropped in two ways.** On Windows and macOS `dragDropEnabled` is false, or Tauri would keep the files. On Linux it is the other way around: WebKitGTK does not give them to the page ([bug 323277](https://bugs.webkit.org/show_bug.cgi?id=323277), seen in 2.52.6), so there Tauri takes them. `src-tauri/src/drops.rs` tells the page their names and gives the bytes only of what the user dropped, never by a path. `src/lib/drops.ts` makes the event that the page should have had. When WebKit is fixed, both files and `tauri.linux.conf.json` can go.
+- **What falls beside a box is refused** (`useStrayDrops`), a link too. The window would open it in the place of the app: seen on Linux with a picture.
+- **The format comes from the bytes.** A WebP that is called `.png` is common, and Claude refuses a message whose image is not what it says.
+- **`blob:` is allowed only in `img-src`.** The page shows the bytes that it has, and no address of a file or of the network.
+- **The box that asks for changes in a plan takes no images.** That answer reaches Claude as the text of a tool.
 
 ### The graph
 

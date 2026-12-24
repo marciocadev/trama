@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { previewEdit, StoredText } from "./changes.ts";
 import type { Db } from "./db.ts";
+import { imagesOf } from "./images.ts";
 import { Failure, Operation, RuleError, SkippedReason } from "./model.ts";
 import { offeredRules } from "./permissions.ts";
 import {
@@ -136,6 +137,7 @@ export function toSummary(db: Db, prompt: Prompt): PromptSummary {
     id: prompt.id,
     number: prompt.number,
     text: prompt.text,
+    images: imagesOf(db, prompt.id).length,
     status: prompt.status,
     source: prompt.source,
     createdAt: prompt.created_at,

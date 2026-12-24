@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { CodeTab } from "../features/code/CodeTab.tsx";
 import { UndoDialog } from "../features/detail/UndoDialog.tsx";
 import { GraphTab } from "../features/graph/GraphTab.tsx";
+import { ImageDialog } from "../features/images/ImageDialog.tsx";
+import { useStrayDrops } from "../features/images/useStrayDrops.ts";
 import { PromptTab } from "../features/prompt/PromptTab.tsx";
 import { ThemePanel } from "../features/theme/ThemePanel.tsx";
 import { UpdateDialog } from "../features/update/UpdateDialog.tsx";
@@ -26,6 +28,7 @@ export function App() {
   const { tab, settings } = useApp();
   useShortcuts();
   useTheme();
+  useStrayDrops();
   const Shown = TABS[tab];
   return (
     <div className="flex h-full flex-col bg-(image:--frame-fill) px-[9px] pb-[9px]">
@@ -54,6 +57,7 @@ export function App() {
       <UpdateDialog />
       <EditorDialog />
       <UndoDialog />
+      <ImageDialog />
       <CloseDialog />
       <TrustDialog />
     </div>

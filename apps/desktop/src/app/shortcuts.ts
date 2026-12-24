@@ -56,6 +56,7 @@ export const BOX_KEYS = {
   send: { keys: "Enter", does: "Send" },
   newLine: { keys: "Shift+Enter", does: "New line" },
   mention: { keys: "@", does: "Mention a file" },
+  image: { keys: "Ctrl+V", does: "Paste an image" },
   last: { keys: "↑", does: "Last prompt" },
 } satisfies Record<string, Key>;
 

@@ -14,6 +14,7 @@ import {
   type PlanView,
   type ProjectView,
   type PromptGraph,
+  type PromptImage,
   type Request,
   type Revised,
   type Setup,
@@ -122,6 +123,7 @@ export class DemoProject {
   #prompts: PromptGraph[] = [];
   readonly #contents = new Map<string, ChangeContent>();
   /** By prompt. Clearing the timers of a run stops it wherever it is. */
+  readonly #images = new Map<string, readonly PromptImage[]>();
   readonly #runs = new Map<string, Set<ReturnType<typeof setTimeout>>>();
   /** Runs that wait for the user, by plan or permission request. */
   readonly #waiting = new Map<string, (answer: Decision | boolean) => void>();
@@ -242,11 +244,22 @@ export class DemoProject {
     };
   }
 
-  submit({ text, model, effort, auto = false, resume }: Submission) {
+  submit({ text, images = [], model, effort, auto = false, resume }: Submission) {
     const chosen = { model: model ?? null, effort: effort ?? null, auto };
-    const prompt = this.#add(text, { chosen, ...(resume ? { sessionId: resume } : {}) });
+    const prompt = this.#add(text, {
+      images: images.length,
+      chosen,
+      ...(resume ? { sessionId: resume } : {}),
+    });
+    this.#images.set(prompt.id, images);
     this.#startNext();
     return { promptId: prompt.id };
+  }
+
+  image(promptId: string, index: number): PromptImage {
+    const image = this.#images.get(promptId)?.[index];
+    if (!image) throw new Error("The prompt has no such image.");
+    return image;
   }
 
   cancel(promptId: string) {
@@ -405,6 +418,7 @@ export class DemoProject {
       id: promptIdOf(number),
       number,
       text,
+      images: 0,
       status: "queued",
       source: "app",
       createdAt: Date.now(),

@@ -20,12 +20,13 @@ use tauri::{AppHandle, Manager, ipc::Channel, path::BaseDirectory};
 use crate::wsl::WslFolder;
 
 /// The operations of docs/protocol.md. A test in `apps/desktop/test` compares both lists.
-const OPERATIONS: [&str; 19] = [
+const OPERATIONS: [&str; 20] = [
     "project.open",
     "project.enable",
     "prompt.submit",
     "prompt.cancel",
     "prompt.list",
+    "prompt.image",
     "graph.get",
     "plan.decide",
     "permission.decide",

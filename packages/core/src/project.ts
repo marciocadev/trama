@@ -49,8 +49,11 @@ export function readConfig(root: string): Config {
 /** Where the finished prompts are written, to be committed with the project. */
 export const historyFolder = (root: string) => join(root, FOLDER, "history");
 
+/** What stays on this computer. Git ignores it. */
+export const localFolder = (root: string) => join(root, FOLDER, "local");
+
 export function openProjectDb(root: string): Db {
-  const local = join(root, FOLDER, "local");
+  const local = localFolder(root);
   // `local/` is ignored by git, so a fresh clone does not have it.
   mkdirSync(local, { recursive: true });
   return openDb(join(local, "trama.db"));

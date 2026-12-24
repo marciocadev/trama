@@ -25,6 +25,8 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
   - `src/app/shortcuts.ts` has every shortcut. The page listens to that list, and the menus and the dialog show it.
   - `src/features/graph` draws the graph, `plan` approves it, `detail` shows steps, diffs and permissions.
   - `src/features/comments` shows what the user writes about lines of the code. `src/lib/comments.ts` finds the lines again and writes the message for Claude.
+  - `src/features/images` shows the images of a prompt. `src/app/images.ts` has the ones that were not sent, and `src/lib/images.ts` makes them ready for Claude.
+  - `src/lib/drops.ts` and `src-tauri/src/drops.rs` give the page the files that are dropped on Linux, where WebKit hides them.
   - `src/features/usage` shows the time, the tokens and the estimated cost of a prompt and of the project.
   - `src/features/code` shows the files, their code and which step wrote each line. Only its `monaco.ts` knows Monaco, and loads with the tab or with a diff.
   - `src-tauri/src/wsl.rs` starts the engine inside WSL, and `login.sh` finds the user's `PATH`.
@@ -41,7 +43,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - `pnpm bump <version>`: the same version in every manifest. Then commit and tag it.
 - `pnpm --filter desktop dev`: the page in a browser, with demonstration data.
 - `pnpm --filter desktop tauri dev`: the real app. `tauri build` makes the installers of this system.
-- `pnpm simulate [plan] [partial] [notes] [question] [usage] [effort] [auto] [always] [guard] [allow] [deny] [failing] [cancel]`: real integration. Spends the user's Claude usage.
+- `pnpm simulate [plan] [partial] [notes] [question] [usage] [effort] [image] [auto] [always] [guard] [allow] [deny] [failing] [cancel]`: real integration. Spends the user's Claude usage.
 - `claude plugin validate --strict ./plugin` and `claude plugin validate --strict .`
 
 ## Rules

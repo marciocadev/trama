@@ -26,6 +26,23 @@ const ModelValue = z
   // It becomes a command line argument and must not be read as another flag.
   .regex(/^[a-z0-9][\w.:/@[\]-]*$/i);
 
+/** The formats that Claude reads. */
+export const ImageType = z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+export type ImageType = z.infer<typeof ImageType>;
+
+/** Together they stay below the 32 MB that Claude Code sends at once. */
+export const MAX_IMAGES = 10;
+export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+
+export const PromptImage = z.object({
+  type: ImageType,
+  data: z
+    .base64()
+    .min(1)
+    .max(Math.ceil(MAX_IMAGE_BYTES / 3) * 4),
+});
+export type PromptImage = z.infer<typeof PromptImage>;
+
 export const Request = z.discriminatedUnion("op", [
   z.object({ id, op: z.literal("project.open") }),
   z.object({ id, op: z.literal("project.enable"), history: z.boolean() }),
@@ -33,6 +50,7 @@ export const Request = z.discriminatedUnion("op", [
     id,
     op: z.literal("prompt.submit"),
     text: z.string().refine((text) => text.trim() !== "", "The prompt is empty"),
+    images: z.array(PromptImage).max(MAX_IMAGES).optional(),
     model: ModelValue.optional(),
     effort: Effort.optional(),
     auto: z.boolean().optional(),
@@ -40,6 +58,13 @@ export const Request = z.discriminatedUnion("op", [
   }),
   z.object({ id, op: z.literal("prompt.cancel"), promptId: z.string() }),
   z.object({ id, op: z.literal("prompt.list"), cursor: z.string().optional() }),
+  z.object({
+    id,
+    op: z.literal("prompt.image"),
+    promptId: z.string(),
+    /** From zero up to the `images` of the prompt. */
+    index: z.number().int().nonnegative(),
+  }),
   z.object({ id, op: z.literal("graph.get"), promptId: z.string().nullable() }),
   z.object({ id, op: z.literal("plan.decide"), planId: z.string(), decision: Decision }),
   z.object({
@@ -125,6 +150,8 @@ export const PromptSummary = z.object({
   id: z.string(),
   number: z.number(),
   text: z.string(),
+  /** How many images went with the text. Zero in the terminal, where Trama does not see them. */
+  images: z.number(),
   status: PromptStatus,
   source: z.enum(["app", "terminal"]),
   createdAt: z.number(),
@@ -435,6 +462,7 @@ export const RESPONSE_DATA = {
   "prompt.submit": z.object({ promptId: z.string() }),
   "prompt.cancel": Done,
   "prompt.list": z.object({ prompts: z.array(PromptSummary), nextCursor: z.string().nullable() }),
+  "prompt.image": PromptImage,
   "graph.get": Graph,
   "plan.decide": Done,
   "permission.decide": Done,

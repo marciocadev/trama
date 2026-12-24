@@ -141,6 +141,7 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
         "prompt.submit": (request) => project.submit(request),
         "prompt.cancel": ({ promptId }) => project.cancel(promptId),
         "prompt.list": ({ cursor }) => project.list(cursor),
+        "prompt.image": ({ promptId, index }) => project.image(promptId, index),
         "graph.get": ({ promptId }) => project.graph(promptId),
         "plan.decide": ({ planId, decision }) => project.decide(planId, decision),
         "permission.decide": ({ requestId, allow }) => project.answerPermission(requestId, allow),

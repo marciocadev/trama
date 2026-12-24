@@ -35,12 +35,18 @@ describe("prompt screen", () => {
   test("says which keys work in the box, and only the ones that do something", async () => {
     await open();
     expect(screen.getByRole("heading", { name: "What do you want to build?" })).toBeTruthy();
-    expect(keys()).toEqual(["Entersend", "Shift+Enternew line", "@mention a file", "↑last prompt"]);
+    expect(keys()).toEqual([
+      "Entersend",
+      "Shift+Enternew line",
+      "@mention a file",
+      "Ctrl+Vpaste an image",
+      "↑last prompt",
+    ]);
   });
 
   test("without a project there are no files or prompts to offer", async () => {
     await open("empty");
-    expect(keys()).toEqual(["Entersend", "Shift+Enternew line"]);
+    expect(keys()).toEqual(["Entersend", "Shift+Enternew line", "Ctrl+Vpaste an image"]);
   });
 
   test("a notice takes the place of the keys", async () => {

@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App.tsx";
 import { Controller, ControllerProvider } from "./app/controller.ts";
+import { inIndexedDb } from "./lib/image-storage.ts";
 import { protectPrototype } from "./lib/prototype.ts";
 import { createTauriBackend, isTauri } from "./lib/tauri.ts";
 import "./styles/index.css";
@@ -11,7 +12,7 @@ import "./styles/index.css";
 protectPrototype();
 
 async function createController(): Promise<Controller> {
-  if (isTauri()) return new Controller(createTauriBackend(), localStorage);
+  if (isTauri()) return new Controller(createTauriBackend(), localStorage, inIndexedDb());
   // A normal browser has no engine. `?demo=` chooses what to show; see src/demo/backend.ts.
   const { createDemo } = await import("./demo/backend.ts");
   const { backend, storage } = createDemo(new URLSearchParams(location.search).get("demo"));
