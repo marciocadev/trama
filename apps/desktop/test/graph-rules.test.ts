@@ -39,6 +39,7 @@ const inReview = (list: StepView[]): PromptGraph => ({
   status: "awaiting_approval",
   source: "app",
   createdAt: 0,
+  images: 0,
   chosen: null,
   ran: [],
   auto: null,

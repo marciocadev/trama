@@ -10,6 +10,7 @@ import {
   findProject,
   finishPrompt,
   getPrompt,
+  imagesOf,
   importHistory,
   listPrompts,
   openProjectDb,
@@ -18,6 +19,7 @@ import {
   readChangeContent,
   readConfig,
   readGraph,
+  readImage,
   recentEngines,
   recordCutOffTools,
   recordUsed,
@@ -61,7 +63,7 @@ const PLATFORMS: Partial<Record<NodeJS.Platform, ProjectView["platform"]>> = {
   darwin: "macos",
 };
 
-type Turn = Omit<ClaudeTurn, "prompt" | "runId"> & { promptId: string };
+type Turn = Omit<ClaudeTurn, "prompt" | "images" | "runId"> & { promptId: string };
 type Handlers = {
   [O in Op]: (request: Extract<Request, { op: O }>) => ResponseData<O> | Promise<ResponseData<O>>;
 };
@@ -152,9 +154,12 @@ export class Engine {
       if (!this.#db) this.#connect();
       return this.#describeProject();
     },
-    "prompt.submit": ({ text, model = null, effort = null, auto = false, resume }) => {
+    "prompt.submit": ({ text, images = [], model = null, effort = null, auto = false, resume }) => {
       const sessionId = resume ?? randomUUID();
-      const promptId = createAppPrompt(this.#database, sessionId, text, { model, effort, auto });
+      const { root } = this.#options;
+      const chosen = { model, effort, auto };
+      const attached = { root, images };
+      const promptId = createAppPrompt(this.#database, sessionId, text, chosen, attached);
       this.#queue.push({ promptId, sessionId, resume: resume !== undefined, model, effort });
       this.#startNext();
       return { promptId };
@@ -181,6 +186,8 @@ export class Engine {
         nextCursor: more ? (page.at(-1)?.id ?? null) : null,
       };
     },
+    "prompt.image": ({ promptId, index }) =>
+      readImage(this.#database, this.#options.root, promptId, index),
     "graph.get": ({ promptId }) => readGraph(this.#database, this.#options.root, promptId),
     "plan.decide": ({ planId, decision }) => {
       decidePlan(this.#database, planId, decision);
@@ -290,15 +297,21 @@ export class Engine {
     const turn = this.#queue.shift();
     if (!turn) return;
     const { promptId } = turn;
-    const text = getPrompt(this.#database, promptId)?.text ?? "";
-    setPromptStatus(this.#database, promptId, "reading");
+    const db = this.#database;
+    setPromptStatus(db, promptId, "reading");
     let run: ClaudeRun;
     try {
-      run = new ClaudeRun(this.#options, { ...turn, prompt: text, runId: promptId }, (message) =>
-        this.#report(promptId, message),
+      const message = {
+        prompt: getPrompt(db, promptId)?.text ?? "",
+        images: imagesOf(db, promptId).map((_, index) =>
+          readImage(db, this.#options.root, promptId, index),
+        ),
+      };
+      run = new ClaudeRun(this.#options, { ...turn, ...message, runId: promptId }, (report) =>
+        this.#report(promptId, report),
       );
     } catch (error) {
-      // For example, there is no space for the copy of the plugin.
+      // For example, there is no space for the copy of the plugin, or somebody deleted an image.
       const failure = { code: "claude_error" as const, message: errorMessage(error) };
       recordUsed(this.#database, promptId, null);
       finishPrompt(this.#database, promptId, { kind: "failed", failure });

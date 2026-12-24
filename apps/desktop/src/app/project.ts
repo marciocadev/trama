@@ -10,11 +10,13 @@ import type {
   Model,
   ProjectView,
   PromptGraph,
+  PromptImage,
   PromptSummary,
   UndoPlan,
   UsageTotal,
 } from "@trama/core/protocol";
 import { type Backend, BackendError, type EngineOutput } from "../lib/backend.ts";
+import { toBlob } from "../lib/images.ts";
 import { newestFirst } from "../lib/order.ts";
 import { Store } from "../lib/store.ts";
 import type { News } from "./news.ts";
@@ -88,6 +90,8 @@ export class Project {
   readonly #onNews: Listener;
   /** Prompts being read, and whether they changed again meanwhile. */
   readonly #reading = new Map<string, Reading>();
+  /** Images that were sent. They never change. */
+  readonly #images = new Map<string, Promise<Blob>>();
   #client: ProtocolClient | null = null;
   #connecting: Promise<void> | null = null;
   /** Settles when the engine has started, or has failed to. */
@@ -200,6 +204,7 @@ export class Project {
   async submit(
     text: string,
     options: {
+      images: PromptImage[];
       model: string | null;
       effort: Effort | null;
       auto: boolean;
@@ -214,6 +219,7 @@ export class Project {
     }
     const { promptId } = await client.request("prompt.submit", {
       text,
+      ...(options.images.length > 0 ? { images: options.images } : {}),
       ...(options.model ? { model: options.model } : {}),
       ...(options.effort ? { effort: options.effort } : {}),
       ...(options.auto ? { auto: true } : {}),
@@ -221,6 +227,19 @@ export class Project {
     });
     this.store.update({ selectedId: promptId });
     await this.#read(promptId);
+  }
+
+  /** One of the images that went with a prompt. `index` counts from zero. */
+  readImage(promptId: string, index: number): Promise<Blob> {
+    const key = `${promptId} ${index}`;
+    const known = this.#images.get(key);
+    if (known) return known;
+    const read = async () =>
+      toBlob(await this.#connected.request("prompt.image", { promptId, index }));
+    const reading = read();
+    this.#images.set(key, reading);
+    reading.catch(() => this.#images.delete(key));
+    return reading;
   }
 
   async cancel(promptId: string): Promise<void> {

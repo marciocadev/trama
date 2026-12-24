@@ -6,6 +6,7 @@ Trama is a desktop app for Claude Code. You write a prompt, see how Claude split
 
 - **See the plan before the code.** Each step shows which part of your prompt it comes from, or that Claude inferred it, and why.
 - **Decide before Claude edits.** Approve everything or only some steps, ask for changes, or reject the plan. Shell commands ask for your permission too, unless you choose Auto.
+- **Show what you mean.** Paste a screenshot in the prompt box or in a reply, drop it there, or choose a file. The images stay with the prompt, and never go to the repository.
 - **Choose how much Claude thinks.** The prompt box has the models that your Claude Code offers, with their versions, and the effort level. Each prompt says which ones it ran with.
 - **Choose who decides on commands.** With "Ask me", you answer each command in the app, once or always for that kind of command. With "Auto", Claude Code decides, once you approve a step. The plan and the edits outside it still ask you. Auto is not a guarantee of safety: a command that it lets through can change files outside the plan, and Trama shows them as out of scope.
 - **Read the code without leaving.** The **Code** tab has the files of the project, and marks the ones that a prompt changed. Beside each line is the step that wrote it, and on the right, why. `Ctrl+P` finds a file by its name from any tab, and `Ctrl+/` lists every shortcut (`⌘P` and `⌘/` on a Mac).
@@ -85,7 +86,7 @@ To update the plugin later, run `claude plugin update trama@trama`. If something
 
 ## The history of a project
 
-When a prompt ends, Trama writes its text, its steps and the list of files they changed to `.trama/history/`, so that they can be committed with the project. Code and answers stay on your computer, except for the lines that you comment on: they are part of the text of the prompt that you send. You can turn this off before the first prompt, or later with `"history": false` in `.trama/config.json`.
+When a prompt ends, Trama writes its text, its steps and the list of files they changed to `.trama/history/`, so that they can be committed with the project. Code and answers stay on your computer, except for the lines that you comment on: they are part of the text of the prompt that you send. The images of a prompt always stay on your computer. You can turn this off before the first prompt, or later with `"history": false` in `.trama/config.json`.
 
 ## Why "Trama"?
 

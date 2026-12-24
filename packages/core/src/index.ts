@@ -5,6 +5,7 @@ export * from "./db.ts";
 export * from "./git.ts";
 export * from "./graph.ts";
 export * from "./history.ts";
+export * from "./images.ts";
 export * from "./model.ts";
 export * from "./permissions.ts";
 export * from "./plans.ts";

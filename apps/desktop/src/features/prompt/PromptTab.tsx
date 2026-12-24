@@ -26,11 +26,12 @@ function Keys() {
   const { project } = useApp();
   const { prompts } = useProject();
   const nameKeys = useKeyNames();
-  const { send, newLine, mention, last } = BOX_KEYS;
+  const { send, newLine, mention, image, last } = BOX_KEYS;
   const shown = [
     send,
     newLine,
     ...(project ? [mention] : []),
+    image,
     ...(prompts.length > 0 ? [last] : []),
   ];
   return (

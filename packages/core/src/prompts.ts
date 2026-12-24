@@ -1,8 +1,9 @@
 import { monotonicFactory } from "ulid";
 import { z } from "zod";
 import { type Db, transaction } from "./db.ts";
+import { saveImages } from "./images.ts";
 import { type Failure, PromptStatus, StepStatus } from "./model.ts";
-import type { Chosen } from "./protocol.ts";
+import type { Chosen, PromptImage } from "./protocol.ts";
 import { recordEvent } from "./sessions.ts";
 import { recordChosen } from "./setups.ts";
 
@@ -34,10 +35,12 @@ export function createAppPrompt(
   sessionId: string,
   text: string,
   chosen: Chosen = { model: null, effort: null, auto: false },
+  attached: { root: string; images: readonly PromptImage[] } | null = null,
 ): string {
   return transaction(db, () => {
     const promptId = insertPrompt(db, { sessionId, text, source: "app", status: "queued" });
     recordChosen(db, promptId, chosen);
+    if (attached) saveImages(db, attached.root, promptId, attached.images);
     return promptId;
   });
 }

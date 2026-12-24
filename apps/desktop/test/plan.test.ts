@@ -112,6 +112,37 @@ test("a change outside the plan appears, and a reply goes on with the conversati
   expect(Object.keys(project.store.get().graphs)).toHaveLength(2);
 });
 
+test("images reach Claude with a prompt and with a reply, and come back to be edited", async () => {
+  const { controller, project, send } = await open();
+  // Larger than what goes into one call of a function, and every byte that there is.
+  const bytes = Uint8Array.from({ length: 100_000 }, (_, index) => index % 256);
+  const [first, second] = [bytes, bytes.slice(1)].map(
+    (data) => new Blob([data], { type: "image/png" }),
+  ) as [Blob, Blob];
+  const answerOf = (data: Uint8Array) => `image/png ${Buffer.from(data).toString("base64")}`;
+  await controller.images.replace(controller.promptBox(), [first]);
+  await send("[images] Like this");
+  const prompt = selected(await until(project, hasStatus("answered")));
+  expect(prompt).toMatchObject({ images: 1, answer: answerOf(bytes) });
+  expect(controller.images.of(controller.promptBox())).toEqual([]);
+  if (!prompt) return;
+
+  const box = { reply: prompt.id };
+  await controller.images.replace(box, [second]);
+  controller.changeView(prompt.id, { reply: "[images] And this?" });
+  await controller.reply(prompt);
+  const reply = selected(
+    await until(project, (state) => selected(state)?.number === 2 && hasStatus("answered")(state)),
+  );
+  expect(reply?.answer).toBe(answerOf(bytes.slice(1)));
+  expect(controller.images.of(box)).toEqual([]);
+
+  await controller.editAgain(prompt);
+  const [back] = controller.images.of(controller.promptBox());
+  expect(new Uint8Array((await back?.image.arrayBuffer()) ?? [])).toEqual(bytes);
+  expect(controller.store.get()).toMatchObject({ error: null, tab: "prompt" });
+});
+
 test.each(["before", "after"])(
   "a project turned on in the terminal %s the app opens it is approved in the app",
   async (order) => {

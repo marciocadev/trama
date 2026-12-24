@@ -1,4 +1,11 @@
-import type { Effort, PromptGraph, UndoPlan, UsageTotal } from "@trama/core/protocol";
+import type {
+  Effort,
+  PromptGraph,
+  PromptImage,
+  PromptSummary,
+  UndoPlan,
+  UsageTotal,
+} from "@trama/core/protocol";
 import { createContext, use, useMemo } from "react";
 import { foldersOf } from "../features/code/tree.ts";
 import { firstChangedLine } from "../features/detail/diff.ts";
@@ -7,6 +14,8 @@ import { hasAuto, levelOn } from "../features/prompt/models.ts";
 import { type Backend, BackendError } from "../lib/backend.ts";
 import { type LineComment, messageOf } from "../lib/comments.ts";
 import type { Editor } from "../lib/editors.ts";
+import { type ImageStorage, inMemory } from "../lib/image-storage.ts";
+import { readClipboard, toPromptImage } from "../lib/images.ts";
 import type { PanelName } from "../lib/panels.ts";
 import {
   loadSettings,
@@ -21,6 +30,7 @@ import {
 import { Store, useStore } from "../lib/store.ts";
 import type { Theme } from "../lib/theme.ts";
 import { Comments, type CommentsState, commentsOf } from "./comments.ts";
+import { type Attached, type Box, Images, imagesIn } from "./images.ts";
 import { describeNews, type News } from "./news.ts";
 import { EMPTY, Project, type ProjectState, problemOf, reportError } from "./project.ts";
 import { type Unfinished, Updates } from "./updates.ts";
@@ -74,6 +84,8 @@ export type AppState = {
   /** The question for an editor: which file waits for the answer, and why the last one failed. */
   choosingEditor: { next: FileToOpen | null; problem: string | null } | null;
   undoing: Undoing | null;
+  /** The image that is on screen in its full size. */
+  showing: Blob | null;
   /** Grows when the prompt box must take the focus. */
   focus: number;
   /** The last action that failed, until the user acts again. */
@@ -91,6 +103,7 @@ export class Controller {
   readonly theme: Store<{ current: Theme | null }>;
   readonly updates: Updates;
   readonly comments: Comments;
+  readonly images: Images;
   readonly #storage: SettingsStorage;
   readonly #projects = new Map<string, Project>();
   /** Engines that are on their way out. Two at once would want the same database. */
@@ -103,7 +116,7 @@ export class Controller {
   #approving = false;
   #savingTheme: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(backend: Backend, storage: SettingsStorage) {
+  constructor(backend: Backend, storage: SettingsStorage, images: ImageStorage = inMemory()) {
     this.backend = backend;
     this.#storage = storage;
     this.store = new Store<AppState>({
@@ -123,6 +136,7 @@ export class Controller {
       usageOpen: false,
       choosingEditor: null,
       undoing: null,
+      showing: null,
       focus: 0,
       error: null,
     });
@@ -132,10 +146,12 @@ export class Controller {
       read: () => this.store.get().settings.comments,
       save: (comments) => this.#save({ comments }),
     });
+    this.images = new Images(images);
     backend.followMaximized((maximized) => {
       if (maximized !== this.store.get().maximized) this.store.update({ maximized });
     });
     const [last] = this.store.get().settings.open;
+    this.images.restore("");
     if (last) void this.openProject(last.root);
     this.updates = new Updates(backend, {
       isWanted: () => this.store.get().settings.findUpdates,
@@ -271,10 +287,34 @@ export class Controller {
     this.changeView(promptId, { open: node, file });
   };
 
-  /** Puts the text of an earlier prompt back in the box. */
-  readonly editAgain = ({ text }: PromptGraph): void => {
-    this.setDraft(text);
+  /** The box of the Prompt tab. */
+  readonly promptBox = (): Box => ({ project: this.store.get().project?.root ?? "" });
+
+  readonly addImages = (box: Box, files: readonly Blob[]): Promise<void> =>
+    this.#attempt(() => this.images.add(box, files));
+
+  /** For a paste that did not say what it brings. */
+  readonly pasteImage = (box: Box): Promise<void> =>
+    this.#attempt(async () => this.images.add(box, [await readClipboard()]));
+
+  readonly showImage = (showing: Blob | null): void => this.store.update({ showing });
+
+  /** Puts an earlier prompt back in the box, with its images. */
+  readonly bringBack = ({ id, text, images }: PromptSummary): Promise<void> =>
+    this.#attempt(async () => {
+      const { project } = this.store.get();
+      this.setDraft(text);
+      if (!project) return;
+      const box = { project: project.root };
+      await this.images.replace(box, []);
+      const indexes = Array.from({ length: images }, (_, index) => index);
+      const read = Promise.all(indexes.map((index) => project.readImage(id, index)));
+      await this.images.replace(box, await read);
+    });
+
+  readonly editAgain = (prompt: PromptGraph): Promise<void> => {
     this.newPrompt();
+    return this.bringBack(prompt);
   };
 
   readonly pickProject = (): Promise<void> =>
@@ -297,10 +337,13 @@ export class Controller {
       projects: [root, ...settings.projects.filter((other) => other !== root)].filter(
         (other, index) => index < MAX_PROJECTS || open.some((letter) => letter.root === other),
       ),
-      // Text written before there was a project goes to the first one that is opened.
+      // Text written before there was a project goes to the first one that is opened, with its
+      // images. It does not mix with what is there.
       ...(loose && !drafts[root] ? { drafts: { ...drafts, [root]: loose } } : {}),
     });
     this.store.update({ project, scope: "prompt", error: null });
+    this.images.restore(root);
+    if (!drafts[root]) void this.images.move({ project: "" }, { project: root });
     // An engine keeps running while another project is on screen.
     if (project.store.get().connection === "ready") return;
     await this.#closing.get(root);
@@ -380,13 +423,24 @@ export class Controller {
         }
         const { project, keepHistory } = this.store.get();
         if (!project || !(await this.#canRun(project))) return;
-        await project.submit(text, { ...this.#setup(project), history: keepHistory });
+        const box = { project: project.root };
+        await project.submit(text, {
+          ...this.#setup(project),
+          images: await this.#toSend(box),
+          history: keepHistory,
+        });
         this.#saveDraft(project.root, "");
+        await this.images.replace(box, []);
         this.store.update({ tab: "graph", scope: "prompt" });
       } finally {
         this.#submitting = false;
       }
     });
+
+  async #toSend(box: Box): Promise<PromptImage[]> {
+    const images = await this.images.settled(box);
+    return Promise.all(images.map(({ image }) => toPromptImage(image)));
+  }
 
   /** The chosen model, at a level that it has. */
   #setup(project: Project): { model: string | null; effort: Effort | null; auto: boolean } {
@@ -590,12 +644,15 @@ export class Controller {
         if (!(await this.#canRun(project))) {
           throw new Error("Claude Code is not ready. The Prompt tab says what is missing.");
         }
+        const box = { reply: prompt.id };
         await project.submit(text, {
           ...this.#setup(project),
+          images: await this.#toSend(box),
           history: keepHistory,
           resume: prompt.sessionId,
         });
         this.changeView(prompt.id, { reply: "" });
+        await this.images.replace(box, []);
         this.comments.remove(placed.map(({ comment }) => comment.id));
         this.store.update({ tab: "graph", scope: "prompt" });
       } finally {
@@ -832,6 +889,11 @@ export function useAllComments(): readonly LineComment[] {
 export function useComments(promptId: string | null): readonly LineComment[] {
   const all = useAllComments();
   return useMemo(() => commentsOf(all, promptId), [all, promptId]);
+}
+
+/** The images that wait in a box. */
+export function useImages(box: Box): readonly Attached[] {
+  return useStore(useController().images.store, (state) => imagesIn(state, box));
 }
 
 export function useCommentsState<S>(select: (state: CommentsState) => S): S {

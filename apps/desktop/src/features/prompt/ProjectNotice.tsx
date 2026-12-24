@@ -169,7 +169,7 @@ function FirstPrompt({ name }: { name: string }) {
           <span className="block text-small text-ink-3">
             The text of your prompts and their steps go to{" "}
             <code className="font-mono">.trama/history</code>, to be committed with the project.
-            Code and answers do not, unless you put them in a prompt.
+            Code and answers do not, unless you write them in a prompt. Images never do.
           </span>
         </span>
       </label>

@@ -1,15 +1,22 @@
 //! The window. It starts the engine, passes messages on and opens native dialogs.
 //! Rules live in `packages/core`, never here.
 
+mod drops;
 mod editor;
 mod engine;
 mod update;
 mod wsl;
 
+use drops::Drops;
 use engine::{Engines, Error, Output};
 use serde_json::Value;
 use std::{fs, path::PathBuf, thread, time::Duration};
-use tauri::{AppHandle, Manager, State, ipc::Channel, path::BaseDirectory, webview::PageLoadEvent};
+use tauri::{
+    AppHandle, Manager, State, WindowEvent,
+    ipc::{Channel, Response},
+    path::BaseDirectory,
+    webview::PageLoadEvent,
+};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 use update::{Found, NewVersion};
@@ -98,6 +105,18 @@ fn notify(app: AppHandle, title: String, body: String) -> Result<(), Error> {
     Ok(())
 }
 
+/// Tells the page the names of the files that the user drops. Only for Linux.
+#[tauri::command]
+fn drops_follow(drops: State<'_, Drops>, dropped: Channel<Vec<String>>) {
+    drops.follow(dropped);
+}
+
+/// The bytes of one of the files of the last drop.
+#[tauri::command(async)]
+fn drop_read(drops: State<'_, Drops>, index: usize) -> Result<Response, Error> {
+    drops.read(index).map(Response::new)
+}
+
 /// Asks GitHub for a newer version of the app.
 #[tauri::command]
 async fn update_find(app: AppHandle, found: State<'_, Found>) -> Result<Option<NewVersion>, Error> {
@@ -159,7 +178,13 @@ pub fn run() {
                 }
             });
         })
+        .on_window_event(|window, event| {
+            if let WindowEvent::DragDrop(event) = event {
+                window.state::<Drops>().hear(event);
+            }
+        })
         .manage(Engines::default())
+        .manage(Drops::default())
         .manage(Found::default())
         .invoke_handler(tauri::generate_handler![
             pick_folder,
@@ -171,6 +196,8 @@ pub fn run() {
             file_open,
             licenses,
             notify,
+            drops_follow,
+            drop_read,
             update_find,
             update_download,
             update_install,

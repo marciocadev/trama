@@ -16,27 +16,28 @@ The schemas in `packages/core/src/protocol.ts` are the source of truth, and the 
 
 Each request has an `id`, an integer chosen by the app, and an `op`. The response carries the same `id`. Responses may arrive in another order.
 
-| `op`                | Fields                                          | `data` in the response                               |
-| ------------------- | ----------------------------------------------- | ---------------------------------------------------- |
-| `project.open`      |                                                 | `ProjectView`. Creates no files                      |
-| `project.enable`    | `history`                                       | `ProjectView`. Creates `.trama/`                     |
-| `prompt.submit`     | `text`, `model?`, `effort?`, `auto?`, `resume?` | `{ promptId }`                                       |
-| `prompt.cancel`     | `promptId`                                      | `{}`                                                 |
-| `prompt.list`       | `cursor?`                                       | `{ prompts, nextCursor }`, newest first, 50 per page |
-| `graph.get`         | `promptId`, or `null` for all                   | `Graph`                                              |
-| `plan.decide`       | `planId`, `decision`                            | `{}`                                                 |
-| `permission.decide` | `requestId`, `allow`, `message?`, `always?`     | `{}`. Claude reads `message`                         |
-| `change.content`    | `changeId`                                      | `{ patch, before, after, skippedReason }`            |
-| `change.review`     | `changeIds`, `reviewed`                         | `{}`                                                 |
-| `change.assign`     | `changeId`, `stepId`                            | `{}`. Only from no step to a step of the same prompt |
-| `undo.preview`      | `changeIds`                                     | `UndoPlan`. Writes nothing                           |
-| `undo.apply`        | `changeIds`                                     | `{}`. All the files go back, or none does            |
-| `models.list`       |                                                 | `{ models }`                                         |
-| `plugin.installed`  |                                                 | `{ version }`                                        |
-| `usage.total`       | `since`, in milliseconds                        | `UsageTotal`, of the prompts that ended from then on |
-| `files.search`      | `query`                                         | `{ files }`, best match first, up to 50              |
-| `files.list`        |                                                 | `{ files, truncated }`, without what git ignores     |
-| `file.read`         | `file`, relative to the project                 | `FileText`, as the file is on disk, and who wrote it |
+| `op`                | Fields                                                     | `data` in the response                               |
+| ------------------- | ---------------------------------------------------------- | ---------------------------------------------------- |
+| `project.open`      |                                                            | `ProjectView`. Creates no files                      |
+| `project.enable`    | `history`                                                  | `ProjectView`. Creates `.trama/`                     |
+| `prompt.submit`     | `text`, `images?`, `model?`, `effort?`, `auto?`, `resume?` | `{ promptId }`                                       |
+| `prompt.image`      | `promptId`, `index` from zero                              | The image, `{ type, data }`                          |
+| `prompt.cancel`     | `promptId`                                                 | `{}`                                                 |
+| `prompt.list`       | `cursor?`                                                  | `{ prompts, nextCursor }`, newest first, 50 per page |
+| `graph.get`         | `promptId`, or `null` for all                              | `Graph`                                              |
+| `plan.decide`       | `planId`, `decision`                                       | `{}`                                                 |
+| `permission.decide` | `requestId`, `allow`, `message?`, `always?`                | `{}`. Claude reads `message`                         |
+| `change.content`    | `changeId`                                                 | `{ patch, before, after, skippedReason }`            |
+| `change.review`     | `changeIds`, `reviewed`                                    | `{}`                                                 |
+| `change.assign`     | `changeId`, `stepId`                                       | `{}`. Only from no step to a step of the same prompt |
+| `undo.preview`      | `changeIds`                                                | `UndoPlan`. Writes nothing                           |
+| `undo.apply`        | `changeIds`                                                | `{}`. All the files go back, or none does            |
+| `models.list`       |                                                            | `{ models }`                                         |
+| `plugin.installed`  |                                                            | `{ version }`                                        |
+| `usage.total`       | `since`, in milliseconds                                   | `UsageTotal`, of the prompts that ended from then on |
+| `files.search`      | `query`                                                    | `{ files }`, best match first, up to 50              |
+| `files.list`        |                                                            | `{ files, truncated }`, without what git ignores     |
+| `file.read`         | `file`, relative to the project                            | `FileText`, as the file is on disk, and who wrote it |
 
 - `ProjectView` has the `platform` of the engine: `windows`, `macos` or `linux`. For a project in WSL it is `linux`, also when the app is on Windows.
 - `project.open` also reads what is new in `.trama/history/`. Send it again after a pull.
@@ -47,6 +48,7 @@ Each request has an `id`, an integer chosen by the app, and an `op`. The respons
 - `file.read` refuses what is outside the project after links are followed, `.trama` and folders. A link to somewhere else answers with where it leads. `text` and `skippedReason` are null when there is no file.
 - `reasons` in `FileText` has the steps that changed the file and were not undone, newest first, and `blocks` has the lines of each one. A block with a null `reason` changed after the first recorded change, and no recorded one wrote it. A line without a block is one that Trama cannot tell about: it was there before, or came when a text was not kept or while a prompt runs.
 - `resume` is the `sessionId` of an earlier prompt and continues that conversation. `model` is an alias or name that `claude --model` accepts; leave it out to use the user's default. An alias such as `opus` follows the newest version, and a full name such as `claude-opus-5-5` stays on one. `effort` is `low`, `medium`, `high`, `xhigh` or `max`; without it, Claude Code follows its own rules. With `auto`, Claude Code decides on commands from the first approved step on.
+- `images` has up to 10, in the order that Claude sees them. Each has a `type`, `image/png`, `image/jpeg`, `image/gif` or `image/webp`, and its bytes in `data` as base64, up to 2 MB before that. A prompt in the graph and in the list says only how many `images` it has, and `prompt.image` gives one of them. It answers with an error when the file is gone from this computer. A prompt of the terminal, or from the history, says 0.
 - `models.list` has what the installed Claude Code offers to this user, in its order: `value` for `model`, a `name` with the version, the `efforts` that it accepts, whether it has `auto` mode, and whether it is an `earlier` version. It takes about a second, works before the project is enabled, and is empty when Claude Code does not say.
 - `plugin.installed` has the version of the Trama plugin that the user installed in Claude Code, and null when it is not there or is turned off. The app does not need it, and does not update it.
 - A prompt has what was `chosen`, `{ model, effort, auto }`, where a null was left to Claude Code. The whole is null for a prompt of the terminal, or of version 0.4.0. `ran` has the model and the level that ran, as the hooks saw them: empty until the first tool or the answer, and with more than one when they changed on the way. A null `effort` there is a model without levels. A variable of the environment or a limit of the organization can make it differ from the choice. `auto` is whether auto mode was on while Claude worked on a step: false when it was chosen and Claude Code did not allow it, and null when it was not chosen or no step has started.

@@ -1,12 +1,13 @@
 import { type Model, modelName } from "@trama/core/protocol";
 import { AtSign, ChevronDown, CornerDownLeft, Folder, PencilLine } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { useApp, useController, useProject } from "../../app/controller.ts";
+import { useApp, useController, useImages, useProject } from "../../app/controller.ts";
 import { folderName } from "../../app/project.ts";
 import { useShortcutLabel } from "../../app/shortcuts.ts";
 import { PILL, Pill } from "../../ui/Button.tsx";
 import { classes } from "../../ui/classes.ts";
 import { Menu } from "../../ui/Menu.tsx";
+import { AddImage, ImageBox, WaitingImages } from "../images/ImageBox.tsx";
 import { FileList } from "./FileList.tsx";
 import { type Mention, mentionAt, useFiles } from "./mention.ts";
 import {
@@ -24,6 +25,8 @@ export function PromptBox() {
   const { focus, project, settings } = useApp();
   const { prompts, connection } = useProject();
   const draft = settings.drafts[project?.root ?? ""] ?? "";
+  const box = controller.promptBox();
+  const hasImages = useImages(box).length > 0;
   const input = useRef<HTMLTextAreaElement>(null);
   const [mention, setMention] = useState<Mention | null>(null);
   const [highlighted, setHighlighted] = useState(0);
@@ -92,15 +95,18 @@ export function PromptBox() {
     } else if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
       event.preventDefault();
       void controller.submit();
-    } else if (event.key === "ArrowUp" && draft === "" && prompts[0]) {
+    } else if (event.key === "ArrowUp" && draft === "" && !hasImages && prompts[0]) {
       event.preventDefault();
-      controller.setDraft(prompts[0].text);
+      void controller.bringBack(prompts[0]);
     }
   };
 
   const empty = draft.trim() === "";
   return (
-    <div className="relative w-[652px] max-w-full rounded-hero border border-line bg-raised p-3.5 pt-0">
+    <ImageBox
+      box={box}
+      className="relative w-[652px] max-w-full rounded-hero border border-line bg-raised p-3.5 pt-0"
+    >
       <PencilLine
         size={18}
         aria-hidden="true"
@@ -113,7 +119,9 @@ export function PromptBox() {
           rows={1}
           value={draft}
           aria-label="What do you want to build?"
-          placeholder="Describe a change, or ask about the code"
+          placeholder={
+            hasImages ? "Say what the image is for" : "Describe a change, or ask about the code"
+          }
           role="combobox"
           aria-autocomplete="list"
           aria-expanded={open}
@@ -130,12 +138,14 @@ export function PromptBox() {
         />
         {open && <FileList id={listId} files={files} highlighted={highlighted} onPick={pickFile} />}
       </div>
+      <WaitingImages box={box} className="mb-3.5 pl-[38px]" />
       <div className="flex gap-2">
         {/* Only the name of the project gives way when there is no room. */}
         <Pill onClick={addFile} disabled={!project || connection !== "ready"} className="shrink-0">
           <AtSign size={14} aria-hidden="true" />
           Add a file
         </Pill>
+        <AddImage box={box} />
         <ProjectMenu />
         <span className="flex-1" />
         <SetupMenu />
@@ -149,7 +159,7 @@ export function PromptBox() {
           <CornerDownLeft size={14} aria-hidden="true" />
         </Pill>
       </div>
-    </div>
+    </ImageBox>
   );
 }
 
