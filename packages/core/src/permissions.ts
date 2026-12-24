@@ -1,32 +1,68 @@
 import { ulid } from "ulid";
 import { z } from "zod";
 import { isSensitive } from "./contents.ts";
-import type { Db } from "./db.ts";
+import { type Db, transaction } from "./db.ts";
 import { PermissionStatus } from "./model.ts";
 import { currentPrompt } from "./prompts.ts";
+import { recordEvent } from "./sessions.ts";
 
 const HEARTBEAT_LIMIT_MS = 10_000;
 
+/** Rows of `events`, so that an earlier app can still open the database. */
+const OFFERED = "permission.rules";
+/** Only `decisions.ts` writes it. */
+export const ALWAYS = "permission.always";
+
 const PermissionRow = z.object({ status: PermissionStatus, message: z.string().nullable() });
-export type PermissionAnswer = z.infer<typeof PermissionRow>;
+export type PermissionAnswer = z.infer<typeof PermissionRow> & {
+  /** The rules that the user chose to save. */
+  always: string[];
+};
 
 export function requestPermission(
   db: Db,
-  request: { sessionId: string; toolName: string; input: Record<string, unknown> },
+  request: {
+    sessionId: string;
+    toolName: string;
+    input: Record<string, unknown>;
+    /** What Claude Code offers to save. */
+    rules?: readonly string[];
+  },
 ): string {
   const id = ulid();
-  db.prepare(
-    `INSERT INTO permission_requests (id, prompt_id, session_id, tool_name, input, status, created_at)
-     VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
-  ).run(
-    id,
-    currentPrompt(db, request.sessionId)?.id ?? null,
-    request.sessionId,
-    request.toolName,
-    JSON.stringify(withoutSecrets(request.input)),
-    Date.now(),
-  );
+  const promptId = currentPrompt(db, request.sessionId)?.id ?? null;
+  transaction(db, () => {
+    if (request.rules?.length) {
+      const detail = JSON.stringify({ requestId: id, rules: request.rules });
+      recordEvent(db, { kind: OFFERED, detail });
+    }
+    db.prepare(
+      `INSERT INTO permission_requests (id, prompt_id, session_id, tool_name, input, status, created_at)
+       VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
+    ).run(
+      id,
+      promptId,
+      request.sessionId,
+      request.toolName,
+      JSON.stringify(withoutSecrets(request.input)),
+      Date.now(),
+    );
+  });
   return id;
+}
+
+export const offeredRules = (db: Db, requestId: string): string[] =>
+  rulesOf(db, OFFERED, requestId);
+
+function rulesOf(db: Db, kind: string, requestId: string): string[] {
+  const row = db
+    .prepare(
+      `SELECT detail FROM events
+       WHERE prompt_id IS NULL AND kind = ? AND json_extract(detail, '$.requestId') = ?`,
+    )
+    .get(kind, requestId);
+  if (!row) return [];
+  return z.object({ rules: z.array(z.string()) }).parse(JSON.parse(String(row.detail))).rules;
 }
 
 /** An edit to a sensitive file carries its text. The request keeps only which file it is. */
@@ -37,9 +73,10 @@ function withoutSecrets(input: Record<string, unknown>): Record<string, unknown>
 }
 
 export function readPermission(db: Db, requestId: string): PermissionAnswer {
-  return PermissionRow.parse(
+  const row = PermissionRow.parse(
     db.prepare("SELECT status, message FROM permission_requests WHERE id = ?").get(requestId),
   );
+  return { ...row, always: row.status === "allowed" ? rulesOf(db, ALWAYS, requestId) : [] };
 }
 
 /** Nobody answered. The user's decision, if it arrived meanwhile, is kept. */

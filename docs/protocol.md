@@ -25,7 +25,7 @@ Each request has an `id`, an integer chosen by the app, and an `op`. The respons
 | `prompt.list`       | `cursor?`                                       | `{ prompts, nextCursor }`, newest first, 50 per page |
 | `graph.get`         | `promptId`, or `null` for all                   | `Graph`                                              |
 | `plan.decide`       | `planId`, `decision`                            | `{}`                                                 |
-| `permission.decide` | `requestId`, `allow`, `message?`                | `{}`. Claude reads `message`                         |
+| `permission.decide` | `requestId`, `allow`, `message?`, `always?`     | `{}`. Claude reads `message`                         |
 | `change.content`    | `changeId`                                      | `{ patch, before, after, skippedReason }`            |
 | `change.review`     | `changeIds`, `reviewed`                         | `{}`                                                 |
 | `change.assign`     | `changeId`, `stepId`                            | `{}`. Only from no step to a step of the same prompt |
@@ -48,7 +48,7 @@ Each request has an `id`, an integer chosen by the app, and an `op`. The respons
 - `models.list` has what the installed Claude Code offers to this user, in its order: `value` for `model`, a `name` with the version, the `efforts` that it accepts, whether it has `auto` mode, and whether it is an `earlier` version. It takes about a second, works before the project is enabled, and is empty when Claude Code does not say.
 - A prompt has what was `chosen`, `{ model, effort, auto }`, where a null was left to Claude Code. The whole is null for a prompt of the terminal, or of version 0.4.0. `ran` has the model and the level that ran, as the hooks saw them: empty until the first tool or the answer, and with more than one when they changed on the way. A null `effort` there is a model without levels. A variable of the environment or a limit of the organization can make it differ from the choice. `auto` is whether auto mode was on while Claude worked on a step: false when it was chosen and Claude Code did not allow it, and null when it was not chosen or no step has started.
 - A prompt that is over can be continued when its `resumable` is true. It is false when Claude never started, so there is no conversation to go on with.
-- Each request in `permissions` has the `input` of the tool. For edits, `edit` has the file, the `patch` that it would cause (null when that cannot be told) and `outOfScope`.
+- Each request in `permissions` has the `input` of the tool. For edits, `edit` has the file, the `patch` that it would cause (null when that cannot be told) and `outOfScope`. `rules` has what Claude Code offers to save for the project, as it writes them: `Bash(npm test *)`. `always` in the answer says which of them to save. A rule that was not offered is refused, and the request goes on waiting. For an edit, `rules` is always empty.
 - One prompt runs at a time. The others stay `queued`, in order.
 - `prompt.cancel` answers at once. The prompt is over when its status is `interrupted`.
 - `prompt.cancel` also closes a prompt of the terminal, for a terminal that ended without saying so. It does not stop Claude there, but takes its step away, so the hooks deny its next edit.

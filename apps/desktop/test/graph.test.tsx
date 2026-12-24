@@ -2,6 +2,7 @@
 import "./setup.ts";
 import {
   act,
+  cleanup,
   createEvent,
   fireEvent,
   render,
@@ -358,6 +359,84 @@ describe("while Claude works", () => {
       { requestId: "prompt-0012-permission-1", allow: false },
       { requestId: "prompt-0012-permission-2", allow: true },
     ]);
+  });
+
+  describe("a command that repeats", () => {
+    const card = () => within(screen.getByRole("region", { name: "Permission request" }));
+    const DOCKER = "Bash(docker compose *)";
+    const TESTS = "Bash(node --test --test-reporter=spec 'test/**/*.test.ts')";
+
+    test("can be allowed always, with the rules that the user leaves on", async () => {
+      const { user, requests } = await open("permission");
+      await screen.findByRole("region", { name: "Permission request" });
+      await user.click(card().getByRole("button", { name: "Always allow…" }));
+      expect(requests("permission.decide")).toEqual([]);
+      const rules = within(screen.getByRole("region", { name: "Always allow in this project" }));
+      expect(rules.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+        DOCKER,
+        TESTS,
+      ]);
+      expect(rules.getByText(".claude/settings.local.json")).toBeTruthy();
+      // The command stays in sight.
+      expect(card().getByText(/docker compose down --volumes/)).toBeTruthy();
+      await user.click(rules.getByRole("checkbox", { name: DOCKER }));
+      await user.click(rules.getByRole("button", { name: "Always allow" }));
+      expect(requests("permission.decide")).toMatchObject([{ allow: true, always: [TESTS] }]);
+      // The next request is an edit, which only a step allows.
+      await screen.findByRole("heading", { name: "Claude wants to change a file" });
+      expect(card().queryByRole("button", { name: /Always/ })).toBeNull();
+    });
+
+    test("saves nothing without a rule, or when the user goes back", async () => {
+      const { user, requests } = await open("permission");
+      await screen.findByRole("region", { name: "Permission request" });
+      const isOpen = () => screen.queryByRole("region", { name: /^Always allow/ }) !== null;
+      const start = () => card().getByRole("button", { name: "Always allow…" });
+      await user.click(start());
+      for (const box of card().getAllByRole("checkbox")) await user.click(box);
+      expect(card().getByRole("button", { name: "Always allow" }).matches(":disabled")).toBe(true);
+      await user.click(card().getByRole("button", { name: "Back" }));
+      expect(isOpen()).toBe(false);
+      await waitFor(() => expect(document.activeElement).toBe(start()));
+      // Escape goes back one level, and does not close what is behind.
+      await user.keyboard("{Enter}");
+      expect(isOpen()).toBe(true);
+      await user.keyboard("{Escape}");
+      expect(isOpen()).toBe(false);
+      expect(screen.getByRole("complementary", { name: "Detail" })).toBeTruthy();
+      await user.click(card().getByRole("button", { name: "Allow once" }));
+      expect(requests("permission.decide")).toEqual([
+        {
+          id: expect.any(Number),
+          op: "permission.decide",
+          requestId: expect.any(String),
+          allow: true,
+        },
+      ]);
+    });
+
+    test("has nothing to choose when there is one rule", async () => {
+      const { controller } = await open("permission");
+      await screen.findByRole("region", { name: "Permission request" });
+      const { graphs, selectedId } = controller.store.get().project?.store.get() ?? {};
+      const prompt = graphs?.[selectedId ?? ""];
+      const [request] = prompt?.permissions ?? [];
+      if (!prompt || !request) throw new Error("Nothing asks");
+      cleanup();
+      const show = (rules: string[]) => (
+        <ControllerProvider value={controller}>
+          <PermissionCard prompt={{ ...prompt, permissions: [{ ...request, rules }] }} />
+        </ControllerProvider>
+      );
+      render(show(["Bash(make)"]));
+      fireEvent.click(card().getByRole("button", { name: "Always allow…" }));
+      expect(card().getByRole("listitem").textContent).toBe("Bash(make)");
+      expect(card().queryByRole("checkbox")).toBeNull();
+      expect(card().queryByText(/stands for any text/)).toBeNull();
+      cleanup();
+      render(show([]));
+      expect(card().queryByRole("button", { name: /Always/ })).toBeNull();
+    });
   });
 
   test("in auto mode only the edit outside the scope asks, and the prompt says it later", async () => {

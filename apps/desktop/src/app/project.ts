@@ -215,8 +215,12 @@ export class Project {
     await this.#connected.request("plan.decide", { planId, decision });
   }
 
-  async answerPermission(requestId: string, allow: boolean): Promise<void> {
-    await this.#connected.request("permission.decide", { requestId, allow });
+  async answerPermission(requestId: string, allow: boolean, always: string[]): Promise<void> {
+    await this.#connected.request("permission.decide", {
+      requestId,
+      allow,
+      ...(always.length > 0 ? { always } : {}),
+    });
   }
 
   readChange(changeId: string): Promise<ChangeContent> {

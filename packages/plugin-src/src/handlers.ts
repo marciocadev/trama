@@ -49,6 +49,20 @@ const BACKGROUND_RESULT = "<task-notification>";
 /** Below the 1800 s of hooks.json, so the request is marked as expired before the hook is killed. */
 const PERMISSION_LIMIT_MS = 1_790_000;
 const CLOSED = "This prompt was closed in Trama.";
+/** How Claude Code saves a rule in `.claude/settings.local.json`. */
+const SAVED = { type: "addRules", behavior: "allow", destination: "localSettings" } as const;
+
+const Rule = z.object({
+  toolName: z.string().refine((name) => !["Edit", "Write", "NotebookEdit"].includes(name)),
+  ruleContent: z.string().optional(),
+});
+type Rule = z.infer<typeof Rule>;
+const SavedRules = z.object({
+  type: z.literal(SAVED.type),
+  behavior: z.literal(SAVED.behavior),
+  destination: z.literal(SAVED.destination),
+  rules: z.array(Rule),
+});
 
 export const Input = z.object({
   session_id: z.string(),
@@ -61,6 +75,8 @@ export const Input = z.object({
   last_assistant_message: z.string().nullable().default(null),
   /** `default` is the manual one. */
   permission_mode: z.string().nullable().catch(null).default(null),
+  /** Only when it asks for a permission. */
+  permission_suggestions: z.array(z.unknown()).catch([]).default([]),
   /** Only inside a subagent. */
   agent_id: z.string().nullable().catch(null).default(null),
   // Not in every event, version or model. They are only shown, so no edit may fail for them.
@@ -199,11 +215,12 @@ async function preToolUse(context: Context): Promise<Output> {
   if (path !== null && isInScope(step.scope, path)) {
     return decide("allow", `Within the step "${step.title}"`);
   }
-  // Outside the scope the hook stays silent, and Claude Code asks the user. In auto mode it would
-  // not. "ask" makes it do so in a terminal, but is a denial in the runs of the app.
-  if (!isAuto) return null;
-  if (runId === null) return decide("ask", `Outside the scope of the step "${step.title}"`);
-  const answer = await askInTrama(context);
+  // Outside the scope the user decides. In a terminal, Claude Code asks. It would not in auto mode.
+  if (runId === null) {
+    return isAuto ? decide("ask", `Outside the scope of the step "${step.title}"`) : null;
+  }
+  // In a run of the app "ask" is a denial, and with a silent hook a saved rule could allow the edit.
+  const answer = await askInTrama(context, []);
   if (answer === null) return decide("deny", "Nobody answered in Trama, so this edit was blocked.");
   return answer.allowed
     ? decide("allow", "The user allowed this in Trama.")
@@ -229,28 +246,49 @@ async function permissionRequest(context: Context): Promise<Output> {
       updatedPermissions: [{ type: "setMode", mode: "auto", destination: "session" }],
     });
   }
-  const answer = await askInTrama(context);
+  const rules = rulesToSave(input);
+  const answer = await askInTrama(context, [...new Set(rules.map(ruleText))]);
   if (answer === null) return null;
-  return answerPermission(
-    answer.allowed ? { behavior: "allow" } : { behavior: "deny", message: answer.message },
-  );
+  if (!answer.allowed) return answerPermission({ behavior: "deny", message: answer.message });
+  const saved = rules.filter((rule) => answer.always.includes(ruleText(rule)));
+  return answerPermission({
+    behavior: "allow",
+    ...(saved.length > 0 ? { updatedPermissions: [{ ...SAVED, rules: saved }] } : {}),
+  });
 }
 
+/**
+ * The rules that would stop this question, as Claude Code suggests them. None when they would not be
+ * enough, or when one is for edits: those need a step, and a rule must not open its scope.
+ */
+function rulesToSave({ permission_suggestions: suggestions }: Input): Rule[] {
+  const rules = suggestions.flatMap((suggestion) => {
+    const saved = SavedRules.safeParse(suggestion);
+    return saved.success ? [saved.data.rules] : [];
+  });
+  return rules.length === suggestions.length ? rules.flat() : [];
+}
+
+/** As in the settings of Claude Code. */
+const ruleText = ({ toolName, ruleContent }: Rule): string =>
+  ruleContent === undefined ? toolName : `${toolName}(${ruleContent})`;
+
 /** Shows the request in the app and waits. Null when nobody answered. */
-async function askInTrama({
-  db,
-  input,
-}: Context): Promise<{ allowed: boolean; message: string } | null> {
+async function askInTrama(
+  { db, input }: Context,
+  rules: readonly string[],
+): Promise<{ allowed: boolean; message: string; always: string[] } | null> {
   const requestId = requestPermission(db, {
     sessionId: input.session_id,
     toolName: input.tool_name,
     input: input.tool_input,
+    rules,
   });
   const answer = await pollUntil(
     () => {
       const current = readPermission(db, requestId);
       if (current.status !== "pending") return current;
-      return isEngineAlive(db) ? null : { status: "expired" as const, message: null };
+      return isEngineAlive(db) ? null : { status: "expired" as const, message: null, always: [] };
     },
     { everyMs: 250, limitMs: PERMISSION_LIMIT_MS },
   );
@@ -262,6 +300,7 @@ async function askInTrama({
   return {
     allowed: answer.status === "allowed",
     message: answer.message ?? "The user declined this in Trama.",
+    always: answer.always,
   };
 }
 

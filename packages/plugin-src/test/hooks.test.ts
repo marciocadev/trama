@@ -422,6 +422,86 @@ describe("permission requests", () => {
   });
 });
 
+describe("rules that a permission may save", () => {
+  const rule = (ruleContent: string, toolName = "Bash") => ({ toolName, ruleContent });
+  const save = (...rules: object[]) => ({
+    type: "addRules",
+    rules,
+    behavior: "allow",
+    destination: "localSettings",
+  });
+
+  /** Asks for a permission of the app, which shows these rules. */
+  async function ask(...permission_suggestions: object[]) {
+    const { root, db } = createProject();
+    const runId = createAppPrompt(db, SESSION, "Run it");
+    beat(db, process.pid);
+    const input = { ...bash("npm test && git tag x"), permission_suggestions };
+    const waiting = hook(root, "permission-request", input, { TRAMA_RUN_ID: runId });
+    const read = () => readGraph(db, root, runId).prompts[0]?.permissions[0] ?? null;
+    const request = await pollUntil(read, { everyMs: 25, limitMs: 45_000 });
+    if (!request) throw new Error("Nothing was asked");
+    const answer = async (decision: { allow: boolean; always?: string[] }) => {
+      decidePermission(db, request.id, decision);
+      return (await waiting).output.hookSpecificOutput.decision;
+    };
+    return { rules: request.rules, answer, read };
+  }
+
+  test("go back to Claude Code as it suggested them, for the project", async () => {
+    const { rules, answer } = await ask(save(rule("npm test *")));
+    expect(rules).toEqual(["Bash(npm test *)"]);
+    expect(await answer({ allow: true, always: rules })).toEqual({
+      behavior: "allow",
+      updatedPermissions: [save(rule("npm test *"))],
+    });
+  });
+
+  test("are only the ones that the user left on", async () => {
+    const { rules, answer } = await ask(
+      save(rule("npm test *"), rule("git tag *")),
+      save({ toolName: "mcp__github__get_issue" }),
+    );
+    expect(rules).toEqual(["Bash(npm test *)", "Bash(git tag *)", "mcp__github__get_issue"]);
+    const always = ["Bash(git tag *)", "mcp__github__get_issue"];
+    expect(await answer({ allow: true, always })).toEqual({
+      behavior: "allow",
+      updatedPermissions: [save(rule("git tag *"), { toolName: "mcp__github__get_issue" })],
+    });
+  });
+
+  test("are not saved by an answer for once", async () => {
+    const { answer } = await ask(save(rule("npm test *")));
+    expect(await answer({ allow: true })).toEqual({ behavior: "allow" });
+  });
+
+  test("have to be offered, and the request goes on waiting", async () => {
+    const { answer, read } = await ask(save(rule("npm test *")));
+    await expect(answer({ allow: true, always: ["Bash(rm *)"] })).rejects.toThrow(
+      'did not offer the rule "Bash(rm *)"',
+    );
+    await expect(answer({ allow: false, always: ["Bash(npm test *)"] })).rejects.toThrow("denied");
+    expect(read()).toMatchObject({ rules: ["Bash(npm test *)"] });
+    expect(await answer({ allow: true })).toEqual({ behavior: "allow" });
+  });
+
+  test.each([
+    ["nothing is suggested", []],
+    ["they would not be enough", [save(rule("npm test *")), { type: "setMode", mode: "auto" }]],
+    [
+      "they last only for the session",
+      [{ ...save(rule("//etc/**", "Read")), destination: "session" }],
+    ],
+    ["one is for edits", [save(rule("npm test *"), rule("//tmp/**", "Edit"))]],
+    ["they deny", [{ ...save(rule("npm test *")), behavior: "deny" }]],
+    ["Trama does not know them", [save({ tool: "Bash" }), "npm test"]],
+  ] as [string, object[]][])("are not offered when %s", async (_, suggestions) => {
+    const { rules, answer } = await ask(...suggestions);
+    expect(rules).toEqual([]);
+    expect(await answer({ allow: true })).toEqual({ behavior: "allow" });
+  });
+});
+
 describe("stop", () => {
   test("asks once to go on with approved steps, then closes the prompt", async () => {
     const { root, db, work } = createProject({ git: true });

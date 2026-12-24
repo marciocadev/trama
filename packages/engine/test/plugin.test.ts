@@ -6,22 +6,21 @@ import { copyPlugin, deletePlugin } from "../src/plugin.ts";
 const PLUGIN = join(import.meta.dirname, "../../../plugin");
 
 /** The settings of each hook, by event. */
-async function hooksOf(auto: boolean) {
-  const copy = copyPlugin(PLUGIN, auto);
-  const { hooks } = JSON.parse(readFileSync(join(copy, "hooks/hooks.json"), "utf8"));
-  await deletePlugin(copy);
-  return hooks;
-}
+const hooksOf = (plugin: string) =>
+  JSON.parse(readFileSync(join(plugin, "hooks/hooks.json"), "utf8")).hooks;
 
-test("in auto mode the hook of the edits may wait for the user, and blocks when it fails", async () => {
-  const [manual, auto] = [await hooksOf(false), await hooksOf(true)];
-  expect(auto.PreToolUse[0].hooks[0]).toEqual({
-    ...manual.PreToolUse[0].hooks[0],
-    timeout: 1_800,
-    onFailure: "block",
-  });
-  expect(auto.PreToolUse[0].matcher).toBe(manual.PreToolUse[0].matcher);
-  expect({ ...auto, PreToolUse: null }).toEqual({ ...manual, PreToolUse: null });
-  expect(JSON.stringify(manual)).not.toContain("onFailure");
-  expect(JSON.stringify(auto)).not.toContain('"node"');
+test("in the app the hook of the edits may wait for the user, and blocks when it fails", async () => {
+  const copy = copyPlugin(PLUGIN);
+  const [published, copied] = [hooksOf(PLUGIN), hooksOf(copy)];
+  await deletePlugin(copy);
+  const command = process.execPath;
+  expect(copied.PreToolUse).toEqual([
+    {
+      ...published.PreToolUse[0],
+      hooks: [{ ...published.PreToolUse[0].hooks[0], command, timeout: 1_800, onFailure: "block" }],
+    },
+  ]);
+  expect(copied.Stop[0].hooks[0]).toEqual({ ...published.Stop[0].hooks[0], command });
+  expect(JSON.stringify(published)).not.toContain("onFailure");
+  expect(JSON.stringify(copied)).not.toContain('"node"');
 });
