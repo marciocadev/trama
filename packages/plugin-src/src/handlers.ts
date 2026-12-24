@@ -18,6 +18,7 @@ import {
   recordCutOffTools,
   recordPendingTools,
   recordPrompt,
+  recordRan,
   recordToolChanges,
   recordUnexplained,
   registerSession,
@@ -54,6 +55,11 @@ export const Input = z.object({
   tool_use_id: z.string().default(""),
   stop_hook_active: z.boolean().default(false),
   last_assistant_message: z.string().nullable().default(null),
+  /** Only inside a subagent. */
+  agent_id: z.string().nullable().catch(null).default(null),
+  // Not in every event, version or model. They are only shown, so no edit may fail for them.
+  model: z.string().nullable().catch(null).default(null),
+  effort: z.object({ level: z.string() }).nullable().catch(null).default(null),
 });
 export type Input = z.infer<typeof Input>;
 
@@ -113,7 +119,17 @@ function userPromptSubmit({ db, root, input, runId }: Context): Output {
   return context.length > 0 ? addContext("UserPromptSubmit", context.join("\n\n")) : null;
 }
 
-function preToolUse({ db, root, input }: Context): Output {
+/** A subagent has its own model and level, which say nothing about the prompt. */
+function noteSetup({ db, input }: Context): void {
+  const { model, effort, agent_id, session_id } = input;
+  if (agent_id !== null || (model === null && effort === null)) return;
+  const prompt = currentPrompt(db, session_id);
+  if (prompt) recordRan(db, prompt, { model, effort: effort?.level ?? null });
+}
+
+function preToolUse(context: Context): Output {
+  const { db, root, input } = context;
+  noteSetup(context);
   const sessionId = input.session_id;
   if (input.tool_name.startsWith(TRAMA_TOOL)) {
     return decide("allow", "Trama tool", {
@@ -186,7 +202,9 @@ async function permissionRequest({ db, input, runId }: Context): Promise<Output>
   );
 }
 
-function stop({ db, root, input, runId }: Context): Output {
+function stop(context: Context): Output {
+  const { db, root, input, runId } = context;
+  noteSetup(context);
   const sessionId = input.session_id;
   recordUnexplained(db, { root, sessionId });
   const prompt = currentPrompt(db, sessionId);

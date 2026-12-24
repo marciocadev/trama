@@ -2,7 +2,7 @@ import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { extname } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { type Failure, getSession, openProjectDb } from "@trama/core";
+import { type Effort, type Failure, getSession, openProjectDb } from "@trama/core";
 import type { ProjectView } from "@trama/core/protocol";
 import { z } from "zod";
 import { findClaude } from "./find.ts";
@@ -15,12 +15,23 @@ const KILL_AFTER_MS = 5_000;
 /** `SessionStart` ends before `system/init`. This only covers a slow disk. */
 const HOOKS_WAIT_MS = 3_000;
 const STDERR_KEPT = 4_000;
+const ANSWER_LIMIT = 16 * 1024 * 1024;
 
 export type ClaudeOptions = {
   /** Null looks for the installed one. */
   claude: string | null;
   plugin: string;
   root: string;
+};
+
+export type ClaudeTurn = {
+  prompt: string;
+  sessionId: string;
+  runId: string;
+  resume: boolean;
+  /** Null leaves it to Claude Code, as the level does. */
+  model: string | null;
+  effort: Effort | null;
 };
 
 export type RunResult =
@@ -35,16 +46,30 @@ function command(claude: string, args: readonly string[]): [string, string[]] {
     : [claude, [...args]];
 }
 
+/** What `claude` writes when it only has to say something. Throws when it fails. */
+export async function askClaude(
+  { claude, root }: ClaudeOptions,
+  args: readonly string[],
+  input = "",
+): Promise<string> {
+  const [file, all] = command(claude ?? findClaude() ?? "claude", args);
+  const asked = run(file, all, {
+    cwd: root,
+    timeout: 15_000,
+    maxBuffer: ANSWER_LIMIT,
+    windowsHide: true,
+  });
+  // Claude may end without reading it.
+  asked.child.stdin?.on("error", () => {});
+  asked.child.stdin?.end(input);
+  return (await asked).stdout;
+}
+
 export async function checkClaude(options: ClaudeOptions): Promise<ProjectView["claude"]> {
-  const claude = options.claude ?? findClaude();
-  if (claude === null) return { status: "missing", version: null };
-  const call = async (...args: string[]) => {
-    const [file, all] = command(claude, args);
-    return (await run(file, all, { cwd: options.root, timeout: 15_000, windowsHide: true })).stdout;
-  };
+  if ((options.claude ?? findClaude()) === null) return { status: "missing", version: null };
   let version: string;
   try {
-    version = (await call("--version")).trim().split(" ")[0] ?? "";
+    version = (await askClaude(options, ["--version"])).trim().split(" ")[0] ?? "";
   } catch {
     return { status: "missing", version: null };
   }
@@ -52,7 +77,7 @@ export async function checkClaude(options: ClaudeOptions): Promise<ProjectView["
     // The answer also has personal data of the account. Only the state is read.
     const { loggedIn } = z
       .object({ loggedIn: z.boolean() })
-      .parse(JSON.parse(await call("auth", "status")));
+      .parse(JSON.parse(await askClaude(options, ["auth", "status"])));
     return { status: loggedIn ? "ready" : "logged_out", version };
   } catch {
     // The command exits with an error when nobody is signed in.
@@ -77,11 +102,7 @@ export class ClaudeRun {
   #stderr = "";
   #killTimer: NodeJS.Timeout | undefined;
 
-  constructor(
-    options: ClaudeOptions,
-    turn: { prompt: string; sessionId: string; runId: string; resume: boolean; model?: string },
-    onMessage: (message: Message) => void,
-  ) {
+  constructor(options: ClaudeOptions, turn: ClaudeTurn, onMessage: (message: Message) => void) {
     this.#options = options;
     this.#sessionId = turn.sessionId;
     this.#onMessage = onMessage;
@@ -95,6 +116,7 @@ export class ClaudeRun {
       ...["--permission-mode", "manual"],
       ...["--disallowedTools", "AskUserQuestion"],
       ...(turn.model ? ["--model", turn.model] : []),
+      ...(turn.effort ? ["--effort", turn.effort] : []),
     ]);
     this.#child = spawn(file, args, {
       cwd: options.root,

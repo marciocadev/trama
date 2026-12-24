@@ -26,6 +26,18 @@ export type StepKind = z.infer<typeof StepKind>;
 export const PermissionStatus = z.enum(["pending", "allowed", "denied", "expired"]);
 export type PermissionStatus = z.infer<typeof PermissionStatus>;
 
+/** The levels that `claude --effort` accepts, from the least to the most. */
+export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
+export type Effort = z.infer<typeof Effort>;
+
+/** "Opus 4.6" for `claude-opus-4-6[1m]`. A name of another form is shown as it is. */
+export function modelName(id: string): string {
+  const [, family = "", major, minor] =
+    /claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?!\d)/.exec(id) ?? [];
+  if (!major) return id;
+  return `${family[0]?.toUpperCase()}${family.slice(1)} ${minor ? `${major}.${minor}` : major}`;
+}
+
 export const Operation = z.enum(["created", "modified", "deleted"]);
 export type Operation = z.infer<typeof Operation>;
 

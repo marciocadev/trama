@@ -45,8 +45,9 @@ import {
   type ResponseData,
 } from "@trama/core/protocol";
 import { z } from "zod";
-import { type ClaudeOptions, ClaudeRun, checkClaude } from "./claude.ts";
+import { type ClaudeOptions, ClaudeRun, type ClaudeTurn, checkClaude } from "./claude.ts";
 import { listFiles, readText, searchFiles } from "./files.ts";
+import { listModels } from "./models.ts";
 import { describeTool, type Message, textDelta } from "./stream.ts";
 
 const POLL_MS = 300;
@@ -57,7 +58,7 @@ const PLATFORMS: Partial<Record<NodeJS.Platform, ProjectView["platform"]>> = {
   darwin: "macos",
 };
 
-type Turn = { promptId: string; sessionId: string; resume: boolean; model?: string };
+type Turn = Omit<ClaudeTurn, "prompt" | "runId"> & { promptId: string };
 type Handlers = {
   [O in Op]: (request: Extract<Request, { op: O }>) => ResponseData<O> | Promise<ResponseData<O>>;
 };
@@ -148,15 +149,10 @@ export class Engine {
       if (!this.#db) this.#connect();
       return this.#describeProject();
     },
-    "prompt.submit": ({ text, model, resume }) => {
+    "prompt.submit": ({ text, model = null, effort = null, resume }) => {
       const sessionId = resume ?? randomUUID();
-      const promptId = createAppPrompt(this.#database, sessionId, text);
-      this.#queue.push({
-        promptId,
-        sessionId,
-        resume: resume !== undefined,
-        ...(model ? { model } : {}),
-      });
+      const promptId = createAppPrompt(this.#database, sessionId, text, { model, effort });
+      this.#queue.push({ promptId, sessionId, resume: resume !== undefined, model, effort });
       this.#startNext();
       return { promptId };
     },
@@ -178,7 +174,7 @@ export class Engine {
       const page = prompts.slice(0, PAGE);
       const more = prompts.length > PAGE;
       return {
-        prompts: page.map(toSummary),
+        prompts: page.map((prompt) => toSummary(this.#database, prompt)),
         nextCursor: more ? (page.at(-1)?.id ?? null) : null,
       };
     },
@@ -205,6 +201,7 @@ export class Engine {
       undoChanges(this.#database, this.#options.root, changeIds);
       return {};
     },
+    "models.list": async () => ({ models: await listModels(this.#options) }),
     "files.search": ({ query }) => ({ files: searchFiles(this.#options.root, query) }),
     "files.list": () => listFiles(this.#options.root),
     "file.read": ({ file }) => readText(this.#options.root, this.#db, file),

@@ -110,17 +110,129 @@ describe("prompt box", () => {
     expect(new Controller(backend, storage).draft()).toBe("For the api");
   });
 
-  test("the chosen model goes with the prompt", async () => {
-    const { user, box, backend } = await open();
+  const setup = () => screen.getByRole("button", { name: /^Model and effort: / });
+  const choice = (name: RegExp) => screen.getByRole("menuitemradio", { name });
+  const sent = (send: { mock: { calls: unknown[][] } }) =>
+    send.mock.calls.map(([, request]) => request);
+
+  test("the chosen model and level go with the prompt, and stay chosen", async () => {
+    const { user, box, backend, storage } = await open();
     const send = vi.spyOn(backend, "send");
-    await user.click(screen.getByRole("button", { name: "Model: Default model" }));
-    await user.click(screen.getByRole("menuitemradio", { name: "Opus" }));
+    expect(setup().textContent).toBe("Default model and effort");
+    await user.click(setup());
+    await user.click(choice(/^Opus 5\.6/));
+    await user.click(setup());
+    await user.click(choice(/^High/));
+    expect(setup().textContent).toBe("Opus 5.6 · High");
+    expect(new Controller(backend, storage).store.get().settings).toMatchObject({
+      model: "opus",
+      effort: "high",
+    });
     await user.type(box(), "Hi{Enter}");
     await waitFor(() =>
-      expect(send.mock.calls.map(([, request]) => request)).toContainEqual(
-        expect.objectContaining({ op: "prompt.submit", text: "Hi", model: "opus" }),
+      expect(sent(send)).toContainEqual(
+        expect.objectContaining({ op: "prompt.submit", model: "opus", effort: "high" }),
       ),
     );
+  });
+
+  test("an earlier version of a model can be chosen, with the levels that it has", async () => {
+    const { user, box, backend } = await open();
+    const send = vi.spyOn(backend, "send");
+    await user.click(setup());
+    const earlier = within(screen.getByRole("group", { name: "Earlier versions" }));
+    expect(
+      earlier.getAllByRole("menuitemradio", { name: /^Opus/ }).map((item) => item.textContent),
+    ).toEqual(["Opus 5.5", "Opus 5", "Opus 4.8", "Opus 4.7", "Opus 4.6"]);
+    await user.click(choice(/^Extra high/));
+    await user.click(setup());
+    await user.click(choice(/^Opus 4\.6/));
+    // It runs one level below, and the button does not promise more.
+    expect(setup().textContent).toBe("Opus 4.6 · High");
+    await user.click(setup());
+    const missing = choice(/^Extra high/);
+    expect([missing.textContent, missing.matches(":disabled")]).toEqual([
+      "Extra highnot in Opus 4.6",
+      true,
+    ]);
+    expect(choice(/^High/).ariaChecked).toBe("true");
+    await user.keyboard("{Escape}");
+    await user.type(box(), "Hi{Enter}");
+    await waitFor(() =>
+      expect(sent(send)).toContainEqual(
+        expect.objectContaining({ model: "claude-opus-4-6", effort: "high" }),
+      ),
+    );
+  });
+
+  test("a model without levels sends none, and the level comes back with another", async () => {
+    const { user, box, backend } = await open();
+    const send = vi.spyOn(backend, "send");
+    await user.click(setup());
+    await user.click(choice(/^Max/));
+    await user.click(setup());
+    await user.click(choice(/^Haiku 4\.5/));
+    expect(setup().textContent).toBe("Haiku 4.5");
+    await user.click(setup());
+    await user.click(choice(/^Haiku 5\.5/));
+    expect(setup().textContent).toBe("Haiku 5.5 · Max");
+    await user.click(setup());
+    await user.click(choice(/^Haiku 4\.5/));
+    await user.type(box(), "Hi{Enter}");
+    await waitFor(() =>
+      expect(sent(send)).toContainEqual({
+        id: expect.any(Number),
+        op: "prompt.submit",
+        text: "Hi",
+        model: "claude-haiku-4-5",
+      }),
+    );
+  });
+
+  test("the defaults send nothing, and the menu says what they were the last time", async () => {
+    const { user, box, backend } = await open();
+    const send = vi.spyOn(backend, "send");
+    await user.click(setup());
+    expect(choice(/^Default model/).textContent).toBe("Default modellast: Opus 5.6");
+    expect(choice(/^Default effort/).textContent).toBe("Default effortlast: Medium");
+    await user.click(choice(/^Haiku 5/));
+    await user.click(setup());
+    // No prompt says what the default of this model is.
+    expect(choice(/^Default effort/).textContent).toBe("Default effort");
+    await user.click(choice(/^Default model/));
+    await user.type(box(), "Hi{Enter}");
+    await waitFor(() =>
+      expect(sent(send)).toContainEqual({
+        id: expect.any(Number),
+        op: "prompt.submit",
+        text: "Hi",
+      }),
+    );
+  });
+
+  test("the keyboard goes through the columns of the menu", async () => {
+    const { user } = await open();
+    act(() => setup().focus());
+    await user.keyboard("{ArrowDown}");
+    const columns = screen.getAllByRole("group").slice(-3);
+    expect(columns.map((group) => group.getAttribute("aria-label"))).toEqual([
+      "Model",
+      "Earlier versions",
+      "Effort",
+    ]);
+    expect(document.activeElement).toBe(choice(/^Default model/));
+    await user.keyboard("{End}");
+    expect(document.activeElement).toBe(choice(/^Max/));
+    // Sideways, to what is chosen in the other column, or to its first item.
+    await user.keyboard("{ArrowLeft}");
+    expect(document.activeElement).toBe(choice(/^Opus 5\.5/));
+    await user.keyboard("{ArrowLeft}");
+    expect(document.activeElement).toBe(choice(/^Default model/));
+    await user.keyboard("{ArrowLeft}{ArrowRight}{ArrowRight}");
+    expect(document.activeElement).toBe(choice(/^Default effort/));
+    await user.keyboard("{End}{ArrowUp}{Enter}");
+    expect(setup().textContent).toBe("Default model · Extra high");
+    expect(document.activeElement).toBe(setup());
   });
 });
 

@@ -18,7 +18,7 @@
 import type { Event, Op, Request, ResponseData } from "@trama/core/protocol";
 import type { Backend, EngineOutput, Platform } from "../lib/backend.ts";
 import type { Settings, SettingsStorage } from "../lib/settings.ts";
-import { DemoProject, type Scene } from "./project.ts";
+import { DEMO_MODELS, DemoProject, type Scene } from "./project.ts";
 
 const PROJECTS = ["/home/ana/code/my-api", "/home/ana/code/storefront", "/home/ana/code/tools"];
 const WSL_PROJECT = String.raw`\\wsl.localhost\Ubuntu\home\ana\code\my-api`;
@@ -126,7 +126,7 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
       const handlers: Handlers = {
         "project.open": () => project.view(),
         "project.enable": ({ history }) => project.enable(history),
-        "prompt.submit": ({ text, resume }) => project.submit(text, resume),
+        "prompt.submit": (request) => project.submit(request),
         "prompt.cancel": ({ promptId }) => project.cancel(promptId),
         "prompt.list": ({ cursor }) => project.list(cursor),
         "graph.get": ({ promptId }) => project.graph(promptId),
@@ -137,6 +137,7 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
         "change.assign": ({ changeId, stepId }) => project.assign(changeId, stepId),
         "undo.preview": ({ changeIds }) => project.previewUndo(changeIds),
         "undo.apply": ({ changeIds }) => project.undo(changeIds),
+        "models.list": () => ({ models: DEMO_MODELS }),
         "files.search": ({ query }) => project.search(query),
         "files.list": () => ({ files: project.files(), truncated: false }),
         "file.read": ({ file }) => project.read(file),

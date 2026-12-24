@@ -1,11 +1,13 @@
 import { type Params, ProtocolClient, ProtocolError } from "@trama/core/client";
 import type {
   ChangeContent,
+  Effort,
   Event,
   ExternalStep,
   FileList,
   FileText,
   Graph,
+  Model,
   ProjectView,
   PromptGraph,
   PromptSummary,
@@ -27,6 +29,8 @@ export type ProjectState = {
   /** Why the project is offline. */
   problem: Problem | null;
   view: ProjectView | null;
+  /** What Claude Code offers. Empty until it says, and when it does not. */
+  models: readonly Model[];
   /** Newest first. */
   prompts: readonly PromptSummary[];
   nextCursor: string | null;
@@ -48,6 +52,7 @@ export const EMPTY: ProjectState = {
   connection: "loading",
   problem: null,
   view: null,
+  models: [],
   prompts: [],
   nextCursor: null,
   graphs: {},
@@ -148,6 +153,8 @@ export class Project {
     const view = await client.request("project.open", {});
     this.store.update({ connection: "ready", problem: null, view });
     this.markFilesStale();
+    // It takes about a second, and nothing else waits for it.
+    if (view.claude.status === "ready") void this.#readModels().catch(reportError);
     if (!view.enabled) return;
     const { prompts, nextCursor } = await client.request("prompt.list", {});
     this.store.update({
@@ -162,6 +169,11 @@ export class Project {
     await Promise.all([...stale].map((id) => this.#read(id)));
   }
 
+  async #readModels(): Promise<void> {
+    const { models } = await this.#connected.request("models.list", {});
+    if (models.length > 0) this.store.update({ models });
+  }
+
   /** Reads every prompt. From then on, `graph.changed` keeps them up to date. */
   async readAll(): Promise<void> {
     if (this.store.get().complete || !this.store.get().view?.enabled) return;
@@ -171,7 +183,12 @@ export class Project {
 
   async submit(
     text: string,
-    options: { model: string | null; history: boolean; resume?: string },
+    options: {
+      model: string | null;
+      effort: Effort | null;
+      history: boolean;
+      resume?: string;
+    },
   ): Promise<void> {
     const client = this.#connected;
     if (!this.store.get().view?.enabled) {
@@ -181,6 +198,7 @@ export class Project {
     const { promptId } = await client.request("prompt.submit", {
       text,
       ...(options.model ? { model: options.model } : {}),
+      ...(options.effort ? { effort: options.effort } : {}),
       ...(options.resume ? { resume: options.resume } : {}),
     });
     this.store.update({ selectedId: promptId });

@@ -165,6 +165,61 @@ describe("before a tool", () => {
   });
 });
 
+describe("the model and the level", () => {
+  const OPUS = { model: "claude-opus-5-5", effort: { level: "high" } };
+  const setups = ({ db, root }: TestProject) =>
+    readGraph(db, root, null).prompts.map(({ ran }) => ran);
+
+  test("come with the first tool, and again when they change", async () => {
+    const project = createProject();
+    const { root, prompt } = project;
+    prompt();
+    await before(root, { ...bash("ls"), ...OPUS });
+    await before(root, { ...write(root, "a.txt"), ...OPUS });
+    await hook(root, "stop", { ...OPUS, effort: { level: "xhigh" } });
+    expect(setups(project)).toEqual([
+      [
+        { model: "claude-opus-5-5", effort: "high" },
+        { model: "claude-opus-5-5", effort: "xhigh" },
+      ],
+    ]);
+  });
+
+  test("come with the answer when no tool was used", async () => {
+    const project = createProject();
+    project.prompt("Question");
+    await hook(project.root, "stop", { ...OPUS, last_assistant_message: "Answer" });
+    expect(setups(project)).toEqual([[{ model: "claude-opus-5-5", effort: "high" }]]);
+  });
+
+  test("of a subagent are not the ones of the prompt", async () => {
+    const project = createProject();
+    project.prompt();
+    const inside = { agent_id: "a1", model: "claude-haiku-5-5", effort: { level: "low" } };
+    await before(project.root, { ...bash("ls"), ...inside });
+    expect(setups(project)).toEqual([[]]);
+  });
+
+  test("may be missing: a model without levels, or an earlier Claude Code", async () => {
+    const project = createProject();
+    const { root } = project;
+    project.work(["docs/**"]);
+    expect(await before(root, write(root, "docs/a.md"))).toBe("allow");
+    expect(setups(project)).toEqual([[]]);
+    await before(root, { ...bash("ls"), model: "claude-haiku-4-5" });
+    expect(setups(project)).toEqual([[{ model: "claude-haiku-4-5", effort: null }]]);
+  });
+
+  test("in a form that Trama does not know block no edit", async () => {
+    const project = createProject();
+    const { root } = project;
+    project.work(["docs/**"]);
+    const strange = { ...write(root, "docs/a.md"), model: { id: "x" }, effort: "high" };
+    expect(await before(root, strange)).toBe("allow");
+    expect(setups(project)).toEqual([[]]);
+  });
+});
+
 describe("shell commands", () => {
   test("their changes belong to the active step, also when the command fails", async () => {
     const project = createProject({ git: true });

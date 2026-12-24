@@ -1,3 +1,4 @@
+import { modelName } from "@trama/core/protocol";
 import { AtSign, ChevronDown, CornerDownLeft, Folder, PencilLine } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useApp, useController, useProject } from "../../app/controller.ts";
@@ -8,7 +9,14 @@ import { classes } from "../../ui/classes.ts";
 import { Menu } from "../../ui/Menu.tsx";
 import { FileList } from "./FileList.tsx";
 import { type Mention, mentionAt, useFiles } from "./mention.ts";
-import { MODELS } from "./models.ts";
+import {
+  choiceLabel,
+  EFFORTS,
+  effortName,
+  lastDefaults,
+  levelOn,
+  modelsToChoose,
+} from "./models.ts";
 
 export function PromptBox() {
   const controller = useController();
@@ -122,18 +130,19 @@ export function PromptBox() {
         {open && <FileList id={listId} files={files} highlighted={highlighted} onPick={pickFile} />}
       </div>
       <div className="flex gap-2">
-        <Pill onClick={addFile} disabled={!project || connection !== "ready"}>
+        {/* Only the name of the project gives way when there is no room. */}
+        <Pill onClick={addFile} disabled={!project || connection !== "ready"} className="shrink-0">
           <AtSign size={14} aria-hidden="true" />
           Add a file
         </Pill>
         <ProjectMenu />
         <span className="flex-1" />
-        <ModelMenu />
+        <SetupMenu />
         <Pill
           filled={!empty}
           disabled={empty}
           onClick={() => void controller.submit()}
-          className="w-[100px]"
+          className="w-[100px] shrink-0"
         >
           Go
           <CornerDownLeft size={14} aria-hidden="true" />
@@ -143,7 +152,7 @@ export function PromptBox() {
   );
 }
 
-const MENU_PILL = classes(PILL, "shrink border-line text-ink-2 hover:bg-fill-hover hover:text-ink");
+const MENU_PILL = classes(PILL, "border-line text-ink-2 hover:bg-fill-hover hover:text-ink");
 
 function ProjectMenu() {
   const controller = useController();
@@ -176,24 +185,55 @@ function ProjectMenu() {
   );
 }
 
-function ModelMenu() {
+/** The model and the effort level of the next prompt, or reply. */
+function SetupMenu() {
   const controller = useController();
-  const { settings } = useApp();
-  const current = MODELS.find(({ value }) => value === settings.model) ?? MODELS[0];
+  const { model, effort } = useApp().settings;
+  const { prompts, models: offered } = useProject();
+  const models = modelsToChoose(offered, model);
+  const chosen = models.find(({ value }) => value === model);
+  const level = levelOn(models, model, effort);
+  const last = lastDefaults(prompts, model);
+  const label = choiceLabel(models, model, effort);
   return (
     <Menu
-      label={`Model: ${current?.label}`}
-      title="Model"
+      label={`Model and effort: ${label}`}
+      title="Model and effort"
       align="end"
-      className={MENU_PILL}
-      items={MODELS.map(({ value, label }) => ({
-        key: label,
-        label,
-        checked: value === settings.model,
-        onSelect: () => controller.setModel(value),
-      }))}
+      className={classes(MENU_PILL, "shrink-0")}
+      items={[
+        {
+          key: "default",
+          label: "Default model",
+          group: "Model",
+          checked: model === null,
+          ...(last.model ? { hint: `last: ${modelName(last.model)}` } : {}),
+          onSelect: () => controller.setModel(null),
+        },
+        ...models.map(({ value, name, earlier }) => ({
+          key: value,
+          label: name,
+          group: earlier ? "Earlier versions" : "Model",
+          checked: value === model,
+          onSelect: () => controller.setModel(value),
+        })),
+        ...EFFORTS.map(({ value, label, hint }) => {
+          const missing = value !== null && chosen && !chosen.efforts.includes(value);
+          const before = value === null && last.effort && `last: ${effortName(last.effort)}`;
+          const note = missing ? `not in ${chosen.name}` : before || hint;
+          return {
+            key: label,
+            label,
+            group: "Effort",
+            checked: value === level,
+            disabled: Boolean(missing),
+            ...(note ? { hint: note } : {}),
+            onSelect: () => controller.setEffort(value),
+          };
+        }),
+      ]}
     >
-      {current?.label}
+      {label}
       <ChevronDown size={14} aria-hidden="true" />
     </Menu>
   );
