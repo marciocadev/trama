@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { basename, delimiter, dirname, join } from "node:path";
 import { openProjectDb, recordPrompt } from "@trama/core";
-import type { PromptGraph } from "@trama/core/protocol";
+import type { PromptGraph, Usage } from "@trama/core/protocol";
 import { test as base, describe, expect } from "vitest";
 import { createFolder, git, writeFile } from "../../core/test/project.ts";
 import { EngineClient } from "./client.ts";
@@ -468,6 +468,88 @@ describe.concurrent("a prompt", () => {
     const { promptId } = await app.request("prompt.submit", { text: "[complete] Go" });
     const prompt = await app.until(promptId, pending);
     expect(prompt.ran).toEqual([{ model: "claude-opus-5-5", effort: "medium" }]);
+  });
+});
+
+describe.concurrent("what a prompt used", () => {
+  const OPUS = { name: "Opus 5.5", input: 10, cacheRead: 9_000, cacheWrite: 500, output: 200 };
+  const HAIKU = { name: "Haiku 4.5", input: 5, cacheRead: 0, cacheWrite: 500, output: 20 };
+  const ONE = [
+    { ...OPUS, cost: 0.25 },
+    { ...HAIKU, cost: 0.01 },
+  ];
+  const close = (models: Usage["models"] | undefined) =>
+    models?.map((model) => ({ ...model, cost: Math.round((model.cost ?? 0) * 1e6) / 1e6 }));
+  const send = async (app: EngineClient, text: string, resume?: string) => {
+    const { promptId } = await app.request("prompt.submit", { text, ...(resume && { resume }) });
+    return app.until(promptId, ended);
+  };
+
+  test("is its own, also when it continues a conversation", async ({ open }) => {
+    const { app } = await open();
+    const startedAt = Date.now();
+    const first = await send(app, "[resumed]");
+    const second = await send(app, "[resumed]", first.sessionId);
+    const third = await send(app, "[resumed]", first.sessionId);
+    for (const { usage } of [first, second, third]) expect(close(usage?.models)).toEqual(ONE);
+    expect(first.usage?.worked).toBeGreaterThan(0);
+    expect(first.usage?.worked).toBeLessThan(Date.now() - startedAt);
+
+    const total = await app.request("usage.total", { since: startedAt });
+    expect(total).toMatchObject({ prompts: 3, missing: 0 });
+    expect(total.models).toMatchObject([{ name: "Opus 5.5", output: 600 }, { output: 60 }]);
+    expect(await app.request("usage.total", { since: Date.now() + 1_000 })).toEqual({
+      worked: 0,
+      models: [],
+      prompts: 0,
+      missing: 0,
+    });
+  });
+
+  test("is right with a Claude Code that starts the count again", async ({ open }) => {
+    const { app } = await open({ FAKE_VERSION: "2.1.276" });
+    const first = await send(app, "[resumed]");
+    const second = await send(app, "[resumed]", first.sessionId);
+    expect([first, second].map(({ usage }) => close(usage?.models))).toEqual([ONE, ONE]);
+  });
+
+  test("has no time of the user", async ({ open }) => {
+    const { app } = await open();
+    const { promptId } = await app.request("prompt.submit", { text: "[complete] Go" });
+    const waiting = await app.until(promptId, pending);
+    expect(waiting.usage).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await approve(app, waiting);
+    const { usage, createdAt, finishedAt } = await app.until(promptId, ended);
+    expect(usage?.worked).toBeLessThan((finishedAt ?? 0) - createdAt - 1_400);
+  });
+
+  test("is there after a cancellation, when Claude can still say it", async ({ open }) => {
+    const { app } = await open();
+    const { promptId } = await app.request("prompt.submit", { text: "[hang]" });
+    await app.event(({ event }) => event === "run.text");
+    // One that never ran says nothing, and is no reason to doubt the next one.
+    const resume = (await app.prompt(promptId)).sessionId;
+    const waiting = await app.request("prompt.submit", { text: "[answer]", resume });
+    await app.request("prompt.cancel", { promptId: waiting.promptId });
+    expect((await app.until(waiting.promptId, ended)).usage).toBeNull();
+    await app.request("prompt.cancel", { promptId });
+    const { status, usage, sessionId } = await app.until(promptId, ended);
+    expect(status).toBe("interrupted");
+    // Windows has no way to ask Claude to stop, so it ends without a word.
+    expect(usage?.models.length ?? 0).toBe(isWindows ? 0 : 2);
+    expect(close((await send(app, "[resumed]", sessionId)).usage?.models)).toEqual(ONE);
+  });
+
+  test("is nothing when Claude did not work", async ({ open }) => {
+    const { app } = await open();
+    for (const text of ["[limit]", "[crash]"]) {
+      expect(await send(app, text)).toMatchObject({ status: "failed", usage: null });
+    }
+    expect(await app.request("usage.total", { since: 0 })).toMatchObject({
+      prompts: 0,
+      missing: 0,
+    });
   });
 });
 

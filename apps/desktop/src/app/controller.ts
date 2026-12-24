@@ -1,10 +1,10 @@
-import type { Effort, PromptGraph, UndoPlan } from "@trama/core/protocol";
+import type { Effort, PromptGraph, UndoPlan, UsageTotal } from "@trama/core/protocol";
 import { createContext, use } from "react";
 import { foldersOf } from "../features/code/tree.ts";
 import { firstChangedLine } from "../features/detail/diff.ts";
 import { approvalOf, notesOf, stepsToReview, toggleStep } from "../features/plan/review.ts";
 import { hasAuto, levelOn } from "../features/prompt/models.ts";
-import type { Backend } from "../lib/backend.ts";
+import { type Backend, BackendError } from "../lib/backend.ts";
 import type { Editor } from "../lib/editors.ts";
 import type { PanelName } from "../lib/panels.ts";
 import {
@@ -64,6 +64,8 @@ export type AppState = {
   themeOpen: boolean;
   /** Whether the licenses of the software inside the app are on screen. */
   licensesOpen: boolean;
+  /** Whether what the project used is on screen. */
+  usageOpen: boolean;
   /** The question for an editor: which file waits for the answer, and why the last one failed. */
   choosingEditor: { next: FileToOpen | null; problem: string | null } | null;
   undoing: Undoing | null;
@@ -110,6 +112,7 @@ export class Controller {
       maximized: false,
       themeOpen: false,
       licensesOpen: false,
+      usageOpen: false,
       choosingEditor: null,
       undoing: null,
       focus: 0,
@@ -142,6 +145,15 @@ export class Controller {
   readonly showTheme = (themeOpen: boolean): void => this.store.update({ themeOpen });
 
   readonly showLicenses = (licensesOpen: boolean): void => this.store.update({ licensesOpen });
+
+  readonly showUsage = (usageOpen: boolean): void => this.store.update({ usageOpen });
+
+  /** What the open project used from `since` on. */
+  readonly readUsage = async (since: number): Promise<UsageTotal> => {
+    const { project } = this.store.get();
+    if (!project) throw new BackendError("not_running", "No project is open.");
+    return project.usageSince(since);
+  };
 
   /** Null is the look without a theme. */
   readonly setTheme = (theme: Theme | null): void => {

@@ -30,6 +30,7 @@ import type {
 import { compareWithSentBack } from "./revision.ts";
 import { getSession } from "./sessions.ts";
 import { setupsOf } from "./setups.ts";
+import { usageOf } from "./usage.ts";
 
 const ChangeRow = z
   .object({
@@ -158,6 +159,7 @@ function toPromptGraph(db: Db, root: string, prompt: Prompt): PromptGraph {
     answer: prompt.answer,
     failure: prompt.status === "failed" ? readFailure(db, prompt.id) : null,
     finishedAt: prompt.finished_at,
+    usage: usageOf(db, prompt.id),
     plans: plans.map((plan) => ({
       id: plan.id,
       revision: plan.revision,

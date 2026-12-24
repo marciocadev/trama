@@ -152,6 +152,42 @@ const SCENARIOS: Record<string, (session: Session) => Promise<Check[]>> = {
     ];
   },
 
+  async usage({ app, send }) {
+    const since = Date.now();
+    const first = await send("Reply with the word one only.");
+    const second = await send("Reply with the word two only.", { resume: first.sessionId });
+    const plan = await send("Create hello.txt containing the word hello.");
+    const all = [first, second, plan];
+    const total = await app.request("usage.total", { since });
+    const output = ({ usage }: PromptGraph) =>
+      usage?.models.reduce((sum, model) => sum + model.output, 0) ?? 0;
+    const read = ({ usage }: PromptGraph) =>
+      usage?.models.reduce((sum, model) => sum + model.cacheRead + model.cacheWrite, 0) ?? 0;
+    const costs = all.map(({ usage }) => usage?.models[0]?.cost ?? 0);
+    const observed = all.map(({ usage }) => usage);
+    return [
+      ["every prompt says what it used", all.every((prompt) => output(prompt) > 0), observed],
+      ["and what it cost", costs.every((cost) => cost > 0), costs],
+      // With the first one inside, it would have read the conversation twice.
+      ["a reply has only its own use", read(second) < read(first) * 1.5, observed],
+      [
+        "the time of work is less than the whole",
+        all.every(
+          ({ usage, createdAt, finishedAt }) =>
+            usage && usage.worked > 0 && usage.worked <= (finishedAt ?? 0) - createdAt,
+        ),
+        observed,
+      ],
+      [
+        "the project has the sum",
+        total.prompts === 3 &&
+          total.models.reduce((sum, model) => sum + model.output, 0) ===
+            all.reduce((sum, prompt) => sum + output(prompt), 0),
+        total,
+      ],
+    ];
+  },
+
   async effort({ app, send }) {
     const first = await send("Reply with the word one only.", { effort: "low" });
     const second = await send("Reply with the word two only.", {

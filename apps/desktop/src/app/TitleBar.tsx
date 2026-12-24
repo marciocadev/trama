@@ -115,6 +115,12 @@ function WindowControls() {
             hint: shortcut("B"),
             onSelect: controller.toggleHistory,
           },
+          {
+            key: "usage",
+            label: "Usage…",
+            disabled: !project.view?.enabled,
+            onSelect: () => controller.showUsage(true),
+          },
           { key: "theme", label: "Theme…", onSelect: () => controller.showTheme(true) },
           { key: "editor", label: "Editor…", onSelect: () => controller.askForEditor() },
           {

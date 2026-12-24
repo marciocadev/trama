@@ -4,6 +4,7 @@ import { UndoDialog } from "../features/detail/UndoDialog.tsx";
 import { GraphTab } from "../features/graph/GraphTab.tsx";
 import { PromptTab } from "../features/prompt/PromptTab.tsx";
 import { ThemePanel } from "../features/theme/ThemePanel.tsx";
+import { UsageDialog } from "../features/usage/UsageDialog.tsx";
 import { CloseDialog } from "./CloseDialog.tsx";
 import { type Tab, useApp } from "./controller.ts";
 import { EditorDialog } from "./EditorDialog.tsx";
@@ -46,6 +47,7 @@ export function App() {
       <ErrorMessage />
       <ThemePanel />
       <LicensesDialog />
+      <UsageDialog />
       <EditorDialog />
       <UndoDialog />
       <CloseDialog />

@@ -20,6 +20,8 @@ import {
   type StepView,
   type UndoFile,
   type UndoPlan,
+  type Usage,
+  type UsageTotal,
 } from "@trama/core/protocol";
 import { compareWithSentBack } from "@trama/core/revision";
 import { isActive } from "../app/controller.ts";
@@ -82,6 +84,21 @@ const setupOf = ({ model, effort }: Setup): Setup => {
   const levels = DEMO_MODELS.find(({ value }) => value === model)?.efforts;
   return { model: id, effort: levels?.length === 0 ? null : (effort ?? DEFAULTS.effort) };
 };
+
+/** What a prompt of so many seconds used. One in three had help from a small model. */
+function usageOf({ number, ran }: Pick<PromptGraph, "number" | "ran">, seconds: number): Usage {
+  const spent = (model: string, times: number) => ({
+    name: modelName(model),
+    input: Math.round(12 * times),
+    cacheRead: Math.round(4_870 * times),
+    cacheWrite: Math.round(410 * times),
+    output: Math.round(96 * times),
+    cost: 0.0061 * times,
+  });
+  const models = [spent(ran.at(-1)?.model ?? "", seconds)];
+  if (number % 3 === 0) models.push(spent("claude-haiku-5-5", seconds / 12));
+  return { worked: seconds * 1_000, models };
+}
 
 /** What the last prompt of the project shows. */
 export type Scene = "plan" | "running" | "permission" | "done" | "large";
@@ -342,6 +359,31 @@ export class DemoProject {
     return {};
   }
 
+  usage(since: number): UsageTotal {
+    const ended = this.#prompts.filter(
+      ({ finishedAt, imported }) => finishedAt !== null && finishedAt >= since && !imported,
+    );
+    const known = ended.flatMap(({ usage }) => usage ?? []);
+    const models = new Map<string, Usage["models"][number]>();
+    for (const used of known.flatMap(({ models }) => models)) {
+      const sum = models.get(used.name);
+      models.set(used.name, {
+        name: used.name,
+        input: used.input + (sum?.input ?? 0),
+        cacheRead: used.cacheRead + (sum?.cacheRead ?? 0),
+        cacheWrite: used.cacheWrite + (sum?.cacheWrite ?? 0),
+        output: used.output + (sum?.output ?? 0),
+        cost: (used.cost ?? 0) + (sum?.cost ?? 0),
+      });
+    }
+    return {
+      worked: known.reduce((sum, { worked }) => sum + worked, 0),
+      models: [...models.values()],
+      prompts: known.length,
+      missing: ended.length - known.length,
+    };
+  }
+
   #changesOf(stepId: string): PromptGraph["changes"] {
     return this.#prompts.flatMap(({ changes }) =>
       changes.filter((change) => change.stepId === stepId),
@@ -375,6 +417,7 @@ export class DemoProject {
       answer: null,
       failure: null,
       finishedAt: null,
+      usage: null,
       plans: [],
       steps: [],
       changes: [],
@@ -396,6 +439,9 @@ export class DemoProject {
       ran: past.imported ? [] : [setupOf(NOTHING)],
       ...(sessionId ? { sessionId } : {}),
     });
+    if (past.source !== "terminal" && !past.imported && past.status !== "failed") {
+      this.#change(prompt.id, { usage: usageOf(prompt, 40 + ((prompt.number * 37) % 190)) });
+    }
     if (!steps) return;
     const plan = steps.map(
       (title, index): PlannedStep => ({
@@ -437,7 +483,8 @@ export class DemoProject {
           : {},
       );
       const finishedAt = Date.now();
-      this.#change(prompt.id, { status: "done", answer: RESET_ANSWER, finishedAt });
+      const usage = usageOf(prompt, 252);
+      this.#change(prompt.id, { status: "done", answer: RESET_ANSWER, finishedAt, usage });
       return;
     }
     const isLarge = scene === "large";
@@ -633,7 +680,10 @@ export class DemoProject {
       this.#emit({ event: "run.text", promptId, delta });
       await this.#wait(promptId, 40);
     }
-    this.#change(promptId, { status, answer, finishedAt: Date.now() });
+    const { source, createdAt } = this.#get(promptId);
+    const seconds = Math.max(1, Math.round((Date.now() - createdAt) / 1_000));
+    const usage = source === "app" ? usageOf(this.#get(promptId), seconds) : null;
+    this.#change(promptId, { status, answer, finishedAt: Date.now(), usage });
     this.#finish(promptId);
   }
 

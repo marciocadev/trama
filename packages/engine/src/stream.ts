@@ -1,6 +1,17 @@
 /** Reads the `stream-json` output of Claude Code. Unknown messages and fields are ignored. */
 import { isAbsolute, relative, sep } from "node:path";
+import type { Spent } from "@trama/core";
 import { z } from "zod";
+
+/** Only what is counted. `usage`, beside it, leaves out what the subagents used. */
+const ModelUsage = z.object({
+  inputTokens: z.number(),
+  outputTokens: z.number(),
+  cacheReadInputTokens: z.number(),
+  cacheCreationInputTokens: z.number(),
+  costUSD: z.number(),
+  costBasis: z.string().optional(),
+});
 
 const Message = z.discriminatedUnion("type", [
   z.object({
@@ -8,6 +19,7 @@ const Message = z.discriminatedUnion("type", [
     subtype: z.string(),
     plugins: z.array(z.object({ name: z.string() })).default([]),
     mcp_servers: z.array(z.object({ name: z.string(), status: z.string() })).default([]),
+    claude_code_version: z.string().optional(),
   }),
   z.object({
     type: z.literal("stream_event"),
@@ -41,6 +53,8 @@ const Message = z.discriminatedUnion("type", [
     result: z.string().optional(),
     errors: z.array(z.string()).default([]),
     api_error_status: z.number().nullish(),
+    // Another format must not cost the answer of the prompt.
+    modelUsage: z.record(z.string(), ModelUsage).catch({}),
   }),
 ]);
 export type Message = z.infer<typeof Message>;
@@ -55,6 +69,23 @@ export function parseMessage(line: string): Message | null {
   }
   const message = Message.safeParse(value);
   return message.success ? message.data : null;
+}
+
+/** What a `result` says that was used until then, without the zeros of a run that crashed. */
+export function spentIn({ modelUsage }: Extract<Message, { type: "result" }>): Spent[] {
+  return Object.entries(modelUsage)
+    .map(([model, usage]) => ({
+      model,
+      input: usage.inputTokens,
+      cacheRead: usage.cacheReadInputTokens,
+      cacheWrite: usage.cacheCreationInputTokens,
+      output: usage.outputTokens,
+      cost: usage.costUSD,
+      priced: usage.costBasis !== "unknown",
+    }))
+    .filter(
+      ({ input, cacheRead, cacheWrite, output }) => input + cacheRead + cacheWrite + output > 0,
+    );
 }
 
 /** Text that Claude is writing to the user right now. Subagents are left out. */
