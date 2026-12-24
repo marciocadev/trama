@@ -1,7 +1,7 @@
 {
   "name": "trama",
   "displayName": "Trama",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Splits each prompt into steps you approve in the Trama app and records the code each step wrote.",
   "author": { "name": "marciocadev" },
   "homepage": "https://github.com/marciocadev/trama",
