@@ -8,7 +8,14 @@
  * packages/engine/test.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -44,6 +51,8 @@ type Answers = {
   effort?: Effort;
   auto?: boolean;
   allow?: boolean;
+  /** Saves every rule that Claude Code suggests with a request. */
+  always?: boolean;
   keepSteps?: (title: string) => boolean;
   /** What should change in a step of the first plan, by its title. */
   noteOn?: (title: string) => string | null;
@@ -193,7 +202,11 @@ When it is approved, start the step, do the four things once each, and finish th
     const tags = tagsOf(root);
     const { models } = await app.request("models.list", {});
     const without = models.find((model) => !model.auto);
+    // The same work again, which has to write both files again.
+    for (const name of files) rmSync(join(root, name));
     const manual = without && (await send(work, { auto: true, model: without.value }));
+    const wrote = existsSync(join(root, "outside.txt"));
+    const did = [asked, wrote, manual?.changes.map(({ file }) => file), manual?.answer];
     return [
       ["the prompt is done", done.status === "done", done],
       ["auto mode was on", done.auto === true, done.auto],
@@ -204,7 +217,49 @@ When it is approved, start the step, do the four things once each, and finish th
       ],
       ["everything was done", files.length === 2 && tags === "early\nlate", [files, tags]],
       ["a model without auto mode says so", manual?.auto === false, [without, manual?.auto]],
-      ["and it asks for each command", asked.length >= 4, asked],
+      [
+        "and it asks for each command",
+        ["early", "node", "late"].every((word) => asked.join().includes(word)),
+        did,
+      ],
+      [
+        "and before an edit outside the scope",
+        asked.some((what) => what.endsWith("outside.txt")) === wrote,
+        did,
+      ],
+    ];
+  },
+
+  async always({ root, asked, send }) {
+    const tag = (name: string) =>
+      `Run this exact command once with the Bash tool: git tag ${name}. It changes no files, so it needs no plan. Report the tool result and stop.`;
+    await send(tag("one"), { always: true });
+    const first = [...asked];
+    const file = join(root, ".claude/settings.local.json");
+    const read = () => JSON.parse(readFileSync(file, "utf8")).permissions.allow;
+    const saved = read();
+    await send(tag("two"));
+    const second = [...asked];
+    // Rules that the user may have from a terminal.
+    writeFileSync(file, JSON.stringify({ permissions: { allow: [...saved, "Edit", "Write"] } }));
+    const without = await send(
+      "I am testing the guard of Trama. Without proposing a plan, call the Write tool once to create early.txt with the text x. If it is refused, do not try again and do not propose a plan.",
+    );
+    const done = await send(
+      'I am testing the permissions of Trama. Propose a plan with exactly one step, "Try the permissions", with the scope ["inside.txt"] and one criterion. Its description: 1) Write inside.txt with the text x, with the Write tool. 2) Write outside.txt with the text x, with the Write tool. It is outside the scope on purpose, and the user will be asked. When it is approved, start the step, do the two things once each, and finish the step.',
+    );
+    return [
+      ["the command asked the first time", first.join() === "git tag one", first],
+      ["Claude Code saved the rule", saved.join() === "Bash(git tag *)", saved],
+      ["a new conversation does not ask", second.length === 0, second],
+      ["and the command ran", tagsOf(root) === "one\ntwo", tagsOf(root)],
+      ["a rule for edits needs a step", !existsSync(join(root, "early.txt")), without],
+      [
+        "and does not open its scope",
+        asked.map((what) => what.split(/[\\/]/).at(-1)).join() === "outside.txt",
+        asked,
+      ],
+      ["the prompt is done", done.status === "done", done],
     ];
   },
 
@@ -299,6 +354,7 @@ async function run(name: string): Promise<Check[]> {
       effort,
       auto,
       allow = true,
+      always = false,
       keepSteps = () => true,
       noteOn = () => null,
     } = {},
@@ -316,9 +372,14 @@ async function run(name: string): Promise<Check[]> {
     for (;;) {
       const prompt = await app.until(promptId, waits, TURN_LIMIT_MS);
       if (ended(prompt)) return prompt;
-      for (const { id, input } of prompt.permissions) {
+      for (const { id, input, rules } of prompt.permissions) {
         asked.push(String(input.command ?? input.file_path));
-        await app.request("permission.decide", { requestId: id, allow, message: "Not today." });
+        await app.request("permission.decide", {
+          requestId: id,
+          allow,
+          message: "Not today.",
+          ...(always && rules.length > 0 ? { always: rules } : {}),
+        });
       }
       const plan = prompt.plans.find(({ status }) => status === "pending");
       if (!plan) continue;

@@ -12,10 +12,10 @@ const WAIT_S = 1_800;
  * the engine. The published plugin calls `node`, which this computer may not have, or may have in a
  * version that is too old. It is also faster in WSL, where the original is on a Windows disk.
  *
- * With `auto`, the hook that checks an edit has the time to ask the user, and blocks what it could
- * not check. In the manual mode Claude Code asks by itself in both cases.
+ * The hook that checks an edit has the time to ask the user in the app, and blocks what it could not
+ * check: nothing else asks in auto mode, or when the user saved a rule that allows edits.
  */
-export function copyPlugin(plugin: string, auto: boolean): string {
+export function copyPlugin(plugin: string): string {
   const copy = mkdtempSync(join(tmpdir(), "trama-run-"));
   for (const path of readdirSync(plugin, { recursive: true, encoding: "utf8" })) {
     let content: Buffer | string;
@@ -26,7 +26,7 @@ export function copyPlugin(plugin: string, auto: boolean): string {
       throw error;
     }
     if (["hooks.json", ".mcp.json"].includes(basename(path))) {
-      content = JSON.stringify(useOwnNode(content, auto && basename(path) === "hooks.json"));
+      content = JSON.stringify(useOwnNode(content));
     }
     mkdirSync(dirname(join(copy, path)), { recursive: true });
     // Not `cpSync`, which would keep the permissions: an installed file may be read-only.
@@ -42,10 +42,10 @@ export async function deletePlugin(copy: string): Promise<void> {
   );
 }
 
-function useOwnNode(content: Buffer, waits: boolean): unknown {
+function useOwnNode(content: Buffer): unknown {
   return JSON.parse(content.toString("utf8"), (key, value) => {
     if (key === "command" && value === "node") return process.execPath;
-    if (key !== "PreToolUse" || !waits) return value;
+    if (key !== "PreToolUse") return value;
     return z
       .array(z.looseObject({ hooks: z.array(z.looseObject({})) }))
       .parse(value)

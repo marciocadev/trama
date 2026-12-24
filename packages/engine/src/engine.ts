@@ -152,7 +152,7 @@ export class Engine {
     "prompt.submit": ({ text, model = null, effort = null, auto = false, resume }) => {
       const sessionId = resume ?? randomUUID();
       const promptId = createAppPrompt(this.#database, sessionId, text, { model, effort, auto });
-      this.#queue.push({ promptId, sessionId, resume: resume !== undefined, model, effort, auto });
+      this.#queue.push({ promptId, sessionId, resume: resume !== undefined, model, effort });
       this.#startNext();
       return { promptId };
     },
@@ -183,8 +183,8 @@ export class Engine {
       decidePlan(this.#database, planId, decision);
       return {};
     },
-    "permission.decide": ({ requestId, allow, message }) => {
-      decidePermission(this.#database, requestId, { allow, message });
+    "permission.decide": ({ requestId, ...answer }) => {
+      decidePermission(this.#database, requestId, answer);
       return {};
     },
     "change.content": ({ changeId }) => readChangeContent(this.#database, changeId),

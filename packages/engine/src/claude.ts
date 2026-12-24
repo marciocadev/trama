@@ -32,8 +32,6 @@ export type ClaudeTurn = {
   /** Null leaves it to Claude Code, as the level does. */
   model: string | null;
   effort: Effort | null;
-  /** The hooks turn auto mode on, when an approved step starts. */
-  auto: boolean;
 };
 
 export type RunResult =
@@ -108,7 +106,7 @@ export class ClaudeRun {
     this.#options = options;
     this.#sessionId = turn.sessionId;
     this.#onMessage = onMessage;
-    this.#plugin = copyPlugin(options.plugin, turn.auto);
+    this.#plugin = copyPlugin(options.plugin);
     // A name that does not exist fails with ENOENT, which `#conclude` explains.
     const [file, args] = command(options.claude ?? findClaude() ?? "claude", [
       "-p",

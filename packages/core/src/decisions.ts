@@ -4,6 +4,7 @@
  */
 import { type Db, transaction } from "./db.ts";
 import { type Decision, RuleError } from "./model.ts";
+import { ALWAYS, offeredRules } from "./permissions.ts";
 import {
   criteriaOf,
   dependenciesOf,
@@ -18,6 +19,7 @@ import { acceptedStepStates, getPrompt, setPromptStatus } from "./prompts.ts";
 import type { Asked } from "./protocol.ts";
 import { writeFeedback } from "./revision.ts";
 import { isInScope } from "./scope.ts";
+import { recordEvent } from "./sessions.ts";
 
 export { closeTerminalPrompt, planUndo, undoChanges } from "./undo.ts";
 
@@ -115,16 +117,32 @@ function acceptSteps(
 export function decidePermission(
   db: Db,
   requestId: string,
-  answer: { allow: boolean; message?: string | undefined },
+  answer: {
+    allow: boolean;
+    message?: string | undefined;
+    /** The rules to save. Only the ones that Claude Code offered with the request. */
+    always?: readonly string[] | undefined;
+  },
 ): void {
-  const decided = db
-    .prepare(
-      `UPDATE permission_requests SET status = ?, message = ?, decided_at = ?
-       WHERE id = ? AND status = 'pending'`,
-    )
-    .run(answer.allow ? "allowed" : "denied", answer.message ?? null, Date.now(), requestId);
-  if (decided.changes !== 1)
-    throw new RuleError("This request is no longer waiting for an answer.");
+  transaction(db, () => {
+    const decided = db
+      .prepare(
+        `UPDATE permission_requests SET status = ?, message = ?, decided_at = ?
+         WHERE id = ? AND status = 'pending'`,
+      )
+      .run(answer.allow ? "allowed" : "denied", answer.message ?? null, Date.now(), requestId);
+    if (decided.changes !== 1)
+      throw new RuleError("This request is no longer waiting for an answer.");
+    if (!answer.always) return;
+    if (!answer.allow) throw new RuleError("A request that is denied saves no rule.");
+    const offered = offeredRules(db, requestId);
+    const unknown = answer.always.find((rule) => !offered.includes(rule));
+    if (unknown !== undefined) {
+      throw new RuleError(`Claude Code did not offer the rule "${unknown}" for this request.`);
+    }
+    const detail = JSON.stringify({ requestId, rules: answer.always });
+    recordEvent(db, { kind: ALWAYS, detail });
+  });
 }
 
 export function reviewChanges(db: Db, changeIds: readonly string[], reviewed: boolean): void {

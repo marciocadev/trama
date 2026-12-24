@@ -555,6 +555,10 @@ export class DemoProject {
           description: "Create the test database and run the migrations",
         },
         edit: null,
+        rules: [
+          "Bash(docker compose *)",
+          "Bash(node --test --test-reporter=spec 'test/**/*.test.ts')",
+        ],
       },
       {
         ...base,
@@ -574,6 +578,7 @@ export class DemoProject {
           skippedReason: null,
           outOfScope: true,
         },
+        rules: [],
       },
     ];
     // In auto mode only the edit outside the scope of the step asks.

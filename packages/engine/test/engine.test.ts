@@ -279,6 +279,64 @@ describe.concurrent("a prompt", () => {
     ]);
   });
 
+  test("saves the rule that the user chose, and the next prompt asks only for the edit", async ({
+    open,
+    expect,
+  }) => {
+    const { root, app } = await open();
+    /** Runs a prompt and allows everything. Returns what asked. */
+    const run = async (always: boolean) => {
+      const { promptId } = await app.request("prompt.submit", { text: "[permissions]" });
+      await approve(app, await app.until(promptId, pending));
+      const asked: string[][] = [];
+      let last = "";
+      for (;;) {
+        const { permissions, finishedAt } = await app.until(
+          promptId,
+          (next) => ended(next) || next.permissions.some(({ id }) => id !== last),
+        );
+        const [request] = permissions;
+        if (finishedAt !== null || !request) return asked;
+        last = request.id;
+        asked.push([request.toolName, ...request.rules]);
+        const { rules } = request;
+        await app.request("permission.decide", {
+          requestId: request.id,
+          allow: true,
+          ...(always && rules.length > 0 ? { always: rules } : {}),
+        });
+      }
+    };
+    expect(await run(false)).toEqual([["Bash", "Bash(echo *)"], ["Write"]]);
+    expect(await run(true)).toEqual([["Bash", "Bash(echo *)"], ["Write"]]);
+    const settings = readFileSync(join(root, ".claude/settings.local.json"), "utf8");
+    expect(JSON.parse(settings)).toEqual({ permissions: { allow: ["Bash(echo *)"] } });
+    expect(await run(false)).toEqual([["Write"]]);
+  });
+
+  test("needs a step for an edit, and asks outside its scope, whatever rule was saved", async ({
+    open,
+    expect,
+  }) => {
+    const { root, app } = await open();
+    const allow = ["Edit", "Write", "Bash(echo *)"];
+    writeFile(root, ".claude/settings.local.json", JSON.stringify({ permissions: { allow } }));
+    const first = await app.request("prompt.submit", { text: "[unplanned]" });
+    const { answer } = await app.until(first.promptId, ended);
+    expect(answer).toContain("No approved step is active");
+
+    const { promptId } = await app.request("prompt.submit", { text: "[permissions]" });
+    await approve(app, await app.until(promptId, pending));
+    const { permissions } = await app.until(promptId, (next) => next.permissions.length > 0);
+    expect(permissions).toMatchObject([
+      { toolName: "Write", rules: [], edit: { file: "outside.txt", outOfScope: true } },
+    ]);
+    const requestId = permissions[0]?.id ?? "";
+    await app.request("permission.decide", { requestId, allow: false, message: "Leave it" });
+    expect((await app.until(promptId, ended)).answer).toContain("Leave it");
+    expect(existsSync(join(root, "outside.txt"))).toBe(false);
+  });
+
   test.for([true, false])(
     "in auto mode asks only before the plan and outside the scope (available: %s)",
     async (available, { open, expect }) => {

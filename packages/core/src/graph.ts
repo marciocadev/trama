@@ -3,6 +3,7 @@ import { z } from "zod";
 import { previewEdit, StoredText } from "./changes.ts";
 import type { Db } from "./db.ts";
 import { Failure, Operation, RuleError, SkippedReason } from "./model.ts";
+import { offeredRules } from "./permissions.ts";
 import {
   askedOf,
   criteriaOf,
@@ -201,7 +202,7 @@ function compareWithLast(
 }
 
 function pendingPermissions(db: Db, promptId: string): Omit<PermissionView, "edit">[] {
-  return z.array(PermissionRow).parse(
+  const rows = z.array(PermissionRow).parse(
     db
       .prepare(
         `SELECT * FROM permission_requests
@@ -209,6 +210,7 @@ function pendingPermissions(db: Db, promptId: string): Omit<PermissionView, "edi
       )
       .all(promptId),
   );
+  return rows.map((request) => ({ ...request, rules: offeredRules(db, request.id) }));
 }
 
 function toStepView(db: Db, step: Step): StepView {

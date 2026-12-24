@@ -430,8 +430,13 @@ export class Controller {
       if (plan) await this.store.get().project?.decide(plan.id, { kind: "reject" });
     });
 
-  readonly answerPermission = (requestId: string, allow: boolean): Promise<void> =>
-    this.#attempt(async () => this.store.get().project?.answerPermission(requestId, allow));
+  /** `always` has the rules that Claude Code saves, so that it does not ask again. */
+  readonly answerPermission = (
+    requestId: string,
+    allow: boolean,
+    always: string[] = [],
+  ): Promise<void> =>
+    this.#attempt(async () => this.store.get().project?.answerPermission(requestId, allow, always));
 
   readonly review = (changeIds: string[], reviewed: boolean): Promise<void> =>
     this.#attempt(async () => this.store.get().project?.review(changeIds, reviewed));

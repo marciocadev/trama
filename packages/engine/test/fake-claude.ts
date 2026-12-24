@@ -76,7 +76,19 @@ const HookOutput = z.object({
         .object({
           behavior: z.string(),
           message: z.string().optional(),
-          updatedPermissions: z.array(z.object({ type: z.string(), mode: z.string() })).default([]),
+          updatedPermissions: z
+            .array(
+              z.discriminatedUnion("type", [
+                z.object({ type: z.literal("setMode"), mode: z.string() }),
+                z.object({
+                  type: z.literal("addRules"),
+                  behavior: z.literal("allow"),
+                  destination: z.literal("localSettings"),
+                  rules: z.array(z.object({ toolName: z.string(), ruleContent: z.string() })),
+                }),
+              ]),
+            )
+            .default([]),
         })
         .optional(),
     })
@@ -107,6 +119,29 @@ const { hooks } = HooksFile.parse(read("hooks/hooks.json"));
 let toolCount = 0;
 /** What `manual` is called in the hooks, or `auto` after one of them changed it. */
 let mode = "default";
+/** The rules of the user, such as `Bash(echo *)` or `Write`. */
+const SETTINGS = join(cwd, ".claude/settings.local.json");
+const Settings = z.object({ permissions: z.object({ allow: z.array(z.string()) }) });
+const savedRules = () =>
+  existsSync(SETTINGS)
+    ? Settings.parse(JSON.parse(readFileSync(SETTINGS, "utf8"))).permissions.allow
+    : [];
+/** What Claude Code suggests: the first word of a command and anything after it. */
+const suggested = (command: string) => ({
+  toolName: "Bash",
+  ruleContent: `${command.split(" ")[0]} *`,
+});
+
+function isAllowed(name: string, { command }: Record<string, unknown>): boolean {
+  const { toolName, ruleContent } = suggested(String(command));
+  return savedRules().some((rule) => rule === name || rule === `${toolName}(${ruleContent})`);
+}
+
+function save(rules: ReturnType<typeof suggested>[]): void {
+  const allow = [...savedRules(), ...rules.map((rule) => `${rule.toolName}(${rule.ruleContent})`)];
+  mkdirSync(dirname(SETTINGS), { recursive: true });
+  writeFileSync(SETTINGS, JSON.stringify({ permissions: { allow } }));
+}
 /** What the hooks learn. The environment wins over the flag, as it does in Claude Code. */
 const setup = {
   model: flags.model?.includes("-") ? flags.model : `claude-${flags.model ?? "opus"}-5-5`,
@@ -200,14 +235,26 @@ async function useTool(
   if (before?.permissionDecision === "ask") {
     return { ok: false, text: before.permissionDecisionReason };
   }
-  if (before?.permissionDecision !== "allow" && mode !== "auto") {
-    const asked = (await runHook("PermissionRequest", call))?.hookSpecificOutput?.decision;
+  if (before?.permissionDecision !== "allow" && mode !== "auto" && !isAllowed(name, input)) {
+    const suggestion =
+      name === "Bash"
+        ? {
+            type: "addRules",
+            rules: [suggested(String(input.command))],
+            behavior: "allow",
+            destination: "localSettings",
+          }
+        : { type: "setMode", mode: "acceptEdits", destination: "session" };
+    const request = { ...call, permission_suggestions: [suggestion] };
+    const asked = (await runHook("PermissionRequest", request))?.hookSpecificOutput?.decision;
     if (asked?.behavior !== "allow") {
       return { ok: false, text: asked?.message ?? "Permission was not granted" };
     }
     // Where auto mode is not available, the answer counts and the mode stays.
-    const next = asked.updatedPermissions.find(({ type }) => type === "setMode")?.mode;
-    if (next && !process.env.FAKE_NO_AUTO) mode = next;
+    for (const update of asked.updatedPermissions) {
+      if (update.type === "addRules") save(update.rules);
+      else if (!process.env.FAKE_NO_AUTO) mode = update.mode;
+    }
   }
   const result = await execute(before?.updatedInput ?? input);
   await runHook(result.ok ? "PostToolUse" : "PostToolUseFailure", call);

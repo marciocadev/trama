@@ -48,6 +48,8 @@ export const Request = z.discriminatedUnion("op", [
     requestId: z.string(),
     allow: z.boolean(),
     message: z.string().optional(),
+    /** Which `rules` of the request Claude Code saves, so that it does not ask again. */
+    always: z.array(z.string()).min(1).optional(),
   }),
   z.object({ id, op: z.literal("change.content"), changeId: z.string() }),
   z.object({
@@ -250,6 +252,11 @@ export const PermissionView = z.object({
       outOfScope: z.boolean(),
     })
     .nullable(),
+  /**
+   * What Claude Code offers to save for the project, as it writes them: `Bash(npm test *)`. With all
+   * of them it does not ask for this again. Empty when it offers none.
+   */
+  rules: z.array(z.string()),
   createdAt: z.number(),
 });
 export type PermissionView = z.infer<typeof PermissionView>;
