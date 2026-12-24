@@ -188,16 +188,15 @@ async function check(kind: Kind): Promise<void> {
   const project = realpathSync.native(mkdtempSync(join(tmpdir(), "trama-update-")));
   const releases = releasesOf(file, project);
   const server = await serve(releases);
-  let app: number | null = null;
   try {
     kind.start(join(work, "old", kind.old));
     const first = await until("the old app opens the project", () => engineOf(project));
+    server.offerRight();
     await until("the old app asks for the right package", () => releases.length === 0 || null);
     const second = await until("another engine has the project", () => {
       const engine = engineOf(project);
       return engine === first ? null : engine;
     });
-    app = parentOf(second);
     expect("the version that is installed", kind.installed(), version);
     if (process.platform === "linux") {
       // Claude gets the variables of the engine. The folder of the old AppImage is gone, and in
@@ -210,9 +209,14 @@ async function check(kind: Kind): Promise<void> {
     await sleep(5_000);
     expect("the new app is still open", engineOf(project), second);
     expect("nobody asked for an update again", server.extra(), 0);
+  } catch (error) {
+    // What follows may fail too, and would hide it.
+    console.error(error);
+    throw error;
   } finally {
     server.close();
-    if (app !== null) process.kill(app);
+    const engine = engineOf(project);
+    if (engine !== null) process.kill(parentOf(engine));
     await sleep(2_000);
     kind.remove();
     rmSync(project, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
@@ -255,7 +259,12 @@ function signedByOthers(file: string): string {
 async function serve(releases: (Release & { project: string })[]) {
   let asked = 0;
   let current: Release | undefined;
-  const server = createServer((request, response) => {
+  // An update may take less than the time between two looks, and nobody would see the old app.
+  let offerRight = () => {};
+  const mayOfferRight = new Promise<void>((resolve) => {
+    offerRight = resolve;
+  });
+  const server = createServer(async (request, response) => {
     if (request.url === "/latest.json") {
       const release = releases[0];
       if (!release) {
@@ -264,7 +273,8 @@ async function serve(releases: (Release & { project: string })[]) {
         return;
       }
       // The right one stays until its download starts.
-      if (!release.isRight) releases.shift();
+      if (release.isRight) await mayOfferRight;
+      else releases.shift();
       current = release;
       const { name, isRight, signature, as } = release;
       const url = `http://127.0.0.1:${PORT}/package`;
@@ -285,7 +295,7 @@ async function serve(releases: (Release & { project: string })[]) {
     }
   });
   await new Promise<void>((done) => server.listen(PORT, "127.0.0.1", done));
-  return { extra: () => asked, close: () => server.close() };
+  return { extra: () => asked, offerRight, close: () => server.close() };
 }
 
 function packageOf(target: string): string {
