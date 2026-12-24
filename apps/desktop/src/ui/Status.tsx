@@ -38,22 +38,36 @@ type Props = {
   asks?: boolean;
   /** Leaves the text to screen readers and the tooltip. */
   iconOnly?: boolean;
+  /** Cuts the text when there is no room for it. */
+  canShrink?: boolean;
 };
 
-export function Status({ status, failure, asks = false, iconOnly = false }: Props) {
+export function Status({ status, failure, asks = false, iconOnly, canShrink }: Props) {
   const look = asks ? ASKS : failure?.code === "usage_limit" ? LIMIT : LOOKS[status];
-  return <StateLabel look={look} iconOnly={iconOnly} />;
+  return <StateLabel look={look} iconOnly={iconOnly} canShrink={canShrink} />;
 }
 
-export function StateLabel({ look, iconOnly = false }: { look: Look; iconOnly?: boolean }) {
+export function StateLabel({
+  look,
+  iconOnly = false,
+  canShrink = false,
+}: {
+  look: Look;
+  iconOnly?: boolean | undefined;
+  canShrink?: boolean | undefined;
+}) {
   const { label, Icon, tone, alive } = look;
   return (
     <span
-      className="inline-flex shrink-0 items-center gap-1.5"
-      title={iconOnly ? label : undefined}
+      className={classes("inline-flex items-center gap-1.5", canShrink ? "min-w-0" : "shrink-0")}
+      title={iconOnly || canShrink ? label : undefined}
     >
-      <Icon size={14} aria-hidden="true" className={classes(tone, alive && "animate-breathe")} />
-      <span className={iconOnly ? "sr-only" : "text-ink-2"}>{label}</span>
+      <Icon
+        size={14}
+        aria-hidden="true"
+        className={classes("shrink-0", tone, alive && "animate-breathe")}
+      />
+      <span className={iconOnly ? "sr-only" : "truncate text-ink-2"}>{label}</span>
     </span>
   );
 }

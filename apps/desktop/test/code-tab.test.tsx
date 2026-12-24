@@ -65,7 +65,12 @@ const names = async () =>
   within(await tree())
     .getAllByRole("treeitem")
     .map(({ title }) => title);
-const code = async () => (await screen.findByTestId("code")).textContent;
+/** Once the text is there, and not only the place for it. */
+const code = async () => {
+  const shown = await screen.findByTestId("code");
+  await waitFor(() => expect(shown.textContent).not.toBe(""));
+  return shown.textContent;
+};
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const active = () => {
   const id = document.activeElement?.getAttribute("aria-activedescendant");

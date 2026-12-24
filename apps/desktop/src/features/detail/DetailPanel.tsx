@@ -2,6 +2,7 @@ import type { PromptGraph } from "@trama/core/protocol";
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useController } from "../../app/controller.ts";
+import { SidePanel } from "../../app/SidePanel.tsx";
 import { OUTSIDE_NODE } from "../../app/view.ts";
 import { IconButton } from "../../ui/Button.tsx";
 import { OutsideDetail } from "./OutsideDetail.tsx";
@@ -29,9 +30,10 @@ export function Panel({
 }) {
   const controller = useController();
   return (
-    <aside
-      aria-label="Detail"
-      className="relative flex w-[340px] shrink-0 flex-col gap-4 overflow-y-auto border-l border-line-soft p-[18px]"
+    <SidePanel
+      name="detail"
+      label="Detail"
+      className="relative flex flex-col gap-4 overflow-y-auto border-l border-line-soft p-[18px]"
     >
       <header className="pr-7">
         <div className="flex items-center gap-2 text-small text-ink-3">{eyebrow}</div>
@@ -47,7 +49,7 @@ export function Panel({
         <X size={14} />
       </IconButton>
       {children}
-    </aside>
+    </SidePanel>
   );
 }
 
