@@ -22,7 +22,7 @@ export function NavigationBar() {
     <div className="flex h-[52px] shrink-0 items-center gap-0.5 px-1.5">
       <IconButton
         label="History panel"
-        shortcut={shortcut("B")}
+        shortcut={shortcut("history")}
         aria-pressed={settings.historyOpen}
         onClick={controller.toggleHistory}
       >

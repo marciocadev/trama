@@ -55,7 +55,7 @@ export function TitleBar() {
           {
             key: "all",
             label: "Show the history panel",
-            hint: shortcut("B"),
+            hint: shortcut("history"),
             separated: true,
             onSelect: controller.toggleHistory,
           },
@@ -98,25 +98,29 @@ function WindowControls() {
         title="Menu"
         className={CONTROL}
         items={[
-          { key: "new", label: "New prompt", hint: shortcut("N"), onSelect: controller.newPrompt },
+          {
+            key: "new",
+            label: "New prompt",
+            hint: shortcut("newPrompt"),
+            onSelect: controller.newPrompt,
+          },
           {
             key: "open",
             label: "Open a project…",
-            hint: shortcut("O"),
+            hint: shortcut("openProject"),
             onSelect: () => void controller.pickProject(),
           },
           {
             key: "close",
             label: root === undefined ? "Close the project" : `Close ${folderName(root)}`,
-            // On a Mac it closes the window.
-            ...(isMac ? {} : { hint: shortcut("W") }),
+            hint: shortcut("closeProject"),
             disabled: root === undefined,
             onSelect: () => controller.closeProject(),
           },
           {
             key: "history",
             label: "History panel",
-            hint: shortcut("B"),
+            hint: shortcut("history"),
             onSelect: controller.toggleHistory,
           },
           {
@@ -130,16 +134,22 @@ function WindowControls() {
           {
             key: "cancel",
             label: "Cancel the run",
-            hint: shortcut("."),
+            hint: shortcut("cancel"),
             disabled: cancellable(project) === null,
             separated: true,
             onSelect: () => void controller.cancel(),
           },
           {
+            key: "shortcuts",
+            label: "Keyboard shortcuts…",
+            hint: shortcut("shortcuts"),
+            separated: true,
+            onSelect: () => controller.showShortcuts(true),
+          },
+          {
             key: "update",
             label: "Check for updates…",
             hint: installed ?? "",
-            separated: true,
             onSelect: controller.updates.show,
           },
           {
@@ -259,7 +269,7 @@ function PinnedProjects() {
         <button
           type="button"
           aria-label="Open a project"
-          title={`Open a project (${shortcut("O")})`}
+          title={`Open a project (${shortcut("openProject")})`}
           onClick={() => void controller.pickProject()}
           className="grid size-7 place-items-center rounded-control text-ink-2 hover:bg-fill-hover hover:text-ink"
         >
@@ -294,7 +304,7 @@ function Tabs() {
 
   return (
     <div role="tablist" aria-label="Views" onKeyDown={onKeyDown} className="flex min-w-0 shrink">
-      {TABS.map(({ id, label, Icon }, index) => (
+      {TABS.map(({ id, label, Icon }) => (
         <button
           key={id}
           type="button"
@@ -303,7 +313,7 @@ function Tabs() {
           aria-selected={tab === id}
           aria-controls="tab-panel"
           tabIndex={tab === id ? 0 : -1}
-          title={`${label} (${shortcut(String(index + 1))})`}
+          title={`${label} (${shortcut(id)})`}
           onClick={() => controller.setTab(id)}
           className={classes(
             "flex h-[39px] w-[180px] min-w-24 shrink items-center gap-2 rounded-t-tab px-3 text-left -outline-offset-2",

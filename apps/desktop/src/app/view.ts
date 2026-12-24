@@ -27,6 +27,8 @@ export type CodeView = {
   file: string | null;
   /** A line to go to when the file is on screen. */
   line: number | null;
+  /** What takes the focus as soon as it is on screen, once. */
+  focus: "search" | "code" | null;
   /** Whether the panel that says why the file changed is there. */
   why: boolean;
   /** Whether the explorer has only what the selected prompt changed. */
@@ -41,6 +43,7 @@ export type CodeView = {
 export const NEW_CODE: CodeView = {
   file: null,
   line: null,
+  focus: null,
   why: true,
   changedOnly: false,
   opened: [],

@@ -14,6 +14,7 @@ import { HistoryPanel } from "./HistoryPanel.tsx";
 import { LicensesDialog } from "./LicensesDialog.tsx";
 import { NavigationBar } from "./NavigationBar.tsx";
 import { RecentPrompts } from "./RecentPrompts.tsx";
+import { ShortcutsDialog } from "./ShortcutsDialog.tsx";
 import { useShortcuts } from "./shortcuts.ts";
 import { TitleBar } from "./TitleBar.tsx";
 import { TrustDialog } from "./TrustDialog.tsx";
@@ -48,6 +49,7 @@ export function App() {
       <ErrorMessage />
       <ThemePanel />
       <LicensesDialog />
+      <ShortcutsDialog />
       <UsageDialog />
       <UpdateDialog />
       <EditorDialog />

@@ -174,7 +174,7 @@ function ProjectMenu() {
         {
           key: "open",
           label: "Open a folder…",
-          hint: shortcut("O"),
+          hint: shortcut("openProject"),
           separated: settings.projects.length > 0,
           onSelect: () => void controller.pickProject(),
         },

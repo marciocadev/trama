@@ -106,6 +106,8 @@ export function Tree({
       reveal(move.to);
       return;
     }
+    // The same key may have chosen a file in the search, and the user did not let go of it yet.
+    if (event.repeat && event.key === "Enter") return;
     const row = rows[at];
     if (row) act(row);
   };
