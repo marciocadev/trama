@@ -178,6 +178,9 @@ function MenuList({
       event.preventDefault();
       event.stopPropagation();
       onClose(true);
+    } else if ((event.ctrlKey || event.metaKey) && event.key.length === 1) {
+      // A shortcut. The menu would cover what it opens.
+      onClose(true);
     }
   };
 

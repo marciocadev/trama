@@ -67,6 +67,8 @@ export type AppState = {
   themeOpen: boolean;
   /** Whether the licenses of the software inside the app are on screen. */
   licensesOpen: boolean;
+  /** Whether the list of the shortcuts is on screen. */
+  shortcutsOpen: boolean;
   /** Whether what the project used is on screen. */
   usageOpen: boolean;
   /** The question for an editor: which file waits for the answer, and why the last one failed. */
@@ -117,6 +119,7 @@ export class Controller {
       maximized: false,
       themeOpen: false,
       licensesOpen: false,
+      shortcutsOpen: false,
       usageOpen: false,
       choosingEditor: null,
       undoing: null,
@@ -165,6 +168,8 @@ export class Controller {
   readonly showTheme = (themeOpen: boolean): void => this.store.update({ themeOpen });
 
   readonly showLicenses = (licensesOpen: boolean): void => this.store.update({ licensesOpen });
+
+  readonly showShortcuts = (shortcutsOpen: boolean): void => this.store.update({ shortcutsOpen });
 
   readonly showUsage = (usageOpen: boolean): void => this.store.update({ usageOpen });
 
@@ -229,6 +234,18 @@ export class Controller {
     this.store.update({ code: { ...code, [project.root]: { ...this.codeView(), ...change } } });
   };
 
+  /** Opens the search for a file, from any tab. What was in its box is still there, selected. */
+  readonly findFile = (): void => {
+    this.setTab("code");
+    this.changeCode({ query: this.codeView().query ?? "", focus: "search" });
+  };
+
+  /** Shows the file that the user found, and gives the keyboard to its code. */
+  readonly readFound = (file: string): void => {
+    this.readFile(file);
+    this.changeCode({ focus: "code" });
+  };
+
   /** Shows a file in the Code tab, with its folders open. */
   readonly readFile = (file: string, line: number | null = null): void => {
     const { opened, closed } = this.codeView();
@@ -236,6 +253,7 @@ export class Controller {
     this.changeCode({
       file,
       line,
+      focus: null,
       query: null,
       opened: [...new Set([...opened, ...folders])],
       closed: closed.filter((folder) => !folders.includes(folder)),

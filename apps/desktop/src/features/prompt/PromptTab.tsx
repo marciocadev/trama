@@ -1,4 +1,6 @@
 import { useApp, useProject } from "../../app/controller.ts";
+import { BOX_KEYS, useKeyNames } from "../../app/shortcuts.ts";
+import { KeyName } from "../../ui/KeyName.tsx";
 import { Mark } from "../../ui/Mark.tsx";
 import { ProjectNotice } from "./ProjectNotice.tsx";
 import { PromptBox } from "./PromptBox.tsx";
@@ -23,23 +25,23 @@ export function PromptTab() {
 function Keys() {
   const { project } = useApp();
   const { prompts } = useProject();
-  const keys = [
-    ["Enter", "send"],
-    ["Shift Enter", "new line"],
-    ...(project ? [["@", "mention a file"]] : []),
-    ...(prompts.length > 0 ? [["↑", "last prompt"]] : []),
+  const nameKeys = useKeyNames();
+  const { send, newLine, mention, last } = BOX_KEYS;
+  const shown = [
+    send,
+    newLine,
+    ...(project ? [mention] : []),
+    ...(prompts.length > 0 ? [last] : []),
   ];
   return (
     <ul
       aria-label="Keys of the box"
       className="mt-4 flex flex-wrap justify-center gap-x-5 gap-y-1.5 text-small text-ink-3"
     >
-      {keys.map(([key, action]) => (
-        <li key={key} className="flex items-center gap-1.5">
-          <kbd className="rounded-[5px] border border-line px-1.5 font-sans text-label leading-[17px] text-ink-2">
-            {key}
-          </kbd>
-          {action}
+      {shown.map(({ keys, does }) => (
+        <li key={keys} className="flex items-center gap-1.5">
+          <KeyName>{nameKeys(keys)}</KeyName>
+          {does.toLowerCase()}
         </li>
       ))}
     </ul>

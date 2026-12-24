@@ -1,8 +1,9 @@
 import type { FileList, PromptGraph, PromptSummary } from "@trama/core/protocol";
 import { Search, X } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useCode, useController } from "../../app/controller.ts";
 import { SidePanel } from "../../app/SidePanel.tsx";
+import { useShortcutLabel } from "../../app/shortcuts.ts";
 import { IconButton } from "../../ui/Button.tsx";
 import { Loading } from "../../ui/Centered.tsx";
 import { classes } from "../../ui/classes.ts";
@@ -31,7 +32,8 @@ export function Explorer({
   marks: ReadonlyMap<string, FileMark>;
 }) {
   const controller = useController();
-  const { file, opened, closed, query, changedOnly } = useCode();
+  const { file, focus, opened, closed, query, changedOnly } = useCode();
+  const shortcut = useShortcutLabel();
   const tree = useRef<HTMLDivElement>(null);
   const onlyChanged = changedOnly && prompt !== undefined;
 
@@ -45,12 +47,22 @@ export function Explorer({
   }, [root, onlyChanged, opened, closed]);
   const marked = useMemo(() => markedFolders(marks), [marks]);
 
-  // The box of the search goes away with the focus, so the tree takes it.
+  // The box of the search goes away with the focus. It goes back to where it was, or to the tree,
+  // which also has it until the code of a file that was found is there.
+  const isSearching = query !== null;
   const wasSearching = useRef(false);
+  const before = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (isSearching) before.current = document.activeElement;
+  }, [isSearching]);
   useEffect(() => {
-    if (wasSearching.current && query === null) tree.current?.focus();
-    wasSearching.current = query !== null;
-  }, [query]);
+    if (wasSearching.current && !isSearching) {
+      const last = focus === "code" ? null : before.current;
+      const isThere = last instanceof HTMLElement && last !== document.body && last.isConnected;
+      (isThere ? last : tree.current)?.focus();
+    }
+    wasSearching.current = isSearching;
+  }, [isSearching, focus]);
 
   const toggle = (folder: string) => {
     const other = (list: readonly string[]) =>
@@ -107,8 +119,9 @@ export function Explorer({
           )}
           <IconButton
             label="Find a file"
+            shortcut={shortcut("findFile")}
             className="ml-auto"
-            onClick={() => controller.changeCode({ query: "" })}
+            onClick={controller.findFile}
           >
             <Search size={15} />
           </IconButton>
@@ -153,11 +166,19 @@ function Option({
 /** Finds a file by its name. The box keeps the focus and moves the highlight. */
 function Finder({ query }: { query: string }) {
   const controller = useController();
+  const { focus } = useCode();
   const id = useId();
   const found = useFiles(query.trim() === "" ? null : query, FOUND);
   const [highlighted, setHighlighted] = useState(0);
   const at = Math.min(highlighted, (found?.length ?? 1) - 1);
   const list = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (focus !== "search") return;
+    input.current?.focus();
+    input.current?.select();
+    controller.changeCode({ focus: null });
+  }, [controller, focus]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another line is highlighted
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
@@ -170,7 +191,7 @@ function Finder({ query }: { query: string }) {
     else if (event.key === "ArrowUp") setHighlighted(Math.max(at - 1, 0));
     else if (event.key === "Enter" && !event.ctrlKey && !event.metaKey) {
       const file = found?.[at];
-      if (file) controller.readFile(file);
+      if (file) controller.readFound(file);
     } else return;
     event.preventDefault();
   };
@@ -179,8 +200,7 @@ function Finder({ query }: { query: string }) {
     <>
       <div className="flex h-[49px] shrink-0 items-center gap-2 border-b border-line-soft pr-2 pl-3">
         <input
-          // biome-ignore lint/a11y/noAutofocus: the user asked for it with the button
-          autoFocus
+          ref={input}
           role="combobox"
           aria-label="Find a file"
           aria-autocomplete="list"
@@ -224,7 +244,7 @@ function Finder({ query }: { query: string }) {
               title={path}
               aria-selected={index === at}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => controller.readFile(path)}
+              onClick={() => controller.readFound(path)}
               className={classes(
                 "flex h-[27px] items-center gap-1.5 rounded-control px-2",
                 index === at ? "bg-fill-hover" : "text-ink-2 hover:bg-fill-hover",

@@ -129,7 +129,8 @@ describe("explorer", () => {
     await user.keyboard("{ArrowDown}{Enter}");
     expect(await code()).toContain("starts without orders");
     expect(await names()).toContain("test/orders.test.ts");
-    expect(document.activeElement).toBe(await tree());
+    expect(document.activeElement).toBe(await screen.findByTestId("code"));
+    act(() => screen.getByRole("tree").focus());
     expect(active()).toBe("test/orders.test.ts");
 
     await user.click(button("Find a file"));

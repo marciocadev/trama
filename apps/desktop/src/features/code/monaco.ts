@@ -245,7 +245,8 @@ export function createReader(
     if (!event.equals(monaco.KeyCode.Enter)) return;
     event.preventDefault();
     event.stopPropagation();
-    comment();
+    // The same key may have chosen the file, and the user did not let go of it yet.
+    if (!event.browserEvent.repeat) comment();
   });
 
   /** Changes the room between lines, and leaves the line at the top of the window where it is. */

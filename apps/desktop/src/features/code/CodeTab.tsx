@@ -269,6 +269,7 @@ function Content({
       text={text}
       marks={marks}
       comments={comments}
+      isWanted={file === wanted}
       goTo={file === wanted ? line : null}
       onReader={onReader}
       onChoose={onChoose}

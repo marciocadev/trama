@@ -22,6 +22,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - `.github/workflows`: `ci.yml` checks the three systems. `release.yml` publishes the installers of a `v*` tag.
 - `apps/desktop`: the window. `src` is React, `src-tauri` is Rust.
   - `src/app/controller.ts` has every action of the user; components call it and follow its store.
+  - `src/app/shortcuts.ts` has every shortcut. The page listens to that list, and the menus and the dialog show it.
   - `src/features/graph` draws the graph, `plan` approves it, `detail` shows steps, diffs and permissions.
   - `src/features/comments` shows what the user writes about lines of the code. `src/lib/comments.ts` finds the lines again and writes the message for Claude.
   - `src/features/usage` shows the time, the tokens and the estimated cost of a prompt and of the project.

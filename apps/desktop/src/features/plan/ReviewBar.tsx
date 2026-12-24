@@ -104,7 +104,7 @@ export function ReviewBar({ prompt }: { prompt: PromptGraph }) {
       <Pill
         filled={possible && noted.length === 0}
         disabled={busy || !possible}
-        title={`Approve (${shortcut("Enter")})`}
+        title={`Approve (${shortcut("approve")})`}
         onClick={() => void run(controller.approve)}
       >
         {stepIds.length === total || !possible ? "Approve" : `Approve ${stepIds.length}`}

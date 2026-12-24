@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useCommentsState, useController } from "../../app/controller.ts";
+import { useCode, useCommentsState, useController } from "../../app/controller.ts";
 import { type Project, problemOf } from "../../app/project.ts";
 import type { Placed } from "../../lib/comments.ts";
 import { Loading } from "../../ui/Centered.tsx";
@@ -31,6 +31,7 @@ export function Editor({
   text,
   marks,
   comments,
+  isWanted,
   goTo,
   onReader,
   onChoose,
@@ -42,6 +43,8 @@ export function Editor({
   marks: readonly LineMark[];
   /** The ones to show between the lines. */
   comments: readonly Placed[];
+  /** Whether it is the file that the user chose, and not the one before it. */
+  isWanted: boolean;
   /** A line to go to, once. */
   goTo: number | null;
   onReader: (reader: Reader | null) => void;
@@ -54,6 +57,7 @@ export function Editor({
   const [problem, setProblem] = useState<string | null>(null);
   const [rooms, setRooms] = useState(NO_ROOMS);
   const wanted = useCommentsState((state) => state.wanted);
+  const { focus } = useCode();
   const comment = useRef(onComment);
   comment.current = onComment;
 
@@ -106,6 +110,13 @@ export function Editor({
     reader.goTo(goTo);
     controller.changeCode({ line: null });
   }, [reader, controller, goTo]);
+
+  // After the explorer, which takes the focus back from the box of the search.
+  useEffect(() => {
+    if (!reader || !isWanted || focus !== "code") return;
+    reader.focus();
+    controller.changeCode({ focus: null });
+  }, [reader, controller, isWanted, focus]);
 
   if (problem !== null) return <Note>The code did not open. {problem}</Note>;
   return (
