@@ -82,12 +82,17 @@ async function work(root: string, app: EngineClient) {
   return promptId;
 }
 
-/** Runs Claude as the terminal does, without the engine. */
+/**
+ * Runs Claude as the terminal does, without the engine. It goes on for a moment after its prompt
+ * ends, and Windows cannot remove the folder before `closed`.
+ */
 function runInTerminal(root: string, text: string, onFinished: (stop: () => void) => void) {
   const args = [FAKE, "-p", "--plugin-dir", PLUGIN, "--session-id", randomUUID()];
   const child = spawn(process.execPath, args, { cwd: root, stdio: ["pipe", "ignore", "inherit"] });
+  const closed = new Promise<void>((resolve) => child.on("close", () => resolve()));
   onFinished(() => void child.kill());
   child.stdin.end(text);
+  return { closed };
 }
 
 describe.concurrent("the checks", () => {
@@ -271,7 +276,7 @@ describe.concurrent("a prompt of the terminal", () => {
     onTestFinished,
   }) => {
     const { root, app } = await open({ attempts: 5 });
-    runInTerminal(root, "[complete] From the terminal", onTestFinished);
+    const terminal = runInTerminal(root, "[complete] From the terminal", onTestFinished);
     await app.event(({ event }) => event === "graph.changed");
     const promptId = (await promptsOf(app))[0]?.id ?? "";
     await approve(app, promptId);
@@ -279,6 +284,7 @@ describe.concurrent("a prompt of the terminal", () => {
     expect([source, checks?.status, checks?.filesChanged]).toEqual(["terminal", "failed", false]);
     expect(await promptsOf(app)).toHaveLength(1);
     expect(runs(root)).toBe(1);
+    await terminal.closed;
   });
 
   test("that changes files during the checks is noted in their result", async ({
@@ -290,7 +296,7 @@ describe.concurrent("a prompt of the terminal", () => {
     flag(root, "hold");
     const first = await work(root, app);
     await app.until(first, checking);
-    runInTerminal(root, "[unplanned] From the terminal", onTestFinished);
+    const terminal = runInTerminal(root, "[unplanned] From the terminal", onTestFinished);
     await expect.poll(async () => (await promptsOf(app)).length, { timeout: 20_000 }).toBe(2);
     const other = (await promptsOf(app))[1]?.id ?? "";
     await app.until(other, ended);
@@ -300,5 +306,6 @@ describe.concurrent("a prompt of the terminal", () => {
     // Then it is the turn of the other one, and the failure of the first is not sent.
     expect((await app.until(other, checked)).checks).toMatchObject({ status: "failed" });
     expect(await promptsOf(app)).toHaveLength(2);
+    await terminal.closed;
   });
 });
