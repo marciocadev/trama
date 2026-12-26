@@ -140,7 +140,7 @@ export class AppWindow {
   async #end(): Promise<void> {
     for (const program of this.#programs) {
       const ended = new Promise((done) => program.once("exit", done));
-      if (program.exitCode === null && program.kill()) await ended;
+      if (program.exitCode === null && stop(program)) await ended;
     }
   }
 
@@ -194,6 +194,13 @@ export async function until<T>(
     await sleep(50);
   } while (Date.now() < limit);
   throw new Error(`Waited too long: ${what}.`);
+}
+
+function stop(program: ChildProcess): boolean {
+  if (process.platform !== "win32") return program.kill();
+  // WebView2 is in processes of its own, which outlive the app and keep its data open.
+  execFileSync("taskkill", ["/pid", String(program.pid), "/t", "/f"], { stdio: "ignore" });
+  return true;
 }
 
 async function hasPage(address: string): Promise<boolean> {
