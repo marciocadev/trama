@@ -1,4 +1,4 @@
-import { cpSync, existsSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Request } from "@trama/core/protocol";
 import { expect, test } from "vitest";
@@ -107,4 +107,16 @@ test("Rust accepts exactly the operations of the protocol", () => {
   const list = /const OPERATIONS[^=]*= \[([^\]]*)\]/.exec(source)?.[1] ?? "";
   const accepted = [...list.matchAll(/"([^"]+)"/g)].map(([, op]) => op);
   expect(accepted).toEqual(Request.options.map(({ shape }) => shape.op.value));
+});
+
+test("the command of the settings checks a prompt, and nothing else is sent", async () => {
+  const { root, controller, project, send } = await open();
+  writeFileSync(join(root, "check.mjs"), "console.log('1 failed'); process.exitCode = 1;");
+  await controller.setChecks({ command: "node check.mjs", minutes: 1, sends: false, attempts: 3 });
+  await send("[complete] Add a greeting");
+  await until(project, hasStatus("awaiting_approval"));
+  await controller.approve();
+  const state = await until(project, (now) => selected(now)?.checks?.status === "failed");
+  expect(selected(state)?.checks).toMatchObject({ command: "node check.mjs", output: "1 failed" });
+  expect(state.prompts).toHaveLength(1);
 });

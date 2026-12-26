@@ -15,6 +15,7 @@ import { z } from "zod";
 import { findClaude } from "./find.ts";
 import { copyPlugin, deletePlugin } from "./plugin.ts";
 import { type Message, parseMessage, spentIn } from "./stream.ts";
+import { AS_TREE, killTree } from "./tree.ts";
 
 const run = promisify(execFile);
 
@@ -136,9 +137,7 @@ export class ClaudeRun {
       cwd: options.root,
       env: { ...process.env, TRAMA_RUN_ID: turn.runId },
       stdio: ["pipe", "pipe", "pipe"],
-      // Its own process group, so that the whole tree can be stopped.
-      detached: process.platform !== "win32",
-      windowsHide: true,
+      ...AS_TREE,
     });
     this.finished = this.#follow(inputOf(turn)).finally(() => deletePlugin(this.#plugin));
   }
@@ -166,7 +165,7 @@ export class ClaudeRun {
       this.#child.on("error", (error) => resolve({ code: null, error }));
       this.#child.on("close", (code) => resolve({ code, error: null }));
       // Nothing that Claude started may go on changing files, or keep the output open.
-      this.#child.on("exit", () => this.#killTree());
+      this.#child.on("exit", () => killTree(this.#child));
     });
     // Claude may exit before it reads the prompt. `exit` reports the reason.
     stdin.on("error", () => {});
@@ -275,22 +274,7 @@ export class ClaudeRun {
     if (process.platform !== "win32") this.#child.kill("SIGINT");
     // Windows has no SIGINT for another process.
     const delay = process.platform === "win32" ? 0 : KILL_AFTER_MS;
-    this.#killTimer = setTimeout(() => this.#killTree(), delay);
-  }
-
-  #killTree(): void {
-    const { pid } = this.#child;
-    if (pid === undefined) return;
-    if (process.platform === "win32") {
-      if (this.#child.exitCode !== null) return;
-      execFile("taskkill", ["/pid", String(pid), "/t", "/f"], { windowsHide: true }, () => {});
-      return;
-    }
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch {
-      // The whole group has already ended.
-    }
+    this.#killTimer = setTimeout(() => killTree(this.#child), delay);
   }
 }
 

@@ -59,6 +59,14 @@ const test = base.extend<{
 const isWindows = process.platform === "win32";
 const ended = ({ finishedAt }: PromptGraph) => finishedAt !== null;
 const pending = ({ status }: PromptGraph) => status === "awaiting_approval";
+const isRunning = (pid: number) => {
+  try {
+    // Sends nothing. It only tells whether there is such a process.
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
 const states = (app: EngineClient, promptId: string) =>
   app.events.flatMap((event) =>
     event.event === "run.state" && event.promptId === promptId ? [event.status] : [],
@@ -735,13 +743,16 @@ describe.concurrent("queue and cancellation", () => {
       writeFile(root, ".git/continue", "");
       const report = join(root, ".git/orphan.json");
       await expect.poll(() => existsSync(report), { timeout: 45_000 }).toBe(true);
-      expect(JSON.parse(readFileSync(report, "utf8"))).toMatchObject([
+      const { pid, attempts } = JSON.parse(readFileSync(report, "utf8"));
+      expect(attempts).toMatchObject([
         { ok: false, text: expect.stringContaining("No approved step is active") },
         { ok: false, text: expect.stringContaining("closed in Trama") },
         { ok: false, text: expect.stringContaining("closed in Trama") },
       ]);
       expect(existsSync(join(root, "late.txt"))).toBe(false);
       expect((await next.prompt(promptId)).permissions).toEqual([]);
+      // It still writes to the folder until it ends, and the folder is removed after the test.
+      await expect.poll(() => isRunning(pid), { timeout: 20_000 }).toBe(false);
     },
   );
 });

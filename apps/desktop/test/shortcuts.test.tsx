@@ -30,6 +30,8 @@ async function open(situation = "done", platform: Backend["platform"] = "linux")
 const press = (key: string, more: KeyboardEventInit = {}) =>
   fireEvent.keyDown(document.activeElement ?? document.body, { key, ctrlKey: true, ...more });
 const search = () => screen.findByRole<HTMLInputElement>("combobox", { name: "Find a file" });
+/** Enter chooses this one, while the files of a name that is half written may have others first. */
+const highlighted = (name: RegExp) => screen.findByRole("option", { name, selected: true });
 const code = async () => {
   const shown = await screen.findByTestId("code");
   await waitFor(() => expect(shown.textContent).not.toBe(""));
@@ -159,7 +161,7 @@ describe("Ctrl+P", () => {
       expect(state().tab).toBe("code");
       await waitFor(async () => expect(document.activeElement).toBe(await search()));
       await user.keyboard("mailer.ts");
-      await screen.findByRole("option", { name: /mailer\.ts/ });
+      await highlighted(/mailer\.ts/);
       await user.keyboard("{Enter}");
       await waitFor(async () => expect(document.activeElement).toBe(await code()));
       expect((await code()).textContent).toContain("Tries three times");
@@ -179,7 +181,7 @@ describe("Ctrl+P", () => {
 
     press("p");
     await user.keyboard("server.ts");
-    await screen.findByRole("option", { name: /server\.ts/ });
+    await highlighted(/server\.ts/);
     await user.keyboard("{Enter}");
     expect(document.activeElement).toBe(shown);
   });
@@ -197,7 +199,7 @@ describe("Ctrl+P", () => {
     press("p");
     await search();
     await user.keyboard("mailer.ts");
-    await screen.findByRole("option", { name: /mailer\.ts/ });
+    await highlighted(/mailer\.ts/);
     await user.keyboard("{Enter}");
     // The code is on its way, and the tree has the keyboard until then.
     expect(document.activeElement).toBe(screen.getByRole("tree"));
@@ -213,7 +215,7 @@ describe("Ctrl+P", () => {
     act(() => shown.focus());
     press("p");
     await user.keyboard("flow.png");
-    await screen.findByRole("option", { name: /flow\.png/ });
+    await highlighted(/flow\.png/);
     await user.keyboard("{Enter}");
     expect(await screen.findByText("This file is not text.")).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole("tree"));

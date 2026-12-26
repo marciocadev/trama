@@ -16,6 +16,7 @@ import type {
   UsageTotal,
 } from "@trama/core/protocol";
 import { type Backend, BackendError, type EngineOutput } from "../lib/backend.ts";
+import { NO_CHECKS, type ProjectChecks } from "../lib/checks.ts";
 import { toBlob } from "../lib/images.ts";
 import { newestFirst } from "../lib/order.ts";
 import { Store } from "../lib/store.ts";
@@ -92,6 +93,7 @@ export class Project {
   readonly #reading = new Map<string, Reading>();
   /** Images that were sent. They never change. */
   readonly #images = new Map<string, Promise<Blob>>();
+  #checks: ProjectChecks = NO_CHECKS;
   #client: ProtocolClient | null = null;
   #connecting: Promise<void> | null = null;
   /** Settles when the engine has started, or has failed to. */
@@ -165,6 +167,8 @@ export class Project {
   async refresh(): Promise<void> {
     const client = this.#connected;
     const view = await client.request("project.open", {});
+    // The engine forgets them when it ends. A prompt that is sent from now on is checked.
+    await this.#sendChecks(client);
     this.store.update({ connection: "ready", problem: null, view });
     this.markFilesStale();
     // They take about a second, and nothing else waits for them.
@@ -282,6 +286,28 @@ export class Project {
 
   usageSince(since: number): Promise<UsageTotal> {
     return this.#connected.request("usage.total", { since });
+  }
+
+  /** The engine gets them now, or as soon as there is one. */
+  async setChecks(checks: ProjectChecks): Promise<void> {
+    this.#checks = checks;
+    if (this.#client && this.store.get().connection === "ready") {
+      await this.#sendChecks(this.#client);
+    }
+  }
+
+  async #sendChecks(client: ProtocolClient): Promise<void> {
+    const { command, minutes, sends, attempts } = this.#checks;
+    const limit = minutes * 60_000;
+    await client.request("checks.set", { command, limit, attempts: sends ? attempts : 0 });
+  }
+
+  async runChecks(promptId: string): Promise<void> {
+    await this.#connected.request("checks.run", { promptId });
+  }
+
+  async stopChecks(): Promise<void> {
+    await this.#connected.request("checks.stop", {});
   }
 
   async loadMore(): Promise<void> {
