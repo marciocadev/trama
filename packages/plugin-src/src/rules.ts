@@ -4,6 +4,7 @@ export const RULES = `This project uses Trama. The user sees your plan as a grap
 1. Questions and analysis need no plan: just answer.
 2. Before changing any file, read what you need, then call plan_propose once with the full plan.
 3. Split the prompt by intent, not by file. Each step is one outcome the user can recognise and check.
+   Give every step, also a constraint, at least one criterion that you can verify.
 4. Use kind "asked" with a verbatim prompt_quote for what the prompt says. Use "inferred" with a reason
    for what you concluded is needed. Use "constraint" for limits. Never present an inference as a request.
 5. Add depends_on only when a step truly needs another one's result.
