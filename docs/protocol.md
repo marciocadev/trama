@@ -32,6 +32,9 @@ Each request has an `id`, an integer chosen by the app, and an `op`. The respons
 | `change.assign`     | `changeId`, `stepId`                                       | `{}`. Only from no step to a step of the same prompt |
 | `undo.preview`      | `changeIds`                                                | `UndoPlan`. Writes nothing                           |
 | `undo.apply`        | `changeIds`                                                | `{}`. All the files go back, or none does            |
+| `checks.set`        | `command`, `limit` in milliseconds, `attempts`             | `{}`. An empty `command` checks nothing              |
+| `checks.run`        | `promptId`                                                 | `{}`. Only after the prompt ended                    |
+| `checks.stop`       |                                                            | `{}`                                                 |
 | `models.list`       |                                                            | `{ models }`                                         |
 | `plugin.installed`  |                                                            | `{ version }`                                        |
 | `usage.total`       | `since`, in milliseconds                                   | `UsageTotal`, of the prompts that ended from then on |
@@ -56,7 +59,11 @@ Each request has an `id`, an integer chosen by the app, and an `op`. The respons
 - `usage.total` adds them up. `prompts` says how many are in `models`, and `missing` how many ended in that time and are not, without the ones that Claude never started or that came from the history.
 - A prompt that is over can be continued when its `resumable` is true. It is false when Claude never started, so there is no conversation to go on with.
 - Each request in `permissions` has the `input` of the tool. For edits, `edit` has the file, the `patch` that it would cause (null when that cannot be told) and `outOfScope`. `rules` has what Claude Code offers to save for the project, as it writes them: `Bash(npm test *)`. `always` in the answer says which of them to save. A rule that was not offered is refused, and the request goes on waiting. For an edit, `rules` is always empty.
-- One prompt runs at a time. The others stay `queued`, in order.
+- One prompt runs at a time. The others stay `queued`, in order, also while the checks run.
+- `checks.set` has the command that checks the project after each prompt that changed files and ended as `done`. The engine forgets it when it ends and never reads it from the project, so send it after each `project.open`. It works before the project is enabled. `attempts` is how many times in a row the engine may send a failure to Claude by itself, and 0 is never.
+- `checks` of a prompt in the graph has the last run: its `status`, `running`, `passed`, `failed`, `not_found`, `timed_out` or `stopped`, the `command`, the `exitCode`, and the end of the `output`, where `isCut` says that there was more. `filesChanged` means that Claude changed files after the prompt and before the command ended. The whole is null when the project was not checked after that prompt.
+- `checks.run` answers when the command started, and the result comes with `graph.changed`. It is refused while a prompt of the app or another check runs. `undo.apply` is refused while the checks run.
+- `attempt` is null for a prompt that the user wrote. For one that the engine sent because the checks failed, it counts from 1.
 - `prompt.cancel` answers at once. The prompt is over when its status is `interrupted`.
 - `prompt.cancel` also closes a prompt of the terminal, for a terminal that ended without saying so. It does not stop Claude there, but takes its step away, so the hooks deny its next edit.
 

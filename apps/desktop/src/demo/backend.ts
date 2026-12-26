@@ -19,11 +19,14 @@
  */
 import type { Event, Op, Request, ResponseData } from "@trama/core/protocol";
 import type { Backend, EngineOutput, NewVersion, Platform } from "../lib/backend.ts";
+import { NO_CHECKS } from "../lib/checks.ts";
 import type { Settings, SettingsStorage } from "../lib/settings.ts";
-import { DEMO_MODELS, DemoProject, type Scene } from "./project.ts";
+import { DEMO_COMMAND, DEMO_MODELS, DemoProject, type Scene } from "./project.ts";
 
 const PROJECTS = ["/home/ana/code/my-api", "/home/ana/code/storefront", "/home/ana/code/tools"];
 const WSL_PROJECT = String.raw`\\wsl.localhost\Ubuntu\home\ana\code\my-api`;
+
+const DEMO_CHECKS = { ...NO_CHECKS, command: DEMO_COMMAND };
 
 const SCENES: readonly string[] = ["running", "permission", "done", "large"] satisfies Scene[];
 const isScene = (situation: string | null): situation is Scene => SCENES.includes(situation ?? "");
@@ -34,7 +37,9 @@ export function createDemo(
   pace = 1,
 ): { backend: Backend; storage: SettingsStorage } {
   const projects = situation === "no_node" ? [WSL_PROJECT] : PROJECTS;
-  const settings: Partial<Settings> = situation === "empty" ? {} : { projects };
+  // Only the finished one was checked. In the others, the user has not written a command yet.
+  const checks = situation === "done" ? { [PROJECTS[0] ?? ""]: DEMO_CHECKS } : {};
+  const settings: Partial<Settings> = situation === "empty" ? {} : { projects, checks };
   return { backend: createDemoBackend(situation, pace), storage: memory(settings) };
 }
 
@@ -150,6 +155,9 @@ function createDemoBackend(situation: string | null, pace: number): Backend {
         "change.assign": ({ changeId, stepId }) => project.assign(changeId, stepId),
         "undo.preview": ({ changeIds }) => project.previewUndo(changeIds),
         "undo.apply": ({ changeIds }) => project.undo(changeIds),
+        "checks.set": ({ command }) => project.setChecks(command),
+        "checks.run": ({ promptId }) => project.runChecks(promptId),
+        "checks.stop": () => project.stopChecks(),
         "usage.total": ({ since }) => project.usage(since),
         "models.list": () => ({ models: DEMO_MODELS }),
         "plugin.installed": () => ({ version: situation === "old_plugin" ? "0.1.0" : null }),

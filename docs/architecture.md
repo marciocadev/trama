@@ -56,6 +56,22 @@ The permissions of the file are stored with its text, and whether it was a link.
 - **Permissions:** only the right to execute goes back, and only when the change touched it. A file that is created again gets all of them.
 - **Not undone:** commits and the index of git, empty folders that are left, and the line endings of a file that a shell command deleted when git had not seen it change. That one returns as git would check it out.
 
+### How a project is checked
+
+When a prompt that changed files ends as `done`, the engine runs one command of the user, such as `pnpm test`, and keeps how it ended (`#check` in `packages/engine/src/engine.ts`, `command.ts` and `checks.ts` in the core).
+
+- **The command never comes from the project.** It is in the settings of the page, by folder, and the page sends it to each engine that starts (`checks.set`). The engine keeps it in memory only. `.trama/config.json` and the database are not places for it: both can come with a repository.
+- **Nobody asks for permission**, because the user wrote the command, and the dialog says so. Claude cannot reach it.
+- **No prompt starts meanwhile**, and nothing is undone, so the files stay as the prompt left them. What the command writes does not belong to that prompt, which is over, nor to the next one of the app, which starts after it.
+- **The shell of the system runs it:** `sh`, or `cmd` on Windows, with the environment of the engine. In WSL and on macOS that is the one of the login shell. It has no input and no terminal.
+- **It always ends.** At the limit, or with "Stop", the whole process group gets SIGTERM, and SIGKILL when the shell is gone or after 5 s. On Windows `taskkill` ends the tree. A process that leaves its group on purpose is not found, and neither is one that is left on Windows by a command that ended by itself.
+- **A program that does not exist** is `not_found` when the shell says so, with exit code 127. On Windows `cmd` ends with 1, as a test that fails does, so it is `failed` there, with the message of `cmd`.
+- **The result** is an `events` row of kind `prompt.checked`, for the reason below. A new run takes its place. The last 32,000 characters of the output stay, without colours. A run that was cut off with the engine counts as stopped.
+- **The output stays out of the history**, because it may have secrets. The message that asks for a fix has it between two marks, `<checks-output>`, and `withoutOutput` in `fix.ts` takes it out of the text of the prompt that goes to `.trama/history`. A plugin of an earlier version in the terminal does not know the marks.
+- **"Ask Claude to fix it"** puts that message in the reply box. With "Send failures to Claude by itself", which is off at first, the engine sends the same text as a reply with the model of the prompt. The plan of the fix waits for the user as any other.
+- **The attempts** are in `prompt.attempt`, and count from the last prompt that the user wrote. Nothing is sent after a run that the user started, was stopped or reached the limit, when the user already has another prompt in the queue, or when other files changed. A plan that is rejected or a prompt that is cancelled is not checked, so it ends there.
+- **A prompt of the terminal** is checked too, while the app has the project open. If Claude is working in the app, that waits, and only the last one is checked. Trama cannot hold a terminal back, so the result says when Claude changed files before the command ended. Nothing is sent to that conversation. What the command writes while another prompt of a terminal runs may show up outside the plan of that one, because git cannot tell them apart.
+
 ### Rules the specification leaves open
 
 - **`queued`** is an extra prompt status, for the visible queue.

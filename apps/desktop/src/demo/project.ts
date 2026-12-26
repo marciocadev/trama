@@ -2,6 +2,7 @@ import { authorsOf, type Version } from "@trama/core/authors";
 import {
   type Asked,
   type ChangeContent,
+  type CheckRun,
   type Chosen,
   Effort,
   type Event,
@@ -46,6 +47,15 @@ const PAGE = 8;
 
 type Decision = Extract<Request, { op: "plan.decide" }>["decision"];
 type Submission = Omit<Extract<Request, { op: "prompt.submit" }>, "id" | "op">;
+export const DEMO_COMMAND = "pnpm test";
+const FAILED_OUTPUT = `✔ sends a link that expires (41 ms)
+✔ refuses a link that was used (12 ms)
+✖ limits the requests of an address (28 ms)
+  AssertionError: expected 200 to be 429
+    at test/reset.test.ts:58:31
+
+3 tests, 2 passed, 1 failed`;
+const PASSED_OUTPUT = "✔ 3 tests passed (102 ms)";
 /** What Claude Code runs without a choice, in this demonstration. */
 const DEFAULTS = { model: "opus", effort: "medium" };
 const NOTHING: Chosen = { model: null, effort: null, auto: false };
@@ -118,6 +128,8 @@ export class DemoProject {
   readonly #emit: (event: Event) => void;
   readonly #pace: number;
   #enabled: boolean;
+  #command = "";
+  #checking: { promptId: string; timer: ReturnType<typeof setTimeout> } | null = null;
   #history = true;
   /** Oldest first. */
   #prompts: PromptGraph[] = [];
@@ -271,6 +283,7 @@ export class DemoProject {
 
   /** What the engine does when it ends. Prompts of a terminal go on. */
   stop() {
+    this.stopChecks();
     for (const { id, source, status } of this.#prompts) {
       if (source === "app" && isActive(status)) this.cancel(id);
     }
@@ -397,6 +410,51 @@ export class DemoProject {
     };
   }
 
+  setChecks(command: string) {
+    this.#command = command;
+    return {};
+  }
+
+  /** They pass the second time, as if somebody had fixed the test. */
+  runChecks(promptId: string) {
+    if (!this.#command || this.#checking) return {};
+    this.#setCheck(promptId, { status: "running" });
+    const timer = setTimeout(() => {
+      this.#checking = null;
+      this.#setCheck(promptId, { status: "passed", exitCode: 0, output: PASSED_OUTPUT });
+      this.#startNext();
+    }, 3_000 * this.#pace);
+    this.#checking = { promptId, timer };
+    return {};
+  }
+
+  stopChecks() {
+    if (!this.#checking) return {};
+    const { promptId, timer } = this.#checking;
+    clearTimeout(timer);
+    this.#checking = null;
+    this.#setCheck(promptId, { status: "stopped" });
+    this.#startNext();
+    return {};
+  }
+
+  #setCheck(promptId: string, more: Partial<CheckRun> & Pick<CheckRun, "status">): void {
+    const { checks } = this.#get(promptId);
+    const isOver = more.status !== "running";
+    this.#change(promptId, {
+      checks: {
+        command: this.#command || DEMO_COMMAND,
+        startedAt: isOver && checks ? checks.startedAt : Date.now(),
+        endedAt: isOver ? Date.now() : null,
+        exitCode: null,
+        output: "",
+        isCut: false,
+        filesChanged: false,
+        ...more,
+      },
+    });
+  }
+
   #changesOf(stepId: string): PromptGraph["changes"] {
     return this.#prompts.flatMap(({ changes }) =>
       changes.filter((change) => change.stepId === stepId),
@@ -432,6 +490,8 @@ export class DemoProject {
       failure: null,
       finishedAt: null,
       usage: null,
+      checks: null,
+      attempt: null,
       plans: [],
       steps: [],
       changes: [],
@@ -499,6 +559,12 @@ export class DemoProject {
       const finishedAt = Date.now();
       const usage = usageOf(prompt, 252);
       this.#change(prompt.id, { status: "done", answer: RESET_ANSWER, finishedAt, usage });
+      this.#setCheck(prompt.id, {
+        status: "failed",
+        startedAt: finishedAt - 38_000,
+        exitCode: 1,
+        output: FAILED_OUTPUT,
+      });
       return;
     }
     const isLarge = scene === "large";
@@ -523,6 +589,7 @@ export class DemoProject {
 
   /** The prompts of the app run one at a time. */
   #startNext(): void {
+    if (this.#checking) return;
     if (this.#prompts.some(({ id, source }) => source === "app" && this.#runs.has(id))) return;
     const prompt = this.#prompts.find(({ status }) => status === "queued");
     if (prompt) void this.#start(prompt);
@@ -698,6 +765,7 @@ export class DemoProject {
     const seconds = Math.max(1, Math.round((Date.now() - createdAt) / 1_000));
     const usage = source === "app" ? usageOf(this.#get(promptId), seconds) : null;
     this.#change(promptId, { status, answer, finishedAt: Date.now(), usage });
+    if (status === "done") this.runChecks(promptId);
     this.#finish(promptId);
   }
 

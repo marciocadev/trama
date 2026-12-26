@@ -1,3 +1,4 @@
+import { fixMessage } from "@trama/core/fix";
 import type {
   Effort,
   PromptGraph,
@@ -12,6 +13,7 @@ import { firstChangedLine } from "../features/detail/diff.ts";
 import { approvalOf, notesOf, stepsToReview, toggleStep } from "../features/plan/review.ts";
 import { hasAuto, levelOn } from "../features/prompt/models.ts";
 import { type Backend, BackendError } from "../lib/backend.ts";
+import { NO_CHECKS, type ProjectChecks } from "../lib/checks.ts";
 import { type LineComment, messageOf } from "../lib/comments.ts";
 import type { Editor } from "../lib/editors.ts";
 import { type ImageStorage, inMemory } from "../lib/image-storage.ts";
@@ -81,6 +83,8 @@ export type AppState = {
   shortcutsOpen: boolean;
   /** Whether what the project used is on screen. */
   usageOpen: boolean;
+  /** Whether the command that checks the project is on screen. */
+  checksOpen: boolean;
   /** The question for an editor: which file waits for the answer, and why the last one failed. */
   choosingEditor: { next: FileToOpen | null; problem: string | null } | null;
   undoing: Undoing | null;
@@ -134,6 +138,7 @@ export class Controller {
       licensesOpen: false,
       shortcutsOpen: false,
       usageOpen: false,
+      checksOpen: false,
       choosingEditor: null,
       undoing: null,
       showing: null,
@@ -188,6 +193,32 @@ export class Controller {
   readonly showShortcuts = (shortcutsOpen: boolean): void => this.store.update({ shortcutsOpen });
 
   readonly showUsage = (usageOpen: boolean): void => this.store.update({ usageOpen });
+
+  readonly showChecks = (checksOpen: boolean): void => this.store.update({ checksOpen });
+
+  /** The command that checks the open project from now on. */
+  readonly setChecks = (checks: ProjectChecks): Promise<void> =>
+    this.#attempt(async () => {
+      const { project, settings } = this.store.get();
+      if (!project) return;
+      this.#save({ checks: { ...settings.checks, [project.root]: checks } });
+      await project.setChecks(checks);
+    });
+
+  readonly runChecks = (promptId: string): Promise<void> =>
+    this.#attempt(async () => this.store.get().project?.runChecks(promptId));
+
+  readonly stopChecks = (): Promise<void> =>
+    this.#attempt(async () => this.store.get().project?.stopChecks());
+
+  /** Puts what failed in the reply box, after what is already there. The user sends it. */
+  readonly askToFix = ({ id, checks }: PromptGraph): void => {
+    if (!checks) return;
+    const message = fixMessage(checks);
+    const { reply } = this.viewOf(id);
+    if (reply.includes(message)) return;
+    this.changeView(id, { reply: [reply.trim(), message].filter(Boolean).join("\n\n") });
+  };
 
   /** What the open project used from `since` on. */
   readonly readUsage = async (since: number): Promise<UsageTotal> => {
@@ -327,6 +358,8 @@ export class Controller {
     if (!this.store.get().settings.projects.includes(root) && !(await this.#askTrust(root))) return;
     const project = this.#projects.get(root) ?? new Project(this.backend, root, this.#announce);
     this.#projects.set(root, project);
+    // A new engine gets them when it connects.
+    project.setChecks(this.store.get().settings.checks[root] ?? NO_CHECKS).catch(reportError);
 
     const { settings } = this.store.get();
     const { "": loose, ...drafts } = settings.drafts;
@@ -867,6 +900,11 @@ export function useProject<S>(select: (state: ProjectState) => S): S;
 export function useProject<S>(select?: (state: ProjectState) => S): ProjectState | S {
   const store = useApp(({ project }) => project?.store) ?? NO_PROJECT;
   return useStore<ProjectState, ProjectState | S>(store, select ?? identity);
+}
+
+/** How the open project is checked. */
+export function useChecks(): ProjectChecks {
+  return useApp(({ settings, project }) => settings.checks[project?.root ?? ""] ?? NO_CHECKS);
 }
 
 /** What the Code tab shows of the project on screen. */
