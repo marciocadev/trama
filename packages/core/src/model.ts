@@ -79,7 +79,11 @@ export const ProposedStep = z.object({
     .array(z.string().min(1))
     .optional()
     .describe("Globs of the files it may change, relative to the project. Omit only if unknown"),
-  criteria: z.array(z.string().min(1)).max(8).optional().describe("Verifiable outcomes"),
+  criteria: z
+    .array(z.string().min(1))
+    .max(8)
+    .optional()
+    .describe("Verifiable outcomes; every step needs at least one, also a constraint"),
 });
 
 export const PlanProposal = z.object({

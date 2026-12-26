@@ -62,6 +62,7 @@ The permissions of the file are stored with its text, and whether it was a link.
 - **`snapshots`** is an extra table, described above. `plans.delivered_at` and `prompts.touched` are extra columns.
 - **One plan at a time** can wait for the user in each prompt.
 - **After a rejection**, new proposals for that prompt are refused, unless the user had already approved other steps.
+- **Every step needs a criterion**, also a constraint, or it would end as `done` with nothing checked. `plan_propose` refuses the plan and names the step. An approved step may still have none: the user can drop criteria in the approval, and plans from before this rule, stored or in the history, open and run as they are.
 - **A criterion that was not met** makes the step `failed`. Claude can start it again.
 - **Constraints** authorise no edits and hold no step back. They close with `step_finish`, like the others.
 - **Scope:** a folder name covers what is inside it, and an empty scope is the whole project. Absolute paths, `..` and negated patterns are refused.

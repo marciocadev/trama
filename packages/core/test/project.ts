@@ -6,8 +6,10 @@ import { dirname, join } from "node:path";
 import { onTestFinished } from "vitest";
 import { decidePlan } from "../src/decisions.ts";
 import {
+  criteriaOf,
   type Db,
   enableProject,
+  finishStep,
   openProjectDb,
   type PlanProposal,
   proposePlan,
@@ -42,8 +44,25 @@ export function writeFile(root: string, path: string, content: string | Buffer):
 }
 
 export function step(ref: string, more: Partial<ProposedStep> = {}): ProposedStep {
-  return { ref, title: ref, description: "", kind: "inferred", reason: "Needed", ...more };
+  return {
+    ref,
+    title: ref,
+    description: "",
+    kind: "inferred",
+    reason: "Needed",
+    criteria: ["Works"],
+    ...more,
+  };
 }
+
+/** Closes a step with all of its criteria met. */
+export const finish = (db: Db, id: string, sessionId = SESSION) =>
+  finishStep(
+    db,
+    sessionId,
+    id,
+    criteriaOf(db, id).map((criterion) => ({ id: criterion.id, met: true, evidence: "Seen" })),
+  );
 
 export function createProject(options: { git?: boolean } = {}) {
   const root = createFolder();
