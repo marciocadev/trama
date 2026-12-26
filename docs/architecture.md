@@ -282,6 +282,8 @@ Not covered: the dialog that asks for a folder, which no driver can click, so th
 
 On its first run it found that Zod tries `new Function` when the page makes a schema, which the policy refused each time. `src/lib/no-eval.ts` turns that off. It has to run before any schema, and `strictExecutionOrder` in `vite.config.ts` keeps it first: without it, a chunk that the entry shares with another one runs earlier.
 
+On 2026-12-26 it passed twenty times in a row on each of the two systems, on the runners of GitHub. Without `font-src` or `style-src-attr` in the policy, it failed.
+
 ## Phase 0 results
 
 Measured on 2026-12-22 with Claude Code 2.1.356 on WSL2 (Ubuntu), Node 26.13.0, model `haiku`. The unit tests also pass on Node 22.13.0. Repeat with `pnpm simulate`.
