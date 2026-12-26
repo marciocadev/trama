@@ -129,6 +129,12 @@ function WindowControls() {
             disabled: !project.view?.enabled,
             onSelect: () => controller.showUsage(true),
           },
+          {
+            key: "checks",
+            label: "Checks…",
+            disabled: root === undefined,
+            onSelect: () => controller.showChecks(true),
+          },
           { key: "theme", label: "Theme…", onSelect: () => controller.showTheme(true) },
           { key: "editor", label: "Editor…", onSelect: () => controller.askForEditor() },
           {

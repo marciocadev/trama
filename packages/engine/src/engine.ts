@@ -1,17 +1,26 @@
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import {
+  attemptOf,
   beat,
+  changedSince,
+  checkOf,
+  closeLostChecks,
   createAppPrompt,
+  currentPrompt,
   type Db,
   dataVersion,
+  Effort,
   enableProject,
   exportHistory,
   findProject,
   finishPrompt,
+  fixMessage,
   getPrompt,
+  hasChanges,
   imagesOf,
   importHistory,
+  lastChange,
   listPrompts,
   openProjectDb,
   type PromptStatus,
@@ -21,9 +30,12 @@ import {
   readGraph,
   readImage,
   recentEngines,
+  recordAttempt,
+  recordCheck,
   recordCutOffTools,
   recordUsed,
   setPromptStatus,
+  setupsOf,
   stopBeating,
   toSummary,
   touchedSince,
@@ -50,6 +62,7 @@ import {
 } from "@trama/core/protocol";
 import { z } from "zod";
 import { type ClaudeOptions, ClaudeRun, type ClaudeTurn, checkClaude } from "./claude.ts";
+import { type CommandResult, CommandRun } from "./command.ts";
 import { listFiles, readText, searchFiles } from "./files.ts";
 import { installedPlugin } from "./installed.ts";
 import { listModels } from "./models.ts";
@@ -64,6 +77,8 @@ const PLATFORMS: Partial<Record<NodeJS.Platform, ProjectView["platform"]>> = {
 };
 
 type Turn = Omit<ClaudeTurn, "prompt" | "images" | "runId"> & { promptId: string };
+/** What the user wrote in the app. It is only in memory: nothing in the project may set it. */
+type Checks = { command: string; limit: number; attempts: number };
 type Handlers = {
   [O in Op]: (request: Extract<Request, { op: O }>) => ResponseData<O> | Promise<ResponseData<O>>;
 };
@@ -84,6 +99,11 @@ export class Engine {
   readonly #statuses = new Map<string, PromptStatus>();
   #db: Db | null = null;
   #active: { promptId: string; run: ClaudeRun; closed: Promise<void> } | null = null;
+  #checks: Checks | null = null;
+  #checking: { promptId: string; run: CommandRun; closed: Promise<void> } | null = null;
+  /** The last prompt of a terminal that was not checked yet, and the last change when it ended. */
+  #unchecked: { promptId: string; change: number } | null = null;
+  readonly #openedAt = Date.now();
   #timers: NodeJS.Timeout[] = [];
   #dataVersion = 0;
   #touched = 0;
@@ -132,6 +152,8 @@ export class Engine {
     for (const { promptId } of this.#queue.splice(0)) this.#dismiss(promptId);
     this.#active?.run.cancel();
     await this.#active?.closed;
+    this.#checking?.run.stop();
+    await this.#checking?.closed;
     for (const timer of this.#timers) clearInterval(timer);
     if (this.#db) {
       stopBeating(this.#db, process.pid);
@@ -208,10 +230,35 @@ export class Engine {
     },
     "undo.preview": ({ changeIds }) => planUndo(this.#database, this.#options.root, changeIds),
     "undo.apply": ({ changeIds }) => {
+      const checked = this.#checking && getPrompt(this.#database, this.#checking.promptId);
+      if (checked) {
+        throw new RuleError(
+          `The checks of P${checked.number} are running on these files. Stop them, or undo after they end.`,
+        );
+      }
       undoChanges(this.#database, this.#options.root, changeIds);
       return {};
     },
     "usage.total": ({ since }) => usageSince(this.#database, since),
+    "checks.set": ({ command, limit, attempts }) => {
+      this.#checks = command.trim() ? { command: command.trim(), limit, attempts } : null;
+      return {};
+    },
+    "checks.run": ({ promptId }) => {
+      const prompt = getPrompt(this.#database, promptId);
+      if (!prompt || prompt.finished_at === null || prompt.imported) {
+        throw new RuleError("Only a prompt that ended on this computer can be checked.");
+      }
+      if (!this.#checks) throw new RuleError("Write the command that checks this project first.");
+      if (this.#checking) throw new RuleError("The checks are already running.");
+      if (this.#active) throw new RuleError("Claude is working. Run the checks after it ends.");
+      this.#check(promptId, { byItself: false });
+      return {};
+    },
+    "checks.stop": () => {
+      this.#checking?.run.stop();
+      return {};
+    },
     "models.list": async () => ({ models: await listModels(this.#options) }),
     "plugin.installed": async () => ({ version: await installedPlugin(this.#options) }),
     "files.search": ({ query }) => ({ files: searchFiles(this.#options.root, query) }),
@@ -261,6 +308,7 @@ export class Engine {
       if (prompt.status === "queued") recordUsed(db, prompt.id, null);
       finishPrompt(db, prompt.id, { kind: "interrupted" });
     }
+    closeLostChecks(db);
     const { prompts, touched } = touchedSince(db, 0);
     for (const { id, status } of prompts) this.#statuses.set(id, status);
     this.#touched = touched;
@@ -293,7 +341,14 @@ export class Engine {
   }
 
   #startNext(): void {
-    if (this.#active || this.#closing) return;
+    // Another prompt would change the files under the checks.
+    if (this.#active || this.#checking || this.#closing) return;
+    const unchecked = this.#unchecked;
+    this.#unchecked = null;
+    if (unchecked && this.#checks) {
+      this.#check(unchecked.promptId, { byItself: true, since: unchecked.change });
+      return;
+    }
     const turn = this.#queue.shift();
     if (!turn) return;
     const { promptId } = turn;
@@ -329,10 +384,91 @@ export class Engine {
         this.#guarded(() => recordCutOffTools(this.#database, { root, sessionId: turn.sessionId }));
         this.#guarded(() => finishPrompt(this.#database, promptId, outcome));
         this.#active = null;
+        this.#guarded(() => {
+          if (this.#shouldCheck(promptId)) this.#check(promptId, { byItself: true });
+        });
         this.#guarded(() => this.#startNext());
         this.#publish();
       });
     this.#active = { promptId, run, closed };
+  }
+
+  /** Whether it changed files and ended well. Anything else is not finished work. */
+  #shouldCheck(promptId: string): boolean {
+    if (!this.#checks || this.#closing) return false;
+    const db = this.#database;
+    return getPrompt(db, promptId)?.status === "done" && hasChanges(db, promptId);
+  }
+
+  /** Runs the command of the user on the files as they are. Until it ends, no prompt starts. */
+  #check(promptId: string, how: { byItself: boolean; since?: number }): void {
+    if (!this.#checks) return;
+    const { command, limit } = this.#checks;
+    const since = how.since ?? lastChange(this.#database);
+    const run = new CommandRun(command, { cwd: this.#options.root, limitMs: limit });
+    const started = { command, startedAt: Date.now(), endedAt: null, filesChanged: false };
+    const closed = run.finished
+      .catch(
+        (error: unknown): CommandResult => ({
+          status: "failed",
+          exitCode: null,
+          output: errorMessage(error),
+          isCut: false,
+        }),
+      )
+      .then((result) => {
+        this.#guarded(() => {
+          const filesChanged = changedSince(this.#database, since);
+          const ended = { ...started, ...result, endedAt: Date.now(), filesChanged };
+          recordCheck(this.#database, promptId, ended);
+        });
+        this.#checking = null;
+        if (how.byItself) this.#guarded(() => this.#sendFailure(promptId));
+        this.#guarded(() => this.#startNext());
+        this.#publish();
+      });
+    this.#checking = { promptId, run, closed };
+    this.#guarded(() =>
+      recordCheck(this.#database, promptId, {
+        ...started,
+        status: "running",
+        exitCode: null,
+        output: "",
+        isCut: false,
+      }),
+    );
+  }
+
+  /**
+   * Sends what failed to Claude, when the user turned that on. It is only a message: the plan of the
+   * fix waits for the user, as any other. The attempts count from the last prompt that they wrote.
+   */
+  #sendFailure(promptId: string): void {
+    const db = this.#database;
+    const prompt = getPrompt(db, promptId);
+    const checked = checkOf(db, promptId);
+    const attempt = (attemptOf(db, promptId) ?? 0) + 1;
+    if (this.#closing || !prompt || attempt > (this.#checks?.attempts ?? 0)) return;
+    // The conversation of a terminal may still be open there.
+    if (prompt.source !== "app" || currentPrompt(db, prompt.session_id)?.id !== promptId) return;
+    // With other work in between, nobody knows what made them fail.
+    if (checked?.status !== "failed" || checked.filesChanged || this.#queue.length > 0) return;
+    const { root } = this.#options;
+    const { chosen } = setupsOf(db, promptId);
+    const { model, auto } = chosen ?? { model: null, auto: false };
+    const effort = Effort.nullable()
+      .catch(null)
+      .parse(chosen?.effort ?? null);
+    const sessionId = prompt.session_id;
+    const id = createAppPrompt(
+      db,
+      sessionId,
+      fixMessage(checked),
+      { model, effort, auto },
+      { root, images: [] },
+    );
+    recordAttempt(db, id, attempt);
+    this.#queue.push({ promptId: id, sessionId, resume: true, model, effort });
   }
 
   /** Ends a prompt that Claude did not start. */
@@ -370,14 +506,24 @@ export class Engine {
       if (!this.#db) return;
       const { prompts, touched } = touchedSince(this.#db, this.#touched);
       this.#touched = touched;
-      for (const { id: promptId, status } of prompts) {
+      let hasEnded = false;
+      for (const { id: promptId, status, source, finished_at } of prompts) {
         if (this.#statuses.get(promptId) !== status) {
+          // The engine follows the ones of the app itself. Old ones may be new to it.
+          const endedNow = source === "terminal" && (finished_at ?? 0) >= this.#openedAt;
+          if (endedNow && this.#shouldCheck(promptId)) {
+            this.#unchecked = { promptId, change: lastChange(this.#db) };
+            hasEnded = true;
+          }
           this.#statuses.set(promptId, status);
           this.#send(Event, { event: "run.state", promptId, status });
         }
         this.#send(Event, { event: "graph.changed", promptId });
       }
       if (prompts.length > 0) exportHistory(this.#db, this.#options.root);
+      if (!hasEnded) return;
+      this.#startNext();
+      this.#publish();
     });
   }
 
