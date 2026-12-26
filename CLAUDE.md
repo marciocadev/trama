@@ -17,9 +17,10 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - `scripts/prepare-sidecar.mjs`: downloads the Node that the app ships, `trama-node`.
 - `scripts/licenses.ts`: collects the licenses of what is shipped, and stops when a library has none.
 - `scripts/check-package.mjs`: unpacks the installer of this system and runs what is inside.
+- `scripts/check-window.ts`: builds the app and uses it in its real window, with the fake Claude. `webdriver.ts` is its driver.
 - `scripts/update-manifest.ts`: checks the signatures of a release and writes its `latest.json`.
 - `scripts/check-update.ts`: lets an old app update itself to the packages just built.
-- `.github/workflows`: `ci.yml` checks the three systems. `release.yml` publishes the installers of a `v*` tag.
+- `.github/workflows`: `ci.yml` checks the three systems, and the real window on Windows and Linux. `release.yml` publishes the installers of a `v*` tag.
 - `apps/desktop`: the window. `src` is React, `src-tauri` is Rust.
   - `src/app/controller.ts` has every action of the user; components call it and follow its store.
   - `src/app/shortcuts.ts` has every shortcut. The page listens to that list, and the menus and the dialog show it.
@@ -43,6 +44,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
 - `pnpm bump <version>`: the same version in every manifest. Then commit and tag it.
 - `pnpm --filter desktop dev`: the page in a browser, with demonstration data.
 - `pnpm --filter desktop tauri dev`: the real app. `tauri build` makes the installers of this system.
+- `pnpm window [--times <number>] [--no-build]`: a whole prompt in the real window, on Windows or Linux, with data of its own. Linux needs `webkit2gtk-driver`, and `xvfb-run -a pnpm window` hides the window.
 - `pnpm simulate [plan] [partial] [notes] [question] [usage] [effort] [image] [auto] [always] [guard] [allow] [deny] [failing] [cancel]`: real integration. Spends the user's Claude usage.
 - `claude plugin validate --strict ./plugin` and `claude plugin validate --strict .`
 

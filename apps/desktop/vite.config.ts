@@ -11,5 +11,7 @@ export default defineConfig({
     // The content security policy has no `data:`, so fonts must stay in files.
     assetsInlineLimit: 0,
     target: ["chrome111", "safari16.4"],
+    // Otherwise a module that two chunks share may run before the first import of the page.
+    rolldownOptions: { output: { strictExecutionOrder: true } },
   },
 });

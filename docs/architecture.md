@@ -266,6 +266,22 @@ A tag `v*` starts `release.yml`: the whole CI, the installers of each system, an
 - **macOS builds have an ad-hoc signature**, because an app from the internet without any signature counts as damaged on Apple Silicon. The hardened runtime is off: Tauri turns it on for every program in the app, and Node cannot run its compiled code under it without extra entitlements. Only notarization needs it.
 - **macOS 13.5 is the oldest version**, because of Node 24.
 
+## The test of the window
+
+`pnpm window` (`scripts/check-window.ts`) builds the app and uses it in WebView2 or WebKitGTK: it opens a project, sends a prompt, approves the plan, waits for the steps, reads a file with its marks, undoes a step and closes the project. The CI does it for each pull request, on Windows and Ubuntu. Claude is `fake-claude.ts`, and the rest is real.
+
+- **It fails with any error of the page**, also when everything seems to work: an error in the console, a file that does not load, or something that the content policy refuses.
+- **Nothing for tests is in the program that is shipped.** The one that is tested has the same code and policy, and a configuration that adds two files. `apps/desktop/test/window/watch.js` is the first script of the page, and keeps its errors. An `engine.mjs` starts the real one with `--claude`, so it never finds the Claude Code of the user.
+- **It has its own data.** The identifier of the app is another one, so the projects and settings of an installed Trama stay as they are.
+- **The driver is the one of each system**, `WebKitWebDriver` or Microsoft Edge WebDriver, and `scripts/webdriver.ts` speaks to it. `tauri-driver` would only pass the same requests on, and has to be compiled. The usual way of `@wdio/tauri-service` needs a server inside the app.
+- **On Windows the driver has to have the version of WebView2**, which updates itself, so the script downloads the right one from Microsoft.
+- **It never waits for a number of seconds**, only for what appears, with a limit of 30 seconds.
+- **A failure leaves** the picture of the window, its page, its errors and the log in `src-tauri/target/window-check/failure`. In the CI they are the artifact `window-<system>`.
+
+Not covered: the dialog that asks for a folder, which no driver can click, so the project comes from the settings. Also macOS, where a driver needs a server inside the app, and WSL.
+
+On its first run it found that Zod tries `new Function` when the page makes a schema, which the policy refused each time. `src/lib/no-eval.ts` turns that off. It has to run before any schema, and `strictExecutionOrder` in `vite.config.ts` keeps it first: without it, a chunk that the entry shares with another one runs earlier.
+
 ## Phase 0 results
 
 Measured on 2026-12-22 with Claude Code 2.1.356 on WSL2 (Ubuntu), Node 26.13.0, model `haiku`. The unit tests also pass on Node 22.13.0. Repeat with `pnpm simulate`.
