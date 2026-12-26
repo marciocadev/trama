@@ -75,9 +75,8 @@ function build(): void {
   if (watched === html) throw new Error("The page has no <head>.");
   writeFileSync(index, watched);
 
-  const engine = join(work, "engine.mjs");
   writeFileSync(
-    engine,
+    join(work, "engine.mjs"),
     `process.argv.push("--claude", ${JSON.stringify(FAKE)});\n` +
       `await import(${JSON.stringify(pathToFileURL(ENGINE).href)});\n`,
   );
@@ -90,14 +89,18 @@ function build(): void {
     readFileSync(join(desktop, "src-tauri/tauri.conf.json"), "utf8"),
   ).app;
   const config = join(work, "config.json");
+  // Paths from `src-tauri`: the page may also be an address, and Tauri takes `D:\\` for one.
   writeFileSync(
     config,
     JSON.stringify({
       identifier: IDENTIFIER,
-      build: { beforeBuildCommand: "", frontendDist: page },
+      build: { beforeBuildCommand: "", frontendDist: "target/window-check/page" },
       ...(isWindows ? { app: { windows: [{ ...windows[0], additionalBrowserArgs }] } } : {}),
       bundle: {
-        resources: { "../../../packages/engine/dist/engine.mjs": null, [engine]: "engine.mjs" },
+        resources: {
+          "../../../packages/engine/dist/engine.mjs": null,
+          "target/window-check/engine.mjs": "engine.mjs",
+        },
       },
     }),
   );

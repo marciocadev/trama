@@ -68,21 +68,6 @@ jobs:
       - name: Use the app in its window
         shell: bash
         run: ${{ runner.os == 'Linux' && 'xvfb-run --auto-servernum' || '' }} pnpm window --times 20
-      # Temporary, to find out why WebView2 does not listen.
-      - name: Look at WebView2
-        if: failure() && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $app = "apps/desktop/src-tauri/target/debug/trama-desktop.exe"
-          Get-Content apps/desktop/src-tauri/target/window-check/config.json
-          $p = Start-Process $app -PassThru -RedirectStandardError err.txt -RedirectStandardOutput out.txt
-          Start-Sleep 15
-          "exited: $($p.HasExited) $($p.ExitCode)"
-          Get-Content err.txt, out.txt
-          Get-CimInstance Win32_Process | Where-Object Name -match 'webview2|trama' | Select-Object -ExpandProperty CommandLine
-          netstat -ano | Select-String 14321
-          curl.exe -s -m 5 http://127.0.0.1:14321/json/list
-          Get-ChildItem "$env:LOCALAPPDATA/io.github.marciocadev.trama-desktop.window-check" -Recurse -Depth 1 | Select-Object -ExpandProperty FullName
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
