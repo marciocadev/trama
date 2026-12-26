@@ -19,7 +19,8 @@
     "lint": "biome check --error-on-warnings .",
     "simulate": "node scripts/simulate-app.ts",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json && tsc -p apps/desktop/tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p apps/desktop/tsconfig.json",
+    "window": "node scripts/check-window.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
