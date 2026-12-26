@@ -553,6 +553,11 @@ function checkProposal(proposal: PlanProposal): void {
         `Step "${step.ref}" is "inferred" but has no reason. Say why it is needed.`,
       );
     }
+    if (!step.criteria?.some((text) => text.trim())) {
+      throw new RuleError(
+        `Step "${step.ref}" has no criteria. Add at least one outcome that you can verify when the step ends, and call plan_propose again.`,
+      );
+    }
     checkScope(step.ref, step.scope ?? []);
   }
   if (proposal.steps.every((step) => step.kind === "constraint")) {
