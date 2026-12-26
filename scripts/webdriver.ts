@@ -63,7 +63,10 @@ export class AppWindow {
     const start = (program: string, args: string[]) => {
       const child = spawn(program, args, { env, stdio: ["ignore", output, output] });
       this.#programs.push(child);
-      return new Promise<never>((_, reject) => child.once("error", reject));
+      return new Promise<never>((_, reject) => {
+        child.once("error", reject);
+        child.once("exit", (code) => reject(new Error(`${program} ended with ${code}.`)));
+      });
     };
     this.#address = `http://127.0.0.1:${port}`;
     const isReady = () =>
