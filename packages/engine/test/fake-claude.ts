@@ -457,7 +457,8 @@ const SCENARIOS: Record<string, (prompt: string) => Promise<string>> = {
       await trama("step_start", { step_id }),
       await bash("touch late.txt"),
     ];
-    writeFileSync(join(cwd, ".git/orphan.json"), JSON.stringify(attempts));
+    const report = { pid: process.pid, attempts };
+    writeFileSync(join(cwd, ".git/orphan.json"), JSON.stringify(report));
     return "";
   },
 
