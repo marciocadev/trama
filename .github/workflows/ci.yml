@@ -39,6 +39,41 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
 
+  # A whole prompt in the real window, with a fake Claude. macOS has no driver for it.
+  window:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install what Tauri and the test need
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install --yes webkitgtk-webdriver xvfb
+      - run: pnpm install --frozen-lockfile
+      - name: Use the app in its window
+        shell: bash
+        run: ${{ runner.os == 'Linux' && 'xvfb-run --auto-servernum' || '' }} pnpm window --times 20
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: window-${{ matrix.os }}
+          path: apps/desktop/src-tauri/target/window-check/failure
+
   plugin:
     runs-on: ubuntu-latest
     timeout-minutes: 10
