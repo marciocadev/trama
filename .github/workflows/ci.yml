@@ -63,7 +63,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-          sudo apt-get install --yes webkit2gtk-driver xvfb
+          sudo apt-get install --yes webkitgtk-webdriver xvfb
       - run: pnpm install --frozen-lockfile
       - name: Use the app in its window
         shell: bash
