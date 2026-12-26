@@ -1,5 +1,6 @@
 import {
   activeStep,
+  addReadOnlyTool,
   canStartStep,
   closeSession,
   currentPrompt,
@@ -10,6 +11,7 @@ import {
   interruptUnfinished,
   isEngineAlive,
   isInScope,
+  isReadOnlyTool,
   isRunClosed,
   isTramaPath,
   markDelivered,
@@ -18,6 +20,7 @@ import {
   readPermission,
   recordAuto,
   recordCutOffTools,
+  recordHookFailure,
   recordPendingTools,
   recordPrompt,
   recordRan,
@@ -30,6 +33,7 @@ import {
   snapshotFile,
   snapshotGit,
   snapshotPrompt,
+  transaction,
   type UndoReport,
   undeliveredPlans,
   undeliveredUndos,
@@ -41,6 +45,8 @@ import { RULES } from "./rules.ts";
 import { pollUntil } from "./wait.ts";
 
 export const TRAMA_TOOL = "mcp__plugin_trama_trama__";
+/** A tool of any MCP server. The ones of Trama are looked for first. */
+const MCP_TOOL = "mcp__";
 /** On Windows, Claude Code also has PowerShell, or only PowerShell. */
 export const isShell = (toolName: string) => ["Bash", "PowerShell"].includes(toolName);
 export const ENABLE_COMMAND = /^\/trama:on(?:\s+|$)/;
@@ -48,7 +54,10 @@ export const ENABLE_COMMAND = /^\/trama:on(?:\s+|$)/;
 const BACKGROUND_RESULT = "<task-notification>";
 /** Below the 1800 s of hooks.json, so the request is marked as expired before the hook is killed. */
 const PERMISSION_LIMIT_MS = 1_790_000;
+/** No system opens a longer path, and looking one up takes a call for each folder in it. */
+const MAX_PATH_LENGTH = 4_096;
 const CLOSED = "This prompt was closed in Trama.";
+const TRAMA_FOLDER = "The .trama folder belongs to Trama. Use the Trama tools instead.";
 /** How Claude Code saves a rule in `.claude/settings.local.json`. */
 const SAVED = { type: "addRules", behavior: "allow", destination: "localSettings" } as const;
 
@@ -192,18 +201,16 @@ async function preToolUse(context: Context): Promise<Output> {
 
   if (isShell(input.tool_name)) {
     if (/\.trama\b/i.test(String(input.tool_input.command ?? ""))) {
-      return decide("deny", "The .trama folder belongs to Trama. Use the Trama tools instead.");
+      return decide("deny", TRAMA_FOLDER);
     }
-    recordPendingTools(db, { root, sessionId });
-    snapshotGit(db, { root, sessionId, toolUseId: input.tool_use_id });
+    snapshotProject(context);
     return null;
   }
+  if (input.tool_name.startsWith(MCP_TOOL)) return beforeMcpTool(context);
 
   const file = editedFile(input);
   const path = projectPath(root, file);
-  if (path !== null && isTramaPath(path)) {
-    return decide("deny", "The .trama folder belongs to Trama. Use the Trama tools instead.");
-  }
+  if (path !== null && isTramaPath(path)) return decide("deny", TRAMA_FOLDER);
   const step = activeStep(db, sessionId);
   if (!step) {
     return decide(
@@ -225,6 +232,69 @@ async function preToolUse(context: Context): Promise<Output> {
   return answer.allowed
     ? decide("allow", "The user allowed this in Trama.")
     : decide("deny", answer.message);
+}
+
+/** What the tool changes in the project belongs to the step that is active now. */
+function snapshotProject({ db, root, input }: Context): void {
+  recordPendingTools(db, { root, sessionId: input.session_id });
+  snapshotGit(db, { root, sessionId: input.session_id, toolUseId: input.tool_use_id });
+}
+
+/**
+ * A tool of another MCP server. Claude Code does not tell a hook whether it only reads, and its name
+ * proves nothing, so before a step is active the user decides, whatever rule was saved.
+ */
+async function beforeMcpTool(context: Context): Promise<Output> {
+  const { db, root, input, runId } = context;
+  const tool = input.tool_name;
+  if (namesTrama(root, input.tool_input)) return decide("deny", TRAMA_FOLDER);
+  if (isReadOnlyTool(root, tool))
+    return decide("allow", "The user said that this tool only reads.");
+  if (activeStep(db, input.session_id)) {
+    snapshotProject(context);
+    return null;
+  }
+  if (runId === null) {
+    snapshotProject(context);
+    return decide(
+      "ask",
+      `No approved step is active, and Trama cannot tell whether this tool only reads. If it changes something, it needs a plan that the user approved. If it only reads, the user can add "${tool}" to "readOnlyTools" in .trama/local/config.json, and Trama stops asking.`,
+    );
+  }
+  if (isRunClosed(db, input.session_id)) return decide("deny", CLOSED);
+  // As with an edit outside the scope: "ask" would be a denial, and silence could let it through.
+  const answer = await askInTrama(context, [tool], { beforeStep: true });
+  if (answer === null) return decide("deny", "Nobody answered in Trama, so this tool did not run.");
+  if (!answer.allowed) {
+    return decide(
+      "deny",
+      `${answer.message} No approved step is active. If this tool changes something, call plan_propose and wait for the user.`,
+    );
+  }
+  if (answer.always.includes(tool)) rememberReadOnly(context);
+  snapshotProject(context);
+  return decide("allow", "The user allowed this in Trama.");
+}
+
+/** The answer counts for this call also when it cannot be saved. */
+function rememberReadOnly({ db, root, input }: Context): void {
+  try {
+    // Two tools may be answered at the same time.
+    transaction(db, () => addReadOnlyTool(root, input.tool_name));
+  } catch (error) {
+    recordHookFailure(db, `Could not save ${input.tool_name} as read-only: ${error}`);
+  }
+}
+
+/** Whether one of the values is a path in `.trama`. A text that only mentions the folder is not. */
+function namesTrama(root: string, value: unknown): boolean {
+  if (typeof value === "string") {
+    if (value.length > MAX_PATH_LENGTH) return false;
+    const path = projectPath(root, value);
+    return path !== null && isTramaPath(path);
+  }
+  if (typeof value !== "object" || value === null) return false;
+  return Object.values(value).some((inner) => namesTrama(root, inner));
 }
 
 function postToolUse({ db, root, input }: Context): Output {
@@ -277,12 +347,14 @@ const ruleText = ({ toolName, ruleContent }: Rule): string =>
 async function askInTrama(
   { db, input }: Context,
   rules: readonly string[],
+  { beforeStep = false } = {},
 ): Promise<{ allowed: boolean; message: string; always: string[] } | null> {
   const requestId = requestPermission(db, {
     sessionId: input.session_id,
     toolName: input.tool_name,
     input: input.tool_input,
     rules,
+    beforeStep,
   });
   const answer = await pollUntil(
     () => {

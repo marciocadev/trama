@@ -443,6 +443,30 @@ describe("while Claude works", () => {
     });
   });
 
+  test("a tool of an MCP server asks before the plan, and the user may say that it only reads", async () => {
+    const { user, requests } = await open("tool");
+    await screen.findByRole("heading", { name: "Claude wants to use search_issues" });
+    const card = within(screen.getByRole("region", { name: "Permission request" }));
+    expect(card.getByText("github")).toBeTruthy();
+    expect(card.getByText(/^No approved step is active/)).toBeTruthy();
+    expect(card.getAllByRole("term").map((name) => name.textContent)).toEqual([
+      "query",
+      "labels",
+      "perPage",
+    ]);
+    // A text has no quotes around it.
+    expect(card.getAllByRole("definition")[0]?.textContent).toBe("repo:ana/my-api is:open login");
+    expect(card.queryByRole("button", { name: /Always/ })).toBeNull();
+    await user.click(card.getByRole("button", { name: "It only reads…" }));
+    const choice = within(screen.getByRole("region", { name: "This tool only reads" }));
+    expect(choice.getByText(".trama/local/config.json")).toBeTruthy();
+    expect(choice.getByRole("listitem").textContent).toBe("mcp__github__search_issues");
+    await user.click(choice.getByRole("button", { name: "Always allow" }));
+    expect(requests("permission.decide")).toMatchObject([
+      { allow: true, always: ["mcp__github__search_issues"] },
+    ]);
+  });
+
   test("in auto mode only the edit outside the scope asks, and the prompt says it later", async () => {
     const { user, controller } = await open();
     act(() => controller.setAuto(true));

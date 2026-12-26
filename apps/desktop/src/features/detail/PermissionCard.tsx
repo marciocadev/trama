@@ -1,4 +1,4 @@
-import type { PermissionView, PromptGraph } from "@trama/core/protocol";
+import { mcpTool, type PermissionView, type PromptGraph } from "@trama/core/protocol";
 import { ArrowDown, ShieldQuestionMark, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useController } from "../../app/controller.ts";
@@ -50,7 +50,8 @@ function Request({
   const [answered, setAnswered] = useState(false);
   const [isSaving, setSaving] = useState(false);
   const saveButton = useRef<HTMLButtonElement>(null);
-  const { toolName, input, edit, rules } = request;
+  const { toolName, input, edit, rules, beforeStep } = request;
+  const mcp = mcpTool(toolName);
   const answer = async (allow: boolean, always?: string[]) => {
     setAnswered(true);
     await controller.answerPermission(request.id, allow, always);
@@ -67,7 +68,7 @@ function Request({
       {SKIPPED[edit.skippedReason]} The change cannot be shown here.
     </p>
   ) : (
-    <Text>{JSON.stringify(input, null, 2)}</Text>
+    <Fields input={input} />
   );
   return (
     <section
@@ -86,14 +87,26 @@ function Request({
               ? "Claude wants to run a command"
               : edit
                 ? "Claude wants to change a file"
-                : `Claude wants to use ${toolName}`}
+                : `Claude wants to use ${revealHidden(mcp?.tool ?? toolName)}`}
           </h2>
           {isCommand && typeof input.description === "string" && (
             <p className="mt-0.5 text-small break-words text-ink-3">
               Claude says: {revealHidden(input.description)}
             </p>
           )}
-          {!edit && note && <p className="mt-0.5 text-small text-ink-3">{note}</p>}
+          {mcp && (
+            <p className="mt-0.5 text-small break-words text-ink-2">
+              From the MCP server{" "}
+              <span className="font-mono select-text">{revealHidden(mcp.server)}</span>. Trama
+              cannot undo what it does outside the project.
+            </p>
+          )}
+          {beforeStep && (
+            <p className="mt-0.5 text-small text-ink-3">
+              No approved step is active, and Trama cannot tell whether this tool only reads.
+            </p>
+          )}
+          {!edit && !beforeStep && note && <p className="mt-0.5 text-small text-ink-3">{note}</p>}
           {edit && (
             <p className="mt-0.5 font-mono text-small break-all text-ink-2 select-text">
               {revealHidden(edit.file)}
@@ -111,6 +124,7 @@ function Request({
       {isSaving ? (
         <Always
           rules={rules}
+          onlyReads={beforeStep}
           disabled={answered}
           onSave={(chosen) => void answer(true, chosen)}
           onBack={() => {
@@ -130,7 +144,7 @@ function Request({
             </Pill>
             {rules.length > 0 && (
               <Pill ref={saveButton} disabled={answered} onClick={() => setSaving(true)}>
-                Always allow…
+                {beforeStep ? "It only reads…" : "Always allow…"}
               </Pill>
             )}
             <Pill disabled={answered} onClick={() => void answer(true)}>
@@ -150,12 +164,15 @@ function Request({
 function Always({
   children,
   rules,
+  onlyReads,
   disabled,
   onSave,
   onBack,
 }: {
   children: ReactNode;
   rules: readonly string[];
+  /** Whether what is saved is that the tool changes nothing, so that it needs no step. */
+  onlyReads: boolean;
   disabled: boolean;
   onSave: (rules: string[]) => void;
   onBack: () => void;
@@ -179,10 +196,12 @@ function Always({
     >
       <div className="px-4 pb-2.5">
         <h3 id={titleId} className="font-semibold">
-          Always allow in this project
+          {onlyReads ? "This tool only reads" : "Always allow in this project"}
         </h3>
         <p className="mt-0.5 text-small text-ink-3">
-          Claude Code stops asking for what matches, here and in a terminal.
+          {onlyReads
+            ? "Trama lets it run without an approved step, here and in a terminal. Choose this only if it changes nothing."
+            : "Claude Code stops asking for what matches, here and in a terminal."}
           {rules.some((rule) => rule.includes("*")) && (
             <>
               {" "}
@@ -223,8 +242,11 @@ function Always({
       </Whole>
       <footer className="flex flex-wrap items-center justify-end gap-2 px-4 py-3">
         <p className="min-w-[180px] flex-1 text-small text-ink-3">
-          Saved in <code className="font-mono">.claude/settings.local.json</code>. Take it out there
-          to be asked again.
+          Saved in{" "}
+          <code className="font-mono">
+            {onlyReads ? ".trama/local/config.json" : ".claude/settings.local.json"}
+          </code>
+          . Take it out there to be asked again.
         </p>
         <Pill disabled={disabled} onClick={onBack} className="shrink-0">
           Back
@@ -239,6 +261,24 @@ function Always({
         </Pill>
       </footer>
     </section>
+  );
+}
+
+/** What a tool gets, one field after the other. A text keeps its lines, and the rest is JSON. */
+function Fields({ input }: { input: PermissionView["input"] }) {
+  const fields = Object.entries(input);
+  if (fields.length === 0) return <p className="px-4 py-3 text-ink-2">It takes no input.</p>;
+  return (
+    <dl className="py-1.5">
+      {fields.map(([name, value]) => (
+        <div key={name} className="px-4 py-1.5">
+          <dt className="text-small text-ink-3 [overflow-wrap:anywhere]">{revealHidden(name)}</dt>
+          <dd className="font-mono text-small whitespace-pre-wrap [overflow-wrap:anywhere] select-text">
+            {revealHidden(typeof value === "string" ? value : JSON.stringify(value, null, 2))}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

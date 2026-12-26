@@ -37,10 +37,10 @@ async function main(): Promise<void> {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (event === "pre-tool-use" && !isShell(toolName) && !toolName.startsWith(TRAMA_TOOL)) {
-      // An edit that Trama cannot check must not go through.
+      // What Trama cannot check must not go through.
       const denial = decide(
         "deny",
-        `Trama could not check this edit, so it was blocked: ${message}`,
+        `Trama could not check this call, so it was blocked: ${message}`,
       );
       process.stdout.write(JSON.stringify(denial));
     }

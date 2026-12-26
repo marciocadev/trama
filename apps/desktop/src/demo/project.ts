@@ -102,7 +102,7 @@ function usageOf({ number, ran }: Pick<PromptGraph, "number" | "ran">, seconds: 
 }
 
 /** What the last prompt of the project shows. */
-export type Scene = "plan" | "running" | "permission" | "done" | "large";
+export type Scene = "plan" | "running" | "permission" | "tool" | "done" | "large";
 type Options = {
   emit: (event: Event) => void;
   empty: boolean;
@@ -514,6 +514,10 @@ export class DemoProject {
         ran: [setupOf({ model: null, effort: "high" })],
       },
     );
+    if (scene === "tool") {
+      void this.#askForTool(prompt.id);
+      return;
+    }
     this.#propose(prompt.id, isLarge ? largePlan(60) : LOGIN_PLAN, "pending");
     void this.#afterPlan(prompt.id, scene === "permission");
     if (scene === "plan") return;
@@ -555,6 +559,31 @@ export class DemoProject {
     this.#propose(id, LOGIN_PLAN, "pending");
     this.#change(id, { status: "awaiting_approval" });
     await this.#afterPlan(id, true);
+  }
+
+  /** Claude looks something up before it proposes the plan. */
+  async #askForTool(promptId: string): Promise<void> {
+    this.#runs.set(promptId, new Set());
+    const toolName = "mcp__github__search_issues";
+    const request: PermissionView = {
+      id: `${promptId}-permission-0`,
+      createdAt: Date.now(),
+      toolName,
+      input: {
+        query: "repo:ana/my-api is:open login",
+        labels: ["auth", "api"],
+        perPage: 10,
+      },
+      edit: null,
+      rules: [toolName],
+      beforeStep: true,
+    };
+    this.#change(promptId, { status: "reading", permissions: [request] });
+    await this.#ask(request.id);
+    await this.#wait(promptId, 600);
+    this.#propose(promptId, LOGIN_PLAN, "pending");
+    this.#change(promptId, { status: "awaiting_approval" });
+    await this.#afterPlan(promptId, false);
   }
 
   /** Waits for the user, and does the steps that were approved. */
@@ -631,6 +660,7 @@ export class DemoProject {
           "Bash(docker compose *)",
           "Bash(node --test --test-reporter=spec 'test/**/*.test.ts')",
         ],
+        beforeStep: false,
       },
       {
         ...base,
@@ -651,6 +681,7 @@ export class DemoProject {
           outOfScope: true,
         },
         rules: [],
+        beforeStep: false,
       },
     ];
     // In auto mode only the edit outside the scope of the step asks.

@@ -27,13 +27,19 @@ export function requestPermission(
     input: Record<string, unknown>;
     /** What Claude Code offers to save. */
     rules?: readonly string[];
+    /** Whether it asks because no step is active. Then the rule is the tool, as one that only reads. */
+    beforeStep?: boolean;
   },
 ): string {
   const id = ulid();
   const promptId = currentPrompt(db, request.sessionId)?.id ?? null;
   transaction(db, () => {
     if (request.rules?.length) {
-      const detail = JSON.stringify({ requestId: id, rules: request.rules });
+      const detail = JSON.stringify({
+        requestId: id,
+        rules: request.rules,
+        beforeStep: request.beforeStep ?? false,
+      });
       recordEvent(db, { kind: OFFERED, detail });
     }
     db.prepare(
@@ -51,18 +57,21 @@ export function requestPermission(
   return id;
 }
 
-export const offeredRules = (db: Db, requestId: string): string[] =>
+/** Version 0.7.0 and earlier did not write `beforeStep`. */
+const Rules = z.object({ rules: z.array(z.string()), beforeStep: z.boolean().default(false) });
+
+/** What the user may save with the answer. */
+export const offerOf = (db: Db, requestId: string): z.infer<typeof Rules> =>
   rulesOf(db, OFFERED, requestId);
 
-function rulesOf(db: Db, kind: string, requestId: string): string[] {
+function rulesOf(db: Db, kind: string, requestId: string): z.infer<typeof Rules> {
   const row = db
     .prepare(
       `SELECT detail FROM events
        WHERE prompt_id IS NULL AND kind = ? AND json_extract(detail, '$.requestId') = ?`,
     )
     .get(kind, requestId);
-  if (!row) return [];
-  return z.object({ rules: z.array(z.string()) }).parse(JSON.parse(String(row.detail))).rules;
+  return Rules.parse(row ? JSON.parse(String(row.detail)) : { rules: [] });
 }
 
 /** An edit to a sensitive file carries its text. The request keeps only which file it is. */
@@ -76,7 +85,7 @@ export function readPermission(db: Db, requestId: string): PermissionAnswer {
   const row = PermissionRow.parse(
     db.prepare("SELECT status, message FROM permission_requests WHERE id = ?").get(requestId),
   );
-  return { ...row, always: row.status === "allowed" ? rulesOf(db, ALWAYS, requestId) : [] };
+  return { ...row, always: row.status === "allowed" ? rulesOf(db, ALWAYS, requestId).rules : [] };
 }
 
 /** Nobody answered. The user's decision, if it arrived meanwhile, is kept. */

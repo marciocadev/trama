@@ -12,6 +12,7 @@
  *   no_node       a project in WSL, which has no Node to run the engine
  *   running       the plan is approved, and the steps go one after the other
  *   permission    the same, and Claude asks for permission
+ *   tool          a tool of an MCP server asks before there is a plan
  *   done          finished, with changes to review and some outside the plan
  *   large         a plan of 60 steps, approved
  *   update        there is a newer version of the app
@@ -25,7 +26,13 @@ import { DEMO_MODELS, DemoProject, type Scene } from "./project.ts";
 const PROJECTS = ["/home/ana/code/my-api", "/home/ana/code/storefront", "/home/ana/code/tools"];
 const WSL_PROJECT = String.raw`\\wsl.localhost\Ubuntu\home\ana\code\my-api`;
 
-const SCENES: readonly string[] = ["running", "permission", "done", "large"] satisfies Scene[];
+const SCENES: readonly string[] = [
+  "running",
+  "permission",
+  "tool",
+  "done",
+  "large",
+] satisfies Scene[];
 const isScene = (situation: string | null): situation is Scene => SCENES.includes(situation ?? "");
 
 /** `pace` 1 plays the runs at the speed of a person who watches, and 0.1 ten times faster. */

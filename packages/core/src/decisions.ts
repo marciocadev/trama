@@ -4,7 +4,7 @@
  */
 import { type Db, transaction } from "./db.ts";
 import { type Decision, RuleError } from "./model.ts";
-import { ALWAYS, offeredRules } from "./permissions.ts";
+import { ALWAYS, offerOf } from "./permissions.ts";
 import {
   criteriaOf,
   dependenciesOf,
@@ -120,7 +120,7 @@ export function decidePermission(
   answer: {
     allow: boolean;
     message?: string | undefined;
-    /** The rules to save. Only the ones that Claude Code offered with the request. */
+    /** The rules to save. Only the ones that were offered with the request. */
     always?: readonly string[] | undefined;
   },
 ): void {
@@ -135,10 +135,10 @@ export function decidePermission(
       throw new RuleError("This request is no longer waiting for an answer.");
     if (!answer.always) return;
     if (!answer.allow) throw new RuleError("A request that is denied saves no rule.");
-    const offered = offeredRules(db, requestId);
+    const offered = offerOf(db, requestId).rules;
     const unknown = answer.always.find((rule) => !offered.includes(rule));
     if (unknown !== undefined) {
-      throw new RuleError(`Claude Code did not offer the rule "${unknown}" for this request.`);
+      throw new RuleError(`Trama did not offer the rule "${unknown}" for this request.`);
     }
     const detail = JSON.stringify({ requestId, rules: answer.always });
     recordEvent(db, { kind: ALWAYS, detail });
