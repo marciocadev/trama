@@ -3,7 +3,7 @@
  * Microsoft Edge WebDriver on Windows. It has only what `check-window.ts` uses.
  */
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -34,8 +34,8 @@ export type Start = {
   env: NodeJS.ProcessEnv;
   /** Gets what the driver and the app print. */
   log: string;
-  /** Where the WebView2 of the app keeps its data. */
-  data: string;
+  /** The port that the app was built to open on Windows. */
+  debugPort: number;
   /** Where the driver of Windows is kept. */
   cache: string;
 };
@@ -57,7 +57,7 @@ export class AppWindow {
     }
   }
 
-  async #open({ app, env, log, data, cache }: Start): Promise<void> {
+  async #open({ app, env, log, debugPort, cache }: Start): Promise<void> {
     const output = openSync(log, "a");
     const port = await freePort();
     const start = (program: string, args: string[]) => {
@@ -77,8 +77,9 @@ export class AppWindow {
       const failed = start(app, []);
       // The driver would ask WebView2 for a port with a variable, and since version 150 WebView2
       // ignores it in a process of an administrator, as the ones of the CI are.
-      const page = until("WebView2 opens the page", () => pageIn(data));
-      const debuggerAddress = await Promise.race([page, failed]);
+      const debuggerAddress = `127.0.0.1:${debugPort}`;
+      const page = until("WebView2 opens the page", () => hasPage(debuggerAddress));
+      await Promise.race([page, failed]);
       await Promise.race([isReady(), start(driver, [`--port=${port}`, "--verbose"])]);
       capabilities = { browserName: "webview2", "ms:edgeOptions": { debuggerAddress } };
     } else {
@@ -192,15 +193,13 @@ export async function until<T>(
   throw new Error(`Waited too long: ${what}.`);
 }
 
-/** Where the page in this folder of WebView2 can be driven, once it is open. */
-async function pageIn(data: string): Promise<string | null> {
+async function hasPage(address: string): Promise<boolean> {
   try {
-    const [port] = readFileSync(join(data, "DevToolsActivePort"), "utf8").split("\n");
-    const address = `127.0.0.1:${port}`;
     const pages = (await (await fetch(`http://${address}/json/list`)).json()) as { url: string }[];
-    return pages.some(({ url }) => url.includes("tauri.localhost")) ? address : null;
+    return pages.some(({ url }) => url.includes("tauri.localhost"));
   } catch {
-    return null;
+    // It does not listen yet.
+    return false;
   }
 }
 

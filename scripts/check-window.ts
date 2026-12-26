@@ -53,6 +53,8 @@ const failure = join(work, "failure");
 const app = join(target, "debug", `trama-desktop${isWindows ? ".exe" : ""}`);
 /** The folders of the data of an app have its identifier, on every system. */
 const IDENTIFIER = "io.github.marciocadev.trama-desktop.window-check";
+/** WebView2 is driven through it. */
+const DEBUG_PORT = 14_321;
 /** The scenario of the fake Claude is in brackets. */
 const PROMPT = "[complete] Add a greeting";
 const FAKE = join(root, "packages/engine/test/fake-claude.ts");
@@ -80,9 +82,10 @@ function build(): void {
       `await import(${JSON.stringify(pathToFileURL(ENGINE).href)});\n`,
   );
 
-  // Port 0 is any free one, and WebView2 writes down which. The rest is what Tauri uses by itself.
+  // The rest is what Tauri uses by itself.
   const additionalBrowserArgs =
-    "--remote-debugging-port=0 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+    `--remote-debugging-port=${DEBUG_PORT} ` +
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
   const { windows } = JSON.parse(
     readFileSync(join(desktop, "src-tauri/tauri.conf.json"), "utf8"),
   ).app;
@@ -113,8 +116,7 @@ async function check(time: number): Promise<void> {
   // The last things of an app may be written after its window is gone, so each one has its own.
   const data = join(work, "data", String(time));
   // Windows does not take the folder of the data from a variable.
-  const local = join(process.env.LOCALAPPDATA ?? "", IDENTIFIER);
-  if (isWindows) remove(local);
+  if (isWindows) remove(join(process.env.LOCALAPPDATA ?? "", IDENTIFIER));
 
   const log = join(failure, "app.log");
   let window: AppWindow | null = null;
@@ -128,7 +130,7 @@ async function check(time: number): Promise<void> {
         XDG_CACHE_HOME: join(data, "cache"),
       },
       log,
-      data: join(local, "EBWebView"),
+      debugPort: DEBUG_PORT,
       cache: join(target, "edge-driver"),
     });
     await use(window, project);
