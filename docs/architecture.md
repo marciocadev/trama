@@ -274,7 +274,7 @@ A tag `v*` starts `release.yml`: the whole CI, the installers of each system, an
 - **Nothing for tests is in the program that is shipped.** The one that is tested has the same code and policy, and a configuration that adds two files. `apps/desktop/test/window/watch.js` is the first script of the page, and keeps its errors. An `engine.mjs` starts the real one with `--claude`, so it never finds the Claude Code of the user.
 - **It has its own data.** The identifier of the app is another one, so the projects and settings of an installed Trama stay as they are.
 - **The driver is the one of each system**, `WebKitWebDriver` or Microsoft Edge WebDriver, and `scripts/webdriver.ts` speaks to it. `tauri-driver` would only pass the same requests on, and has to be compiled. The usual way of `@wdio/tauri-service` needs a server inside the app.
-- **On Windows the driver has to have the version of WebView2**, which updates itself, so the script downloads the right one from Microsoft.
+- **On Windows the driver has to have the version of WebView2**, which updates itself, so the script downloads the right one from Microsoft. The app opens the port for it with `additionalBrowserArgs`, which only that configuration has: since version 150, WebView2 ignores the variables of the driver in a process of an administrator, such as the ones of the CI.
 - **It never waits for a number of seconds**, only for what appears, with a limit of 30 seconds.
 - **A failure leaves** the picture of the window, its page, its errors and the log in `src-tauri/target/window-check/failure`. In the CI they are the artifact `window-<system>`.
 

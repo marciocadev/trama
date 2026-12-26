@@ -80,12 +80,19 @@ function build(): void {
       `await import(${JSON.stringify(pathToFileURL(ENGINE).href)});\n`,
   );
 
+  // Port 0 is any free one, and WebView2 writes down which. The rest is what Tauri uses by itself.
+  const additionalBrowserArgs =
+    "--remote-debugging-port=0 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+  const { windows } = JSON.parse(
+    readFileSync(join(desktop, "src-tauri/tauri.conf.json"), "utf8"),
+  ).app;
   const config = join(work, "config.json");
   writeFileSync(
     config,
     JSON.stringify({
       identifier: IDENTIFIER,
       build: { beforeBuildCommand: "", frontendDist: page },
+      ...(isWindows ? { app: { windows: [{ ...windows[0], additionalBrowserArgs }] } } : {}),
       bundle: {
         resources: { "../../../packages/engine/dist/engine.mjs": null, [engine]: "engine.mjs" },
       },
@@ -106,8 +113,10 @@ async function check(time: number): Promise<void> {
   // The last things of an app may be written after its window is gone, so each one has its own.
   const data = join(work, "data", String(time));
   // Windows does not take the folder of the data from a variable.
-  if (isWindows) remove(join(process.env.LOCALAPPDATA ?? "", IDENTIFIER));
+  const local = join(process.env.LOCALAPPDATA ?? "", IDENTIFIER);
+  if (isWindows) remove(local);
 
+  const log = join(failure, "app.log");
   let window: AppWindow | null = null;
   try {
     window = await AppWindow.open({
@@ -118,12 +127,14 @@ async function check(time: number): Promise<void> {
         XDG_CONFIG_HOME: join(data, "config"),
         XDG_CACHE_HOME: join(data, "cache"),
       },
-      log: join(failure, "app.log"),
+      log,
+      data: join(local, "EBWebView"),
       cache: join(target, "edge-driver"),
     });
     await use(window, project);
   } catch (error) {
     if (window) await keep(window);
+    console.error(readFileSync(log, "utf8").split("\n").slice(-40).join("\n"));
     console.error(`What is known of the failure is in ${failure}`);
     throw error;
   } finally {

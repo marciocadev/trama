@@ -3,7 +3,7 @@
  * Microsoft Edge WebDriver on Windows. It has only what `check-window.ts` uses.
  */
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -34,57 +34,63 @@ export type Start = {
   env: NodeJS.ProcessEnv;
   /** Gets what the driver and the app print. */
   log: string;
+  /** Where the WebView2 of the app keeps its data. */
+  data: string;
   /** Where the driver of Windows is kept. */
   cache: string;
 };
 
 export class AppWindow {
-  readonly #driver: ChildProcess;
-  readonly #address: string;
+  /** The driver, and the app when the driver did not start it. */
+  readonly #programs: ChildProcess[] = [];
+  #address = "";
   #session = "";
 
-  private constructor(driver: ChildProcess, address: string) {
-    this.#driver = driver;
-    this.#address = address;
-  }
-
-  /** Starts the driver, which starts the app. */
-  static async open({ app, env, log, cache }: Start): Promise<AppWindow> {
-    const isWindows = process.platform === "win32";
-    const program = isWindows ? await edgeDriver(cache) : "WebKitWebDriver";
-    const port = await freePort();
-    const output = openSync(log, "a");
-    const driver = spawn(program, [`--port=${port}`, ...(isWindows ? ["--verbose"] : [])], {
-      // Without the variable, Tauri does not let WebKit be driven.
-      env: { ...env, TAURI_WEBVIEW_AUTOMATION: "true" },
-      stdio: ["ignore", output, output],
-    });
-    let failure: Error | null = null;
-    driver.once("error", (error) => {
-      failure = error;
-    });
-    const window = new AppWindow(driver, `http://127.0.0.1:${port}`);
+  static async open(start: Start): Promise<AppWindow> {
+    const window = new AppWindow();
     try {
-      await until("the driver is ready", async () => {
-        if (failure) throw failure;
-        const status = await window.#call("GET", "/status").catch(() => null);
-        return (status as { ready?: boolean } | null)?.ready;
-      });
-      const capabilities = isWindows
-        ? {
-            browserName: "webview2",
-            "ms:edgeOptions": { binary: app, args: [], webviewOptions: {} },
-          }
-        : { "webkitgtk:browserOptions": { binary: app, args: [] } };
-      const session = await window.#call("POST", "/session", {
-        capabilities: { alwaysMatch: capabilities },
-      });
-      window.#session = `/session/${(session as { sessionId: string }).sessionId}`;
+      await window.#open(start);
       return window;
     } catch (error) {
-      driver.kill();
+      await window.#end();
       throw error;
     }
+  }
+
+  async #open({ app, env, log, data, cache }: Start): Promise<void> {
+    const output = openSync(log, "a");
+    const port = await freePort();
+    const start = (program: string, args: string[]) => {
+      const child = spawn(program, args, { env, stdio: ["ignore", output, output] });
+      this.#programs.push(child);
+      return new Promise<never>((_, reject) => child.once("error", reject));
+    };
+    this.#address = `http://127.0.0.1:${port}`;
+    const isReady = () =>
+      until("the driver is ready", async () => {
+        const status = await this.#call("GET", "/status").catch(() => null);
+        return (status as { ready?: boolean } | null)?.ready;
+      });
+    let capabilities: object;
+    if (process.platform === "win32") {
+      const driver = await edgeDriver(cache);
+      const failed = start(app, []);
+      // The driver would ask WebView2 for a port with a variable, and since version 150 WebView2
+      // ignores it in a process of an administrator, as the ones of the CI are.
+      const page = until("WebView2 opens the page", () => pageIn(data));
+      const debuggerAddress = await Promise.race([page, failed]);
+      await Promise.race([isReady(), start(driver, [`--port=${port}`, "--verbose"])]);
+      capabilities = { browserName: "webview2", "ms:edgeOptions": { debuggerAddress } };
+    } else {
+      // Without it, Tauri does not let WebKit be driven.
+      env = { ...env, TAURI_WEBVIEW_AUTOMATION: "true" };
+      await Promise.race([isReady(), start("WebKitWebDriver", [`--port=${port}`])]);
+      capabilities = { "webkitgtk:browserOptions": { binary: app, args: [] } };
+    }
+    const session = await this.#call("POST", "/session", {
+      capabilities: { alwaysMatch: capabilities },
+    });
+    this.#session = `/session/${(session as { sessionId: string }).sessionId}`;
   }
 
   /** The value of an expression in the page. */
@@ -124,8 +130,14 @@ export class AppWindow {
       // The app may have crashed, and whoever called this already knows of an error.
       console.error("The app did not end by itself:", error);
     }
-    const ended = new Promise((done) => this.#driver.once("exit", done));
-    if (this.#driver.kill()) await ended;
+    await this.#end();
+  }
+
+  async #end(): Promise<void> {
+    for (const program of this.#programs) {
+      const ended = new Promise((done) => program.once("exit", done));
+      if (program.exitCode === null && program.kill()) await ended;
+    }
   }
 
   async #use(
@@ -178,6 +190,18 @@ export async function until<T>(
     await sleep(50);
   } while (Date.now() < limit);
   throw new Error(`Waited too long: ${what}.`);
+}
+
+/** Where the page in this folder of WebView2 can be driven, once it is open. */
+async function pageIn(data: string): Promise<string | null> {
+  try {
+    const [port] = readFileSync(join(data, "DevToolsActivePort"), "utf8").split("\n");
+    const address = `127.0.0.1:${port}`;
+    const pages = (await (await fetch(`http://${address}/json/list`)).json()) as { url: string }[];
+    return pages.some(({ url }) => url.includes("tauri.localhost")) ? address : null;
+  } catch {
+    return null;
+  }
 }
 
 async function freePort(): Promise<number> {
