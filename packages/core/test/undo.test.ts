@@ -24,7 +24,6 @@ import {
 import {
   createAppPrompt,
   finishPrompt,
-  finishStep,
   getPrompt,
   markUndosDelivered,
   readChangeContent,
@@ -41,6 +40,7 @@ import {
 import {
   createFolder,
   createProject,
+  finish,
   git,
   OTHER_SESSION,
   SESSION,
@@ -80,7 +80,7 @@ function run(project: TestProject, ...work: (() => void)[]) {
   for (const [index, change] of work.entries()) {
     startStep(db, SESSION, plan.id(`step ${index + 1}`));
     change();
-    finishStep(db, SESSION, plan.id(`step ${index + 1}`), []);
+    finish(db, plan.id(`step ${index + 1}`));
   }
   finishPrompt(db, promptId, { kind: "completed", answer: null });
   return { promptId, steps: plan.steps.map(({ id }) => id) };

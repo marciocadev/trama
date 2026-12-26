@@ -6,7 +6,6 @@ import {
   authorsOf,
   type Db,
   finishPrompt,
-  finishStep,
   readGraph,
   readReasons,
   recordToolChanges,
@@ -16,7 +15,7 @@ import {
   startStep,
   type Version,
 } from "../src/index.ts";
-import { createProject, SESSION, step, type TestProject, writeFile } from "./project.ts";
+import { createProject, finish, SESSION, step, type TestProject, writeFile } from "./project.ts";
 
 /** One letter for each line: the author, `?` when nobody recorded it, `.` when it is not known. */
 function authors(versions: Version[], text: string, settled = true): string {
@@ -126,7 +125,7 @@ describe("why a file is as it is", () => {
     ] as const) {
       startStep(db, SESSION, plan.id(title));
       write(project, "a.txt", lines(text));
-      finishStep(db, SESSION, plan.id(title), []);
+      finish(db, plan.id(title));
     }
     return { ...project, project, promptId, plan };
   }
