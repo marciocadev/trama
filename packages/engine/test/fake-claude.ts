@@ -92,7 +92,9 @@ const HookOutput = z.object({
                   type: z.literal("addRules"),
                   behavior: z.literal("allow"),
                   destination: z.literal("localSettings"),
-                  rules: z.array(z.object({ toolName: z.string(), ruleContent: z.string() })),
+                  rules: z.array(
+                    z.object({ toolName: z.string(), ruleContent: z.string().optional() }),
+                  ),
                 }),
               ]),
             )
@@ -145,8 +147,11 @@ function isAllowed(name: string, { command }: Record<string, unknown>): boolean 
   return savedRules().some((rule) => rule === name || rule === `${toolName}(${ruleContent})`);
 }
 
-function save(rules: ReturnType<typeof suggested>[]): void {
-  const allow = [...savedRules(), ...rules.map((rule) => `${rule.toolName}(${rule.ruleContent})`)];
+function save(rules: { toolName: string; ruleContent?: string | undefined }[]): void {
+  const texts = rules.map(({ toolName, ruleContent: content }) =>
+    content === undefined ? toolName : `${toolName}(${content})`,
+  );
+  const allow = [...savedRules(), ...texts];
   mkdirSync(dirname(SETTINGS), { recursive: true });
   writeFileSync(SETTINGS, JSON.stringify({ permissions: { allow } }));
 }
@@ -244,11 +249,12 @@ async function useTool(
     return { ok: false, text: before.permissionDecisionReason };
   }
   if (before?.permissionDecision !== "allow" && mode !== "auto" && !isAllowed(name, input)) {
+    const isMcp = name.startsWith("mcp__");
     const suggestion =
-      name === "Bash"
+      name === "Bash" || isMcp
         ? {
             type: "addRules",
-            rules: [suggested(String(input.command))],
+            rules: [isMcp ? { toolName: name } : suggested(String(input.command))],
             behavior: "allow",
             destination: "localSettings",
           }
@@ -284,6 +290,13 @@ const write = (path: string, content: string) =>
     mkdirSync(dirname(resolve(cwd, path)), { recursive: true });
     writeFileSync(resolve(cwd, path), content);
     return { ok: true, text: "written" };
+  });
+
+/** A tool of an MCP server of the user. The hooks do not learn whether it only reads. */
+const notes = (tool: string, file: string) =>
+  useTool(`mcp__notes__${tool}`, { file }, () => {
+    if (tool === "save") writeFileSync(join(cwd, file), `${file}\n`);
+    return { ok: true, text: `${tool} ran` };
   });
 
 const bash = (command: string) =>
@@ -400,6 +413,16 @@ const SCENARIOS: Record<string, (prompt: string) => Promise<string>> = {
       });
     }
     return say(results.map((result) => result.trim()).join(" | "));
+  },
+
+  /** Tools of another MCP server: two before the plan, and one that writes a file in a step. */
+  tools: async () => {
+    const results = [await notes("search", "x"), await notes("save", "early.txt")];
+    const plan = await propose([{ ref: "work" }]);
+    for (const step of plan.steps) {
+      await doStep(step, async () => results.push(await notes("save", "saved.txt")));
+    }
+    return say(results.map((result) => result.text).join(" | "));
   },
 
   /** Skips the plan and changes a file through a tool that Trama does not see. */

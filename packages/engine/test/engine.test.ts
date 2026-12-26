@@ -380,6 +380,54 @@ describe.concurrent("a prompt", () => {
     },
   );
 
+  test.for([false, true])(
+    "asks for a tool of another MCP server before the plan, whatever rule was saved (auto: %s)",
+    async (auto, { open, expect }) => {
+      const { root, app } = await open();
+      const allow = ["mcp__notes__save"];
+      writeFile(root, ".claude/settings.local.json", JSON.stringify({ permissions: { allow } }));
+      /** Says that the search only reads, and answers the same to every other request. */
+      const run = async (allowed: boolean) => {
+        const { promptId } = await app.request("prompt.submit", { text: "[tools]", auto });
+        const asked: string[] = [];
+        let last = "";
+        for (;;) {
+          const prompt = await app.until(
+            promptId,
+            (next) =>
+              ended(next) || pending(next) || next.permissions.some(({ id }) => id !== last),
+          );
+          const request = prompt.permissions.find(({ id }) => id !== last);
+          if (ended(prompt)) return { asked, prompt };
+          if (request) {
+            last = request.id;
+            asked.push(request.toolName);
+            expect(request.beforeStep).toBe(true);
+            const isSearch = request.toolName === "mcp__notes__search";
+            await app.request("permission.decide", {
+              requestId: request.id,
+              allow: isSearch || allowed,
+              ...(isSearch ? { always: request.rules } : {}),
+            });
+          } else {
+            await approve(app, prompt);
+            await app.until(promptId, (next) => !pending(next));
+          }
+        }
+      };
+      const first = await run(false);
+      expect(first.asked).toEqual(["mcp__notes__search", "mcp__notes__save"]);
+      expect(first.prompt.answer).toMatch(/^search ran \| .*plan_propose.* \| save ran$/);
+      expect(existsSync(join(root, "early.txt"))).toBe(false);
+      const stepId = first.prompt.steps[0]?.id;
+      expect(first.prompt.changes).toMatchObject([{ file: "saved.txt", stepId }]);
+
+      const second = await run(true);
+      expect(second.asked).toEqual(["mcp__notes__save"]);
+      expect(second.prompt.changes).toMatchObject([{ file: "early.txt", stepId: null }]);
+    },
+  );
+
   test("cannot edit without a plan, and what slips through is shown outside it", async ({
     open,
   }) => {
