@@ -84,9 +84,17 @@ Then type `/reload-plugins`, or start a new session. This needs Claude Code 2.1.
 
 To update the plugin later, run `claude plugin update trama@trama`. If something does not work, see [the limits of the plugin](plugin/README.md#limits).
 
+## Check the project after each prompt
+
+Claude says how it checked each step. To see for yourself, choose **Checks…** in the "…" menu and write the command that checks the project, such as `pnpm test`. Trama runs it when a prompt that changed files ends, also one from the terminal, and the prompt shows whether it passed, with the output.
+
+- The command runs on your computer without asking each time. It stays in the settings of the app, so a repository that you clone cannot set it.
+- When it fails, **Ask Claude to fix it** writes the reply, and you send it. **Send failures to Claude by itself** also sends it, up to the number of times that you choose. You still approve each plan.
+- It stops at a time limit, or when you choose **Stop**. The next prompt waits until it ends.
+
 ## The history of a project
 
-When a prompt ends, Trama writes its text, its steps and the list of files they changed to `.trama/history/`, so that they can be committed with the project. Code and answers stay on your computer, except for the lines that you comment on: they are part of the text of the prompt that you send. The images of a prompt always stay on your computer. You can turn this off before the first prompt, or later with `"history": false` in `.trama/config.json`.
+When a prompt ends, Trama writes its text, its steps and the list of files they changed to `.trama/history/`, so that they can be committed with the project. Code and answers stay on your computer, except for the lines that you comment on: they are part of the text of the prompt that you send. The images of a prompt and the output of the checks always stay on your computer. You can turn this off before the first prompt, or later with `"history": false` in `.trama/config.json`.
 
 ## Why "Trama"?
 

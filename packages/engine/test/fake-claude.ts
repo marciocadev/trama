@@ -354,6 +354,14 @@ const SCENARIOS: Record<string, (prompt: string) => Promise<string>> = {
     return say("All done.");
   },
 
+  /** What Claude does when the checks fail: a plan again, and one more change. */
+  fix: async () => {
+    const plan = await propose([{ ref: "fix" }]);
+    if (plan.status !== "approved") return say(`The plan was ${plan.status}.`);
+    for (const step of plan.steps) await doStep(step, () => write("fix.txt", `${Date.now()}\n`));
+    return say("Fixed.");
+  },
+
   /** Revises the plan with the user's feedback as the title of the step. */
   revise: async () => {
     const plan = await propose([{ ref: "first" }]);
@@ -574,7 +582,8 @@ emit({ type: "something_new", field: 1 });
 process.stdout.write("not json\n\n");
 
 await runHook("UserPromptSubmit", { prompt });
-const name = /^\[(\w+)\]/.exec(prompt)?.[1] ?? "answer";
+const isFix = prompt.includes("<checks-output>");
+const name = /^\[(\w+)\]/.exec(prompt)?.[1] ?? (isFix ? "fix" : "answer");
 try {
   const answer = (await SCENARIOS[name]?.(prompt)) ?? "Unknown scenario";
   const nudge = await runHook("Stop", {

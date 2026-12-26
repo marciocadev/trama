@@ -50,6 +50,8 @@ const inReview = (list: StepView[]): PromptGraph => ({
   failure: null,
   finishedAt: null,
   usage: null,
+  checks: null,
+  attempt: null,
   plans: [
     {
       id: "plan",

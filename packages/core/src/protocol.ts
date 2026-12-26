@@ -43,6 +43,10 @@ export const PromptImage = z.object({
 });
 export type PromptImage = z.infer<typeof PromptImage>;
 
+/** The limits of the checks, which the engine and the form of the app share. */
+export const MAX_CHECK_MINUTES = 240;
+export const MAX_ATTEMPTS = 10;
+
 export const Request = z.discriminatedUnion("op", [
   z.object({ id, op: z.literal("project.open") }),
   z.object({ id, op: z.literal("project.enable"), history: z.boolean() }),
@@ -91,6 +95,25 @@ export const Request = z.discriminatedUnion("op", [
   }),
   z.object({ id, op: z.literal("undo.preview"), changeIds: z.array(z.string()).min(1) }),
   z.object({ id, op: z.literal("undo.apply"), changeIds: z.array(z.string()).min(1) }),
+  z.object({
+    id,
+    op: z.literal("checks.set"),
+    /** Only what the user wrote in the app. Empty for none. */
+    command: z
+      .string()
+      .max(4_000)
+      .refine((text) => !text.includes("\0"), "Not a command"),
+    /** In milliseconds. A command that takes longer is stopped. */
+    limit: z
+      .number()
+      .int()
+      .positive()
+      .max(MAX_CHECK_MINUTES * 60_000),
+    /** How many times in a row Trama may send a failure to Claude by itself. */
+    attempts: z.number().int().nonnegative().max(MAX_ATTEMPTS),
+  }),
+  z.object({ id, op: z.literal("checks.run"), promptId: z.string() }),
+  z.object({ id, op: z.literal("checks.stop") }),
   z.object({ id, op: z.literal("models.list") }),
   z.object({ id, op: z.literal("plugin.installed") }),
   z.object({ id, op: z.literal("usage.total"), since: z.number().int() }),
@@ -319,6 +342,27 @@ export const UsageTotal = Usage.extend({
 });
 export type UsageTotal = z.infer<typeof UsageTotal>;
 
+/** What the command that checks the project said after a prompt. */
+export const CheckRun = z.object({
+  /**
+   * `failed`: it ended with an error. `not_found`: the shell did not find a program. `timed_out`: it
+   * reached the limit. `stopped`: by the user, or because the project was closed.
+   */
+  status: z.enum(["running", "passed", "failed", "not_found", "timed_out", "stopped"]),
+  command: z.string(),
+  startedAt: z.number(),
+  /** Null while it runs, and when Trama ended before it. */
+  endedAt: z.number().nullable(),
+  exitCode: z.number().nullable(),
+  /** The end of what it wrote, without the colours of the terminal. */
+  output: z.string(),
+  /** Whether it wrote more than `output`. */
+  isCut: z.boolean(),
+  /** Whether Claude changed files after the prompt and before the end of the command. */
+  filesChanged: z.boolean(),
+});
+export type CheckRun = z.infer<typeof CheckRun>;
+
 export const PromptGraph = PromptSummary.extend({
   /** Send it as `resume` to continue the conversation. */
   sessionId: z.string(),
@@ -331,6 +375,10 @@ export const PromptGraph = PromptSummary.extend({
   finishedAt: z.number().nullable(),
   /** What only this prompt used, once it is over. Null when nothing is known. */
   usage: Usage.nullable(),
+  /** Null when the project was not checked after this prompt. */
+  checks: CheckRun.nullable(),
+  /** Which attempt at a fix it is, when Trama sent it by itself. Null when the user wrote it. */
+  attempt: z.number().nullable(),
   /** Approved plans and the last one, oldest first. */
   plans: z.array(PlanView),
   steps: z.array(StepView),
@@ -471,6 +519,9 @@ export const RESPONSE_DATA = {
   "change.assign": Done,
   "undo.preview": UndoPlan,
   "undo.apply": Done,
+  "checks.set": Done,
+  "checks.run": Done,
+  "checks.stop": Done,
   "models.list": z.object({ models: z.array(Model) }),
   "plugin.installed": z.object({ version: z.string().nullable() }),
   "usage.total": UsageTotal,

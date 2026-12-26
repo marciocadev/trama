@@ -20,7 +20,7 @@ use tauri::{AppHandle, Manager, ipc::Channel, path::BaseDirectory};
 use crate::wsl::WslFolder;
 
 /// The operations of docs/protocol.md. A test in `apps/desktop/test` compares both lists.
-const OPERATIONS: [&str; 20] = [
+const OPERATIONS: [&str; 23] = [
     "project.open",
     "project.enable",
     "prompt.submit",
@@ -35,6 +35,9 @@ const OPERATIONS: [&str; 20] = [
     "change.assign",
     "undo.preview",
     "undo.apply",
+    "checks.set",
+    "checks.run",
+    "checks.stop",
     "models.list",
     "plugin.installed",
     "usage.total",

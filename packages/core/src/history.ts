@@ -1,6 +1,7 @@
 /**
  * `.trama/history/`: one file per finished prompt, versioned with the project. It never holds code,
- * patches, answers or evidence, because the evidence may quote the output of a command.
+ * patches, answers or evidence, because the evidence may quote the output of a command. The output
+ * of the checks is taken out of the text of a prompt for the same reason.
  *
  * The files come from a repository, so whoever can push to it can write them. An imported prompt is
  * only something to look at: its steps can never start, whatever the file says.
@@ -18,6 +19,7 @@ import { join } from "node:path";
 import { ulid } from "ulid";
 import { z } from "zod";
 import { type Db, transaction } from "./db.ts";
+import { withoutOutput } from "./fix.ts";
 import { Operation, StepKind, StepStatus } from "./model.ts";
 import { criteriaOf, dependenciesOf, findCycle, plansOf, stepsOfPlan } from "./plans.ts";
 import { historyFolder, readConfig } from "./project.ts";
@@ -143,7 +145,8 @@ export function importHistory(db: Db, root: string): { file: string; problem: st
 const stepsOf = ({ plans }: HistoryPrompt) => plans.flatMap(({ steps }) => steps);
 
 function describePrompt(db: Db, prompt: Prompt): HistoryPrompt {
-  const { id, number, text, source } = prompt;
+  const { id, number, source } = prompt;
+  const { text, move } = withoutOutput(prompt.text);
   return HistoryPrompt.parse({
     format: FORMAT,
     id,
@@ -165,7 +168,7 @@ function describePrompt(db: Db, prompt: Prompt): HistoryPrompt {
         quote:
           step.quote_start === null || step.quote_end === null
             ? null
-            : { start: step.quote_start, end: step.quote_end },
+            : move({ start: step.quote_start, end: step.quote_end }),
         scope: step.scope,
         status: step.status,
         dependsOn: dependenciesOf(db, step.id).map((other) => other.id),

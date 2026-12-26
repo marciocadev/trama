@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ChecksDialog } from "../features/checks/ChecksDialog.tsx";
 import { CodeTab } from "../features/code/CodeTab.tsx";
 import { UndoDialog } from "../features/detail/UndoDialog.tsx";
 import { GraphTab } from "../features/graph/GraphTab.tsx";
@@ -54,6 +55,7 @@ export function App() {
       <LicensesDialog />
       <ShortcutsDialog />
       <UsageDialog />
+      <ChecksDialog />
       <UpdateDialog />
       <EditorDialog />
       <UndoDialog />

@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./authors": "./src/authors.ts",
     "./decisions": "./src/decisions.ts",
+    "./fix": "./src/fix.ts",
     "./protocol": "./src/protocol.ts",
     "./client": "./src/client.ts",
     "./revision": "./src/revision.ts"

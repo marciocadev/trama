@@ -2,6 +2,7 @@ import type { PromptGraph } from "@trama/core/protocol";
 import { useProject } from "../../app/controller.ts";
 import { Status } from "../../ui/Status.tsx";
 import { timeAgo } from "../../ui/time.ts";
+import { PromptChecks } from "../checks/PromptChecks.tsx";
 import { describeAuto, describeSetup } from "../prompt/models.ts";
 import { PromptUsage } from "../usage/PromptUsage.tsx";
 import { Answer } from "./Answer.tsx";
@@ -22,6 +23,7 @@ export function PromptDetail({ prompt }: { prompt: PromptGraph }) {
       title={`Prompt P${prompt.number}`}
     >
       {failure && <p className="break-words text-alert select-text">{failure.message}</p>}
+      <PromptChecks prompt={prompt} />
       {answer && (
         <Section title={prompt.answer === null ? "Claude is saying" : "Answer"}>
           <Answer text={answer} />
@@ -35,7 +37,10 @@ export function PromptDetail({ prompt }: { prompt: PromptGraph }) {
       <AskedFor prompt={prompt} />
       {usage && <PromptUsage usage={usage} />}
       <p className="text-small text-ink-3">
-        Sent from {source === "app" ? "Trama" : "the terminal"}, {timeAgo(prompt.createdAt)}
+        {prompt.attempt === null
+          ? `Sent from ${source === "app" ? "Trama" : "the terminal"}, `
+          : `Sent by Trama because the checks failed, attempt ${prompt.attempt}, `}
+        {timeAgo(prompt.createdAt)}
         {setup && ` · ${setup}`}
       </p>
       {auto && <p className="text-small text-ink-3">{auto}</p>}

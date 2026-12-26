@@ -1,6 +1,7 @@
 /** What the interface shows, read from the database. */
 import { z } from "zod";
 import { previewEdit, StoredText } from "./changes.ts";
+import { attemptOf, checkOf } from "./checks.ts";
 import type { Db } from "./db.ts";
 import { imagesOf } from "./images.ts";
 import { Failure, Operation, RuleError, SkippedReason } from "./model.ts";
@@ -162,6 +163,8 @@ function toPromptGraph(db: Db, root: string, prompt: Prompt): PromptGraph {
     failure: prompt.status === "failed" ? readFailure(db, prompt.id) : null,
     finishedAt: prompt.finished_at,
     usage: usageOf(db, prompt.id),
+    checks: checkOf(db, prompt.id),
+    attempt: attemptOf(db, prompt.id),
     plans: plans.map((plan) => ({
       id: plan.id,
       revision: plan.revision,
