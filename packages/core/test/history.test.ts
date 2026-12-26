@@ -24,6 +24,7 @@ import {
 import {
   createFolder,
   createProject,
+  finish,
   git,
   OTHER_SESSION,
   SESSION,
@@ -189,10 +190,10 @@ describe("writing", () => {
     project.approve(plan.planId);
     startStep(db, SESSION, plan.id("work"));
     for (const content of ["1\n", "1\n2\n"]) edit(project, "half.ts", content);
-    finishStep(db, SESSION, plan.id("work"), []);
+    finish(db, plan.id("work"));
     startStep(db, SESSION, plan.id("gone"));
     edit(project, "gone.ts", "x\n");
-    finishStep(db, SESSION, plan.id("gone"), []);
+    finish(db, plan.id("gone"));
     finishPrompt(db, promptId, { kind: "completed", answer: null });
     exportHistory(db, root);
     expect(JSON.stringify(read(root, promptId))).not.toContain("undone");
@@ -286,6 +287,21 @@ describe("reading", () => {
     exportHistory(db, root);
     expect(files(root)).toEqual([]);
     expect(listPrompts(db, { limit: 9 })).toHaveLength(1);
+  });
+
+  test("a plan of an older version, whose steps have no criteria", () => {
+    const project = createProject({ git: true });
+    const { promptId } = finished(project);
+    project.db.exec("DELETE FROM criteria");
+    exportHistory(project.db, project.root);
+    const { root, db } = clone(project);
+    expect(importHistory(db, root)).toEqual([]);
+    const steps = readGraph(db, root, promptId).prompts[0]?.steps;
+    expect(steps?.map(({ title, criteria }) => [title, criteria])).toEqual([
+      ["greet", []],
+      ["left out", []],
+      ["after", []],
+    ]);
   });
 
   test("a number that is taken gives way, and the order is still the one of the prompts", () => {

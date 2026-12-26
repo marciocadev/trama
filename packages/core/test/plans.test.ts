@@ -14,6 +14,7 @@ import {
   markDelivered,
   type PlanProposal,
   proposePlan,
+  readGraph,
   recordPrompt,
   relatedSteps,
   startStep,
@@ -21,15 +22,8 @@ import {
   undeliveredPlans,
   unfinishedSteps,
 } from "../src/index.ts";
-import { createProject, OTHER_SESSION, SESSION, step } from "./project.ts";
+import { createProject, finish, OTHER_SESSION, SESSION, step } from "./project.ts";
 
-const finish = (db: Db, id: string, sessionId = SESSION) =>
-  finishStep(
-    db,
-    sessionId,
-    id,
-    criteriaOf(db, id).map((criterion) => ({ id: criterion.id, met: true, evidence: "Seen" })),
-  );
 const status = (db: Db, id: string) => findStep(db, id)?.status;
 
 describe("proposal", () => {
@@ -49,6 +43,14 @@ describe("proposal", () => {
     ],
     ["an asked step without a quote", [step("a", { kind: "asked" })], /no prompt_quote/],
     ["an inferred step without a reason", [step("a", { reason: " " })], /no reason/],
+    ["a step without criteria", [step("a"), step("b", { criteria: undefined })], /"b" has no crit/],
+    ["an empty list of criteria", [step("a", { criteria: [] })], /has no criteria/],
+    ["a blank criterion", [step("a", { criteria: [" "] })], /has no criteria/],
+    [
+      "a constraint without criteria",
+      [step("a"), step("limit", { kind: "constraint", criteria: [] })],
+      /"limit" has no criteria/,
+    ],
     ["only constraints", [step("a", { kind: "constraint" })], /only constraints/],
     ["a negated scope", [step("a", { scope: ["!secret/**"] })], /negated/],
     ["a scope outside the project", [step("a", { scope: ["src/../../x"] })], /relative/],
@@ -236,6 +238,30 @@ describe("steps", () => {
     finish(db, id);
     finishPrompt(db, promptId, { kind: "completed", answer: null });
     expect(getPrompt(db, promptId)?.status).toBe("done");
+  });
+
+  test("a step whose criteria the user dropped still closes", () => {
+    const { db, prompt, propose } = createProject();
+    prompt();
+    const { planId, id } = propose([step("a")]);
+    const droppedCriteria = criteriaOf(db, id("a")).map((criterion) => criterion.id);
+    decidePlan(db, planId, { kind: "approve", stepIds: [id("a")], droppedCriteria });
+    startStep(db, SESSION, id("a"));
+    expect(finishStep(db, SESSION, id("a"), [])).toBe("done");
+  });
+
+  test("a plan stored before criteria were required still opens, and its steps close", () => {
+    const { db, root, prompt, propose, approve } = createProject();
+    const promptId = prompt();
+    const { planId, id } = propose([step("a")]);
+    db.exec("DELETE FROM criteria");
+    expect(readGraph(db, root, promptId).prompts[0]?.steps).toMatchObject([
+      { title: "a", criteria: [] },
+    ]);
+    approve(planId);
+    expect(currentPlans(db, SESSION)[0]?.steps).toMatchObject([{ title: "a", criteria: [] }]);
+    startStep(db, SESSION, id("a"));
+    expect(finishStep(db, SESSION, id("a"), [])).toBe("done");
   });
 
   test("a constraint authorises nothing, holds nothing back, and closes with evidence", () => {

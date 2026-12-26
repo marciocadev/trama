@@ -5,7 +5,7 @@ Trama is a desktop app for Claude Code. You write a prompt, see how Claude split
 ![The plan for a prompt as a graph of steps, waiting for approval](docs/images/plan.png)
 
 - **See the plan before the code.** Each step shows which part of your prompt it comes from, or that Claude inferred it, and why.
-- **Decide before Claude edits.** Approve everything or only some steps, ask for changes, or reject the plan. Shell commands ask for your permission too, unless you choose Auto.
+- **Decide before Claude edits.** Approve everything or only some steps, ask for changes, or reject the plan. Shell commands ask for your permission too, unless you choose Auto. The tools of other MCP servers ask until a step is approved, except the ones that you marked as only reading.
 - **Show what you mean.** Paste a screenshot in the prompt box or in a reply, drop it there, or choose a file. The images stay with the prompt, and never go to the repository.
 - **Choose how much Claude thinks.** The prompt box has the models that your Claude Code offers, with their versions, and the effort level. Each prompt says which ones it ran with.
 - **Choose who decides on commands.** With "Ask me", you answer each command in the app, once or always for that kind of command. With "Auto", Claude Code decides, once you approve a step. The plan and the edits outside it still ask you. Auto is not a guarantee of safety: a command that it lets through can change files outside the plan, and Trama shows them as out of scope.
