@@ -13,8 +13,8 @@ import { loadSettings } from "../src/lib/settings.ts";
 
 const API = "/home/ana/code/my-api";
 
-async function open(situation = "done") {
-  const { backend, storage } = createDemo(situation, 0.05);
+async function open(situation = "done", pace = 0.05) {
+  const { backend, storage } = createDemo(situation, pace);
   const sent = vi.spyOn(backend, "send");
   const controller = new Controller(backend, storage);
   render(
@@ -50,13 +50,19 @@ describe("the checks of a prompt", () => {
   });
 
   test("run again, and can be stopped", async () => {
-    const { user } = await open();
+    // Slow enough for them not to end by themselves.
+    const { user } = await open("done", 100);
     await user.click(checks().getByRole("button", { name: "Run again" }));
     await user.click(await checks().findByRole("button", { name: "Stop" }));
     expect(await checks().findByText("Checks stopped")).toBeTruthy();
     await user.click(checks().getByRole("button", { name: "Run again" }));
     expect(await checks().findByText("Checking")).toBeTruthy();
     expect(checks().queryByRole("button", { name: "Run again" })).toBeNull();
+  });
+
+  test("run again, and there is nothing to fix when they pass", async () => {
+    const { user } = await open();
+    await user.click(checks().getByRole("button", { name: "Run again" }));
     expect(await checks().findByText("Checks passed")).toBeTruthy();
     expect(checks().queryByRole("button", { name: "Ask Claude to fix it" })).toBeNull();
   });
