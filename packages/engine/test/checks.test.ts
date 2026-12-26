@@ -1,7 +1,7 @@
 /** When the engine checks a project, and what it does with a failure. Only Claude is replaced. */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openProjectDb, recordEvent } from "@trama/core";
 import type { PromptGraph } from "@trama/core/protocol";
@@ -52,6 +52,9 @@ const test = base.extend<{
   },
 });
 
+/** For what follows by itself. A small machine takes seconds for it. */
+const SOON = { timeout: 20_000 };
+
 const pending = ({ status }: PromptGraph) => status === "awaiting_approval";
 const ended = ({ finishedAt }: PromptGraph) => finishedAt !== null;
 const checking = ({ checks }: PromptGraph) => checks?.status === "running";
@@ -73,11 +76,9 @@ async function approve(app: EngineClient, promptId: string) {
 }
 
 /** Sends a prompt that changes files, and approves its plan. */
-async function work(root: string, app: EngineClient) {
-  // It writes the same files each time.
-  for (const folder of ["src", "docs"])
-    rmSync(join(root, folder), { recursive: true, force: true });
-  const { promptId } = await app.request("prompt.submit", { text: "[complete] Add a greeting" });
+async function work(app: EngineClient) {
+  // One step is enough here, and each process counts on a slow machine.
+  const { promptId } = await app.request("prompt.submit", { text: "[fix] Add a greeting" });
   await approve(app, promptId);
   return promptId;
 }
@@ -98,7 +99,7 @@ function runInTerminal(root: string, text: string, onFinished: (stop: () => void
 describe.concurrent("the checks", () => {
   test("run after a prompt that changed files, and their result stays", async ({ open }) => {
     const { root, app } = await open();
-    const promptId = await work(root, app);
+    const promptId = await work(app);
     const { checks } = await app.until(promptId, checked);
     expect(checks).toMatchObject({
       status: "failed",
@@ -118,12 +119,12 @@ describe.concurrent("the checks", () => {
     expect,
   }) => {
     const { root, app, again } = await open();
-    const first = await work(root, app);
+    const first = await work(app);
     await app.until(first, checked);
     flag(root, "hold");
     await app.request("checks.run", { promptId: first });
     await app.until(first, checking);
-    await expect.poll(() => runs(root), { timeout: 20_000 }).toBe(2);
+    await expect.poll(() => runs(root), SOON).toBe(2);
     await app.close();
 
     const next = again();
@@ -166,7 +167,7 @@ describe.concurrent("the checks", () => {
     const db = openProjectDb(root);
     recordEvent(db, { kind: "checks.set", detail: JSON.stringify(checks) });
     db.close();
-    const promptId = await work(root, app);
+    const promptId = await work(app);
     await app.until(promptId, ended);
     await expect(app.request("checks.run", { promptId })).rejects.toThrow(/Write the command/);
     expect((await app.prompt(promptId)).checks).toBeNull();
@@ -176,7 +177,7 @@ describe.concurrent("the checks", () => {
   test("hold back the next prompt and an undo, until the user stops them", async ({ open }) => {
     const { root, app } = await open();
     flag(root, "hold");
-    const first = await work(root, app);
+    const first = await work(app);
     const { changes } = await app.until(first, checking);
     const next = await app.request("prompt.submit", { text: "[answer] And now?" });
     const changeIds = changes.map(({ id }) => id);
@@ -196,7 +197,7 @@ describe.concurrent("the checks", () => {
   test("stop at the limit", async ({ open }) => {
     const { root, app } = await open({ limit: 1_500 });
     flag(root, "hold");
-    const { checks } = await app.until(await work(root, app), checked);
+    const { checks } = await app.until(await work(app), checked);
     expect(checks).toMatchObject({ status: "timed_out", exitCode: null });
   });
 });
@@ -207,17 +208,20 @@ describe.concurrent("a failure", () => {
     expect,
   }) => {
     const { root, app } = await open({ attempts: 2 });
-    const first = await work(root, app);
+    const first = await work(app);
     const { sessionId } = await app.until(first, checked);
+    const written = () => readFileSync(join(root, "fix.txt"), "utf8");
     for (const attempt of [1, 2]) {
-      await expect.poll(async () => (await promptsOf(app)).length).toBe(attempt + 1);
+      await expect.poll(async () => (await promptsOf(app)).length, SOON).toBe(attempt + 1);
       const sent = (await promptsOf(app)).at(-1);
       expect(sent).toMatchObject({ attempt, sessionId, source: "app" });
       expect(sent?.text).toContain("TOKEN=secret");
       await app.until(sent?.id ?? "", pending);
-      expect(existsSync(join(root, "fix.txt"))).toBe(attempt > 1);
+      const before = written();
+      expect((await app.prompt(sent?.id ?? "")).changes).toEqual([]);
       await approve(app, sent?.id ?? "");
       await app.until(sent?.id ?? "", checked);
+      expect(written()).not.toBe(before);
     }
     // The text of the last ones has the output, and the history does not.
     const { prompts } = await app.request("graph.get", { promptId: null });
@@ -226,30 +230,33 @@ describe.concurrent("a failure", () => {
       expect(readFileSync(file, "utf8")).not.toContain("secret");
     }
     expect(prompts).toHaveLength(3);
-
-    // What the user writes counts from the start again.
-    const own = await work(root, app);
-    await app.until(own, checked);
-    await expect.poll(async () => (await promptsOf(app)).at(-1)?.attempt).toBe(1);
   });
 
-  test("is not sent again when the plan is rejected or the checks pass", async ({
+  test("is not sent again when the plan is rejected, and the next prompt counts from the start", async ({
     open,
     expect,
   }) => {
-    const { root, app } = await open({ attempts: 5 });
-    await app.until(await work(root, app), checked);
-    await expect.poll(async () => (await promptsOf(app)).length).toBe(2);
+    const { app } = await open({ attempts: 1 });
+    await app.until(await work(app), checked);
+    await expect.poll(async () => (await promptsOf(app)).length, SOON).toBe(2);
     const rejected = (await promptsOf(app)).at(-1)?.id ?? "";
     const { plans } = await app.until(rejected, pending);
     const planId = plans[0]?.id ?? "";
     await app.request("plan.decide", { planId, decision: { kind: "reject" } });
     expect(await app.until(rejected, ended)).toMatchObject({ status: "rejected", checks: null });
 
+    await app.until(await work(app), checked);
+    await expect
+      .poll(async () => (await promptsOf(app)).map(({ attempt }) => attempt), SOON)
+      .toEqual([null, 1, null, 1]);
+  });
+
+  test("is the only thing that is sent, so nothing goes when the checks pass", async ({ open }) => {
+    const { root, app } = await open({ attempts: 5 });
     flag(root, "pass");
-    const passed = await app.until(await work(root, app), checked);
+    const passed = await app.until(await work(app), checked);
     expect(passed.checks).toMatchObject({ status: "passed" });
-    expect(await promptsOf(app)).toHaveLength(3);
+    expect(await promptsOf(app)).toHaveLength(1);
   });
 
   test("is not sent when the user already wrote the next prompt, or ran them again", async ({
@@ -257,7 +264,7 @@ describe.concurrent("a failure", () => {
   }) => {
     const { root, app } = await open({ attempts: 5 });
     flag(root, "hold");
-    const first = await work(root, app);
+    const first = await work(app);
     await app.until(first, checking);
     const next = await app.request("prompt.submit", { text: "[answer] And now?" });
     unflag(root, "hold");
@@ -276,7 +283,7 @@ describe.concurrent("a prompt of the terminal", () => {
     onTestFinished,
   }) => {
     const { root, app } = await open({ attempts: 5 });
-    const terminal = runInTerminal(root, "[complete] From the terminal", onTestFinished);
+    const terminal = runInTerminal(root, "[fix] From the terminal", onTestFinished);
     await app.event(({ event }) => event === "graph.changed");
     const promptId = (await promptsOf(app))[0]?.id ?? "";
     await approve(app, promptId);
@@ -294,10 +301,10 @@ describe.concurrent("a prompt of the terminal", () => {
   }) => {
     const { root, app } = await open({ attempts: 5 });
     flag(root, "hold");
-    const first = await work(root, app);
+    const first = await work(app);
     await app.until(first, checking);
     const terminal = runInTerminal(root, "[unplanned] From the terminal", onTestFinished);
-    await expect.poll(async () => (await promptsOf(app)).length, { timeout: 20_000 }).toBe(2);
+    await expect.poll(async () => (await promptsOf(app)).length, SOON).toBe(2);
     const other = (await promptsOf(app))[1]?.id ?? "";
     await app.until(other, ended);
     unflag(root, "hold");
