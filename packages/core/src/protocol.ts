@@ -7,6 +7,7 @@ import {
   Decision,
   Effort,
   Failure,
+  mcpTool,
   modelName,
   Operation,
   PlanStatus,
@@ -16,7 +17,7 @@ import {
   StepStatus,
 } from "./model.ts";
 
-export { Effort, modelName };
+export { Effort, mcpTool, modelName };
 
 const id = z.number().int();
 
@@ -286,6 +287,11 @@ export const PermissionView = z.object({
    * of them it does not ask for this again. Empty when it offers none.
    */
   rules: z.array(z.string()),
+  /**
+   * Whether a tool of an MCP server asks because no approved step is active. Then `rules` has only
+   * its name, and saving it tells Trama that the tool only reads.
+   */
+  beforeStep: z.boolean(),
   createdAt: z.number(),
 });
 export type PermissionView = z.infer<typeof PermissionView>;

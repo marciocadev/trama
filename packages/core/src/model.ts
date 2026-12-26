@@ -38,6 +38,15 @@ export function modelName(id: string): string {
   return `${family[0]?.toUpperCase()}${family.slice(1)} ${minor ? `${major}.${minor}` : major}`;
 }
 
+/**
+ * Where a tool of an MCP server comes from, as Claude Code writes it: `mcp__github__create_issue`.
+ * Null for the other tools. A name with more `__` may split in the wrong place, so it is only shown.
+ */
+export function mcpTool(name: string): { server: string; tool: string } | null {
+  const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(name) ?? [];
+  return server && tool ? { server, tool } : null;
+}
+
 export const Operation = z.enum(["created", "modified", "deleted"]);
 export type Operation = z.infer<typeof Operation>;
 

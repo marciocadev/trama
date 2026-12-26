@@ -26,7 +26,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell|mcp__plugin_trama_trama__.*",
+        "matcher": "^(Edit|Write|NotebookEdit|Bash|PowerShell|mcp__.*)$",
         "hooks": [
           {
             "type": "command",
@@ -39,7 +39,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell",
+        "matcher": "^(Edit|Write|NotebookEdit|Bash|PowerShell|mcp__(?!plugin_trama_trama__).*)$",
         "hooks": [
           {
             "type": "command",

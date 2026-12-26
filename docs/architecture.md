@@ -14,7 +14,7 @@ Trama has two parts that meet in one SQLite file, `.trama/local/trama.db`, insid
 3. On `system/init`, the engine checks that the plugin loaded, its server did not fail and the hooks ran. If not, it stops Claude, because nothing would block an edit.
 4. `UserPromptSubmit` finds the prompt through `TRAMA_RUN_ID`. Without it, the prompt came from the terminal and gets a new row.
 5. Claude calls `plan_propose`. The server polls the database every second until another process decides.
-6. `step_start` makes a step active. `PreToolUse` denies edits without one, allows edits in its scope and leaves the others to the user.
+6. `step_start` makes a step active. `PreToolUse` denies edits without one, allows edits in its scope and leaves the others to the user. Without one, a tool of another MCP server asks the user first.
 7. `PostToolUse` records the change under the active step. `step_finish` closes the step.
 8. `Stop` records what no tool explained and asks once to go on with unfinished steps.
 9. The engine closes the prompts of the app, because it also knows how the process ended. In the terminal, `Stop` and `SessionEnd` do it.
@@ -31,7 +31,8 @@ Hooks and server are other processes. Triggers in the database give each prompt 
 
 - **Edit, Write:** `PreToolUse` keeps the file as it was in `snapshots`, and `PostToolUse` compares.
 - **Bash, and PowerShell on Windows:** the same with the files that `git status` lists and the current commit. A commit is not a change; a checkout is. Without git, changes made by shell commands go unnoticed. A file that git would check out with other line endings than it has on disk is compared as if it had the same.
-- **A Bash command that fails** has no `PostToolUse`. Its snapshot stays, and the next `Bash` or `Stop` records its changes under the step that was active at the time.
+- **Tools of other MCP servers:** as with Bash, so only what they change in the project. What they do anywhere else is not recorded and cannot be undone.
+- **A Bash command that fails**, or a tool of an MCP server, has no `PostToolUse`. Its snapshot stays, and the next one or `Stop` records its changes under the step that was active at the time.
 - **Anything else** shows up when `Stop` compares git with the start of the prompt. It is recorded without a step, and the user can assign it to one.
 
 Two sessions in the same folder do not record each other's edits, but git cannot tell which of two shell commands that ran at the same moment changed a file.
@@ -80,6 +81,15 @@ The permissions of the file are stored with its text, and whether it was a link.
   - `prompt.auto` keeps whether auto mode was on while a step was active. False means that Claude Code did not allow it, for example for the model or by a rule of the organization. Then it goes on asking, and the app says so.
   - `bypassPermissions` is never offered.
 - **An edit outside the scope** waits for the user inside `PreToolUse` in every run of the app, and without an answer it is denied. A silent hook is not enough: in auto mode, or with a saved rule such as `Edit`, Claude Code would let the edit through. So the copy of the plugin of a run gives `PreToolUse` 30 minutes and `onFailure: "block"`.
+- **Tools of other MCP servers** may change something that no plan explains, so without an active step the user decides on each call, also with a saved rule and in auto mode.
+  - **What only reads is a choice of the user, by tool or by server.** A hook cannot tell. Measured on 2026-12-26 with 2.1.358, with a server that marks one of its two tools with `readOnlyHint`: the input of `PreToolUse` and `PermissionRequest` is the same for both, with the name of the tool, its input, and the name and source of the server. The hint would come from the server anyway, and Trama does not guess from the name of a tool.
+  - **The choice is in `.trama/local/config.json`**, in `readOnlyTools`: names such as `mcp__github__get_issue`, or `mcp__github__*` for a whole server. "It only reads…" in the app adds one tool, and the user may edit the file. It is not in `.trama/config.json`, because anyone who can commit could write there that a tool needs no plan. A file that cannot be read counts as empty, and Trama does not write over it.
+  - **A tool in that list runs without a question**, before the plan and during it. Its files are not compared, so one that writes after all shows up when `Stop` compares git, outside the plan.
+  - **In the app** the hook waits inside `PreToolUse`, as for an edit outside the scope, and without an answer the tool is denied. `beforeStep` in the request tells the card why it asks.
+  - **In the terminal** the hook answers `"ask"`, which wins over a saved rule. In `claude -p` that is a denial.
+  - **With an active step** the hook only compares the files, and Claude Code decides as always. A scope says nothing about a tool of an MCP server: a file outside it is marked after the fact.
+  - **A call with a path in `.trama`** among its values is denied, whatever the user chose. A text that mentions the folder is not a path.
+  - **The time of the hooks**, measured on Linux before and after each call: 85 and 90 ms in a project without Trama, 180 and 140 ms in a small one, and 370 and 220 ms in a repository with 50,000 files.
 - **"Always allow…"** saves the rules that Claude Code itself suggests, in `permission_suggestions` of `PermissionRequest`. The hook keeps their text in an `events` row of kind `permission.rules`, the app answers with the ones that the user left on, in `permission.always`, and the hook returns its own copy of them in `updatedPermissions`. Claude Code writes `.claude/settings.local.json`, which the terminal reads too. Trama never writes that file, and offers nothing when:
   - there is no suggestion, for example for a loop of the shell;
   - one of them is not a rule for the project, such as `setMode`, `addDirectories` or a rule of the session: the others would not stop the question;
@@ -105,7 +115,7 @@ React page  ──invoke──►  Rust  ──stdin──►  engine (one per o
 - **After the page reloads**, Rust hands it the engine that is already running.
 - **Every shortcut is in one list** (`src/app/shortcuts.ts`): the page listens to it, and the menus, the hints and the window of `Ctrl+/` show it, so they cannot disagree. What counts is the character that the keyboard writes, and not where the key is, so `/` works on a Brazilian keyboard and also where it needs Shift. The page keeps these keys from the browser under it, also while a dialog is open, or `Ctrl+P` would print.
 - **A folder is opened only after the user says they trust it.** `claude -p` runs the hooks and MCP servers of a project without asking. The page remembers the answer, the drafts, the model, the effort level, who decides on commands and the recent and open projects in its local storage.
-- **In a normal browser**, `src/demo` takes the place of Tauri and the engine and speaks the same protocol. `?demo=` opens each situation: `empty`, `new`, `loading`, `missing`, `logged_out`, `already_open`, `stopped`, `no_node`, `running`, `permission`, `done`, `large`, `update`, `old_plugin`.
+- **In a normal browser**, `src/demo` takes the place of Tauri and the engine and speaks the same protocol. `?demo=` opens each situation: `empty`, `new`, `loading`, `missing`, `logged_out`, `already_open`, `stopped`, `no_node`, `running`, `permission`, `tool`, `done`, `large`, `update`, `old_plugin`.
 - **The page freezes `Object.prototype` itself**, in `main.tsx`, after its libraries load. `freezePrototype` of Tauri does it before, and the graph library cannot start then. That only fails in the packaged app, so the page does the same everywhere. `src/lib/prototype.ts` also lets an object have its own `toString` or `constructor` by assignment, which the code editor does and a frozen prototype refuses.
 - **Notifications** go through a command of Rust, only when the window does not have the focus: when a plan or a permission waits, and when a prompt ends, also one from the terminal. A prompt that the user stopped, or that came from the history, sends none (`src/app/news.ts`). A click on one brings the window back.
 - **"Open in editor"** starts the editor that the user chose, never the default program of the system: the names of the files come from Claude, and Windows runs a `.bat` or a `.js` that is opened. `src/lib/editors.ts` has the editors and their options, taken from the documentation of each one. `src-tauri/src/editor.rs` finds the program and starts it without a shell, with the full path of the file as an argument. It refuses a `.cmd`, which `cmd.exe` would read, and a file that is outside the project after links are followed.
@@ -300,7 +310,7 @@ The last test used a separate `CLAUDE_CONFIG_DIR` and a local fake of the Messag
 
 ### Known limit: a hook that cannot run does not block
 
-`PreToolUse` denies an edit when Trama fails inside the hook, for example with a damaged database. It cannot do that when the process does not run at all, for example when `node` is not on the `PATH`. Measured with a missing script:
+`PreToolUse` denies an edit, or a tool of another MCP server, when Trama fails inside the hook, for example with a damaged database. It cannot do that when the process does not run at all, for example when `node` is not on the `PATH`. Measured with a missing script:
 
 | Permission mode | `onFailure` | Edit                                 |
 | --------------- | ----------- | ------------------------------------ |

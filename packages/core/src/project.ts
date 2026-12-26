@@ -19,6 +19,12 @@ const Config = z.object({
 });
 export type Config = z.infer<typeof Config>;
 
+/** Unknown fields are kept when Trama writes the file. */
+const LocalConfig = z.looseObject({
+  /** Tools of MCP servers, such as `mcp__github__get_issue`. A `*` at the end is any text. */
+  readOnlyTools: z.array(z.string()).default([]),
+});
+
 /** Returns the closest folder, from `start` up, that has `.trama/`. */
 export function findProject(start: string): string | null {
   for (let folder = resolve(start); ; folder = dirname(folder)) {
@@ -44,6 +50,35 @@ export function readConfig(root: string): Config {
   } catch {
     return Config.parse({ history: false });
   }
+}
+
+/**
+ * Whether the user said that this tool of an MCP server only reads. It is not in `config.json`:
+ * whoever can commit could write there that a tool needs no plan. A broken file says nothing.
+ */
+export function isReadOnlyTool(root: string, tool: string): boolean {
+  try {
+    return readLocalConfig(root).readOnlyTools.some((name) =>
+      name.endsWith("*") ? tool.startsWith(name.slice(0, -1)) : tool === name,
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Throws when the file is broken, and leaves it to the user. */
+export function addReadOnlyTool(root: string, tool: string): void {
+  const config = readLocalConfig(root);
+  if (config.readOnlyTools.includes(tool)) return;
+  const next = { ...config, readOnlyTools: [...config.readOnlyTools, tool] };
+  writeFileSync(localConfigFile(root), `${JSON.stringify(next, null, 2)}\n`);
+}
+
+const localConfigFile = (root: string) => join(localFolder(root), "config.json");
+
+function readLocalConfig(root: string): z.infer<typeof LocalConfig> {
+  const path = localConfigFile(root);
+  return LocalConfig.parse(existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {});
 }
 
 /** Where the finished prompts are written, to be committed with the project. */

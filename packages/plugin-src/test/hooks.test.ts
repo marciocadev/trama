@@ -1,5 +1,5 @@
 /** Runs the published bundle as Claude Code does: one process per event. */
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   beat,
@@ -30,6 +30,12 @@ const bash = (command: string) => ({
   tool_use_id: `bash ${command}`,
   tool_input: { command },
 });
+/** A tool of another MCP server. */
+const tool = (name: string, tool_input: Record<string, unknown> = {}) => ({
+  tool_name: `mcp__notes__${name}`,
+  tool_use_id: `tool ${name}`,
+  tool_input,
+});
 const changes = ({ db, root }: TestProject) =>
   readGraph(db, root, null).prompts.flatMap((prompt) => prompt.changes);
 
@@ -39,6 +45,7 @@ describe("without .trama", () => {
     ["user-prompt-submit", { prompt: "talk about /trama:on" }],
     ["pre-tool-use", write("/", "a.txt")],
     ["pre-tool-use", bash("ls")],
+    ["pre-tool-use", tool("save")],
     ["post-tool-use", write("/", "a.txt")],
     ["permission-request", bash("ls")],
     ["stop", {}],
@@ -368,6 +375,146 @@ describe("shell commands", () => {
   });
 });
 
+describe("tools of other MCP servers", () => {
+  const LOCAL = ".trama/local/config.json";
+  const readOnly = (root: string, ...readOnlyTools: string[]) =>
+    writeFile(root, LOCAL, JSON.stringify({ readOnlyTools, other: 1 }));
+
+  /** The same calls with a prompt of the app, which may answer. */
+  function inApp() {
+    const project = createProject({ git: true });
+    const { db, root } = project;
+    registerSession(db, SESSION, null);
+    const runId = createAppPrompt(db, SESSION, "Work");
+    beat(db, process.pid);
+    const decision = async (input: Record<string, unknown>) =>
+      (await hook(root, "pre-tool-use", input, { TRAMA_RUN_ID: runId })).output
+        ?.hookSpecificOutput ?? null;
+    const request = async () => {
+      const read = () => readGraph(db, root, runId).prompts[0]?.permissions[0] ?? null;
+      const found = await pollUntil(read, { everyMs: 25, limitMs: 45_000 });
+      if (!found) throw new Error("Nothing was asked");
+      return found;
+    };
+    const start = () => {
+      const plan = project.propose([step("work")]);
+      project.approve(plan.planId);
+      startStep(db, SESSION, plan.id("work"));
+      return plan.id("work");
+    };
+    return { ...project, runId, decision, request, start };
+  }
+
+  describe.each(["default", "auto"])("in %s mode", (permission_mode) => {
+    test("ask in the terminal without a step, and are left to Claude Code with one", async () => {
+      const { root, prompt, work } = createProject();
+      prompt();
+      const save = { ...tool("save"), permission_mode };
+      const { output } = await hook(root, "pre-tool-use", save);
+      expect(output.hookSpecificOutput.permissionDecision).toBe("ask");
+      expect(output.hookSpecificOutput.permissionDecisionReason).toContain('"mcp__notes__save"');
+      work();
+      expect(await before(root, save)).toBeNull();
+    });
+
+    test("ask in the app without a step, and are left to Claude Code with one", async () => {
+      const { root, db, decision, request, start } = inApp();
+      const save = { ...tool("save", { text: "x" }), permission_mode };
+      const denied = decision(save);
+      const first = await request();
+      expect(first).toMatchObject({
+        toolName: "mcp__notes__save",
+        input: { text: "x" },
+        beforeStep: true,
+        rules: ["mcp__notes__save"],
+      });
+      decidePermission(db, first.id, { allow: false, message: "Not now." });
+      expect(await denied).toMatchObject({
+        permissionDecision: "deny",
+        permissionDecisionReason: expect.stringMatching(/^Not now\. .*plan_propose/),
+      });
+
+      const allowed = decision(save);
+      decidePermission(db, (await request()).id, { allow: true });
+      expect(await allowed).toMatchObject({ permissionDecision: "allow" });
+      // Once is once.
+      expect(existsSync(join(root, LOCAL))).toBe(false);
+      start();
+      expect(await decision(save)).toBeNull();
+    });
+
+    test("do not run when the app is gone or the prompt is over", async () => {
+      const { db, runId, decision } = inApp();
+      const save = { ...tool("save"), permission_mode };
+      db.prepare("UPDATE engine_heartbeat SET updated_at = ?").run(Date.now() - 60_000);
+      expect(await decision(save)).toMatchObject({ permissionDecision: "deny" });
+      beat(db, process.pid);
+      finishPrompt(db, runId, { kind: "interrupted" });
+      expect(await decision(save)).toMatchObject({ permissionDecision: "deny" });
+    });
+  });
+
+  test("run before the plan when the user said that they only read", async () => {
+    const { root, db, decision, request } = inApp();
+    readOnly(root, "mcp__docs__*");
+    const waiting = decision(tool("search"));
+    const { id, rules } = await request();
+    decidePermission(db, id, { allow: true, always: rules });
+    expect(await waiting).toMatchObject({ permissionDecision: "allow" });
+    expect(JSON.parse(readFileSync(join(root, LOCAL), "utf8"))).toEqual({
+      readOnlyTools: ["mcp__docs__*", "mcp__notes__search"],
+      other: 1,
+    });
+    expect(await decision(tool("search"))).toMatchObject({ permissionDecision: "allow" });
+    // In the terminal too, by tool or by server.
+    expect(await before(root, tool("search"))).toBe("allow");
+    expect(await before(root, tool("search_and_replace"))).toBe("ask");
+    expect(await before(root, { ...tool("x"), tool_name: "mcp__docs__find" })).toBe("allow");
+  });
+
+  test("ask when only a file of the repository says that they read, or the list is broken", async () => {
+    const { root, db, decision, request } = inApp();
+    writeFile(root, ".trama/config.json", JSON.stringify({ readOnlyTools: ["mcp__notes__*"] }));
+    expect(await before(root, tool("save"))).toBe("ask");
+    writeFile(root, LOCAL, "{ not json");
+    expect(await before(root, tool("save"))).toBe("ask");
+    // The answer still counts, and the file of the user stays as it is.
+    const waiting = decision(tool("save"));
+    const { id, rules } = await request();
+    decidePermission(db, id, { allow: true, always: rules });
+    expect(await waiting).toMatchObject({ permissionDecision: "allow" });
+    expect(readFileSync(join(root, LOCAL), "utf8")).toBe("{ not json");
+  });
+
+  test("their changes belong to the active step, also when the tool fails", async () => {
+    const project = createProject({ git: true });
+    const { root } = project;
+    const { stepId } = project.work();
+    await before(root, tool("save"));
+    writeFile(root, "saved.txt", "x\n");
+    await hook(root, "post-tool-use", tool("save"));
+    await before(root, tool("fail"));
+    writeFile(root, "half.txt", "x\n");
+    await before(root, tool("save"));
+    expect(changes(project).map(({ file, stepId: owner }) => [file, owner])).toEqual([
+      ["saved.txt", stepId],
+      ["half.txt", stepId],
+    ]);
+  });
+
+  test("cannot reach .trama by a path, and may mention it in a text", async () => {
+    const { root, work } = createProject();
+    work();
+    readOnly(root, "mcp__notes__read");
+    const local = join(root, LOCAL);
+    expect(await before(root, tool("save", { path: LOCAL }))).toBe("deny");
+    expect(await before(root, tool("save", { edits: [{ path: local }] }))).toBe("deny");
+    expect(await before(root, tool("read", { paths: ["a.txt", local] }))).toBe("deny");
+    expect(await before(root, tool("save", { body: "What is in .trama/local?" }))).toBeNull();
+    expect(await before(root, tool("save", { body: "a/".repeat(100_000) }))).toBeNull();
+  });
+});
+
 describe("when the database fails", () => {
   test("a damaged one denies edits and does not disturb other events", async () => {
     const { root, db } = createProject();
@@ -381,6 +528,7 @@ describe("when the database fails", () => {
       expect(await hook(root, event, { prompt: "hi" })).toEqual({ code: 0, output: null });
     }
     expect(await hook(root, "pre-tool-use", bash("ls"))).toEqual({ code: 0, output: null });
+    expect(await before(root, tool("save"))).toBe("deny");
     db.open();
   });
 
