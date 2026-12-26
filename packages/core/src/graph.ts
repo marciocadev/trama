@@ -4,7 +4,7 @@ import { previewEdit, StoredText } from "./changes.ts";
 import type { Db } from "./db.ts";
 import { imagesOf } from "./images.ts";
 import { Failure, Operation, RuleError, SkippedReason } from "./model.ts";
-import { offeredRules } from "./permissions.ts";
+import { offerOf } from "./permissions.ts";
 import {
   askedOf,
   criteriaOf,
@@ -214,7 +214,7 @@ function pendingPermissions(db: Db, promptId: string): Omit<PermissionView, "edi
       )
       .all(promptId),
   );
-  return rows.map((request) => ({ ...request, rules: offeredRules(db, request.id) }));
+  return rows.map((request) => ({ ...request, ...offerOf(db, request.id) }));
 }
 
 function toStepView(db: Db, step: Step): StepView {

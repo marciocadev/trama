@@ -147,6 +147,10 @@ test("mistakes come back as errors that say what to do", async () => {
   const cycle = await call(client, "plan_propose", { summary: "Plan", steps });
   expect(cycle).toMatchObject({ failed: true });
   expect(cycle.reply).toContain("a -> b -> a");
+  const unchecked = [step("a"), step("b", { criteria: undefined })];
+  const refused = await call(client, "plan_propose", { summary: "Plan", steps: unchecked });
+  expect(refused).toMatchObject({ failed: true });
+  expect(refused.reply).toContain('Step "b" has no criteria');
   const unknown = await call(client, "step_start", { step_id: "ghost" });
   expect(unknown.reply).toContain("Call plan_get");
 });
