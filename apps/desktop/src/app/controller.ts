@@ -1,5 +1,6 @@
 import { fixMessage } from "@trama/core/fix";
 import type {
+  Chosen,
   Effort,
   PromptGraph,
   PromptImage,
@@ -180,6 +181,7 @@ export class Controller {
   readonly setModel = (model: string | null): void => this.#save({ model });
   readonly setEffort = (effort: Effort | null): void => this.#save({ effort });
   readonly setAuto = (auto: boolean): void => this.#save({ auto });
+  readonly setDirect = (direct: boolean): void => this.#save({ direct });
   readonly setFindUpdates = (findUpdates: boolean): void => this.#save({ findUpdates });
 
   /** Until the next version of the app. */
@@ -476,13 +478,14 @@ export class Controller {
   }
 
   /** The chosen model, at a level that it has. */
-  #setup(project: Project): { model: string | null; effort: Effort | null; auto: boolean } {
-    const { model, effort, auto } = this.store.get().settings;
+  #setup(project: Project): Omit<Chosen, "effort"> & { effort: Effort | null } {
+    const { model, effort, auto, direct } = this.store.get().settings;
     const { models } = project.store.get();
     return {
       model,
       effort: levelOn(models, model, effort),
-      auto: auto && hasAuto(models, model),
+      auto: (auto || direct) && hasAuto(models, model),
+      direct: direct && hasAuto(models, model),
     };
   }
 

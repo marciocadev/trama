@@ -388,6 +388,72 @@ describe.concurrent("a prompt", () => {
     },
   );
 
+  test.for([true, false])(
+    "starts right away without asking about the plan (auto mode available: %s)",
+    async (available, { open, expect }) => {
+      const { root, app } = await open(available ? {} : { FAKE_NO_AUTO: "1" });
+      const { promptId } = await app.request("prompt.submit", { text: "[auto]", direct: true });
+      const asked: string[] = [];
+      let last = "";
+      let waited = false;
+      for (;;) {
+        const { permissions } = await app.until(promptId, (next) => {
+          waited ||= pending(next);
+          return ended(next) || next.permissions.some(({ id }) => id !== last);
+        });
+        const request = permissions.find(({ id }) => id !== last);
+        if (!request) break;
+        last = request.id;
+        asked.push(basename(String(request.input.command ?? request.input.file_path)));
+        await app.request("permission.decide", { requestId: request.id, allow: true });
+      }
+      const done = await app.until(promptId, ended);
+      expect(done).toMatchObject({
+        status: "done",
+        auto: available,
+        chosen: { auto: true, direct: true },
+        plans: [{ status: "approved" }],
+      });
+      const states = app.events.flatMap((event) =>
+        event.event === "run.state" ? event.status : [],
+      );
+      expect(states).not.toContain("awaiting_approval");
+      expect(waited).toBe(false);
+      // Where Claude Code does not allow auto mode, Trama still asks about the rest.
+      expect(asked).toEqual(
+        available
+          ? []
+          : ["echo early > early.txt", "echo one > one.txt", "outside.txt", "echo two > two.txt"],
+      );
+      expect(readFileSync(join(root, "outside.txt"), "utf8")).toBe("two\n");
+      expect(done.changes).toMatchObject([
+        { file: "early.txt", stepId: null },
+        { file: "one.txt", outOfScope: true },
+        { file: "outside.txt", outOfScope: true },
+        { file: "two.txt" },
+        { file: "outside.txt" },
+      ]);
+    },
+  );
+
+  test("starts every plan of a prompt that does not wait, and only of that one", async ({
+    open,
+    expect,
+  }) => {
+    const { app } = await open();
+    const direct = await app.request("prompt.submit", { text: "[large]", direct: true });
+    // The steps of the last plan would only take time.
+    const { plans, steps } = await app.until(
+      direct.promptId,
+      (prompt) => prompt.plans.length === 3 && !pending(prompt),
+    );
+    await app.request("prompt.cancel", { promptId: direct.promptId });
+    expect(plans.map(({ status }) => status)).toEqual(["approved", "approved", "approved"]);
+    expect(steps.every(({ status }) => status !== "proposed" && status !== "skipped")).toBe(true);
+    const next = await app.request("prompt.submit", { text: "[complete]", auto: true });
+    expect((await app.until(next.promptId, pending)).plans).toMatchObject([{ status: "pending" }]);
+  });
+
   test.for([false, true])(
     "asks for a tool of another MCP server before the plan, whatever rule was saved (auto: %s)",
     async (auto, { open, expect }) => {
@@ -476,14 +542,14 @@ describe.concurrent("a prompt", () => {
       number: 2,
       sessionId,
       answer: "resumed sonnet max",
-      chosen: { model: "sonnet", effort: "max", auto: true },
+      chosen: { model: "sonnet", effort: "max", auto: true, direct: false },
       ran: [{ model: "claude-sonnet-5-5", effort: "max" }],
     });
     const { prompts } = await app.request("prompt.list", {});
     expect(prompts.map(({ chosen, ran }) => [chosen, ran])).toEqual([
       [next.chosen, next.ran],
       [
-        { model: null, effort: null, auto: false },
+        { model: null, effort: null, auto: false, direct: false },
         [{ model: "claude-opus-5-5", effort: "medium" }],
       ],
     ]);

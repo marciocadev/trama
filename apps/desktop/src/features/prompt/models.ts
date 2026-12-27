@@ -64,10 +64,15 @@ export function levelOn(
 export const hasAuto = (models: readonly Model[], model: string | null): boolean =>
   models.find(({ value }) => value === model)?.auto ?? true;
 
-/** What the button of the prompt box says. Commands are only there when Trama does not ask. */
+/** What the button of the prompt box says: also what Trama does not ask, when there is something. */
 export function choiceLabel(
   models: readonly Model[],
-  { model, effort, auto }: { model: string | null; effort: Effort | null; auto: boolean },
+  {
+    model,
+    effort,
+    auto,
+    direct,
+  }: { model: string | null; effort: Effort | null; auto: boolean; direct: boolean },
 ): string {
   const chosen = models.find(({ value }) => value === model);
   const level = effortName(levelOn(models, model, effort));
@@ -75,7 +80,7 @@ export function choiceLabel(
     model === null && effort === null
       ? ["Default model and effort"]
       : [chosen?.name ?? "Default model", chosen?.efforts.length === 0 ? null : level];
-  if (auto && hasAuto(models, model)) parts.push("Auto");
+  if ((auto || direct) && hasAuto(models, model)) parts.push(direct ? "Right away" : "Auto");
   return parts.filter((part) => part !== null).join(" · ");
 }
 
@@ -110,8 +115,12 @@ export function describeSetup({
 }
 
 /** Who decided on the commands of a prompt, when the user had chosen auto mode. */
-export function describeAuto({ auto }: Pick<PromptSummary, "auto">): string | null {
+export function describeAuto({
+  auto,
+  chosen,
+}: Pick<PromptSummary, "auto" | "chosen">): string | null {
   if (auto === null) return null;
+  if (auto && chosen?.direct) return "Claude Code decided on commands by itself, from the start.";
   return auto
     ? "Claude Code decided on commands by itself, from the first approved step on."
     : "Auto mode was not available, so Trama asked about each command.";

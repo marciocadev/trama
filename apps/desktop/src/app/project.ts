@@ -212,6 +212,7 @@ export class Project {
       model: string | null;
       effort: Effort | null;
       auto: boolean;
+      direct: boolean;
       history: boolean;
       resume?: string;
     },
@@ -227,6 +228,7 @@ export class Project {
       ...(options.model ? { model: options.model } : {}),
       ...(options.effort ? { effort: options.effort } : {}),
       ...(options.auto ? { auto: true } : {}),
+      ...(options.direct ? { direct: true } : {}),
       ...(options.resume ? { resume: options.resume } : {}),
     });
     this.store.update({ selectedId: promptId });

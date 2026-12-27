@@ -479,6 +479,19 @@ describe("while Claude works", () => {
     expect(await detail().findByText(/^Claude Code decided on commands by itself/)).toBeTruthy();
   });
 
+  test("a prompt that starts right away shows its plan and asks nothing", async () => {
+    const { user, controller, backend } = await open();
+    const notify = vi.spyOn(backend, "notify");
+    act(() => controller.setDirect(true));
+    await user.keyboard("{Control>}n{/Control}Add a login{Enter}");
+    await waitFor(() => expect(notify).toHaveBeenCalledOnce());
+    expect(notify.mock.calls[0]?.[0]).not.toMatch(/plan|permission/);
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    fireEvent.click(node("Prompt P13"));
+    expect(await detail().findByText("Started without review, as you chose.")).toBeTruthy();
+    expect(detail().getByText(/by itself, from the start/)).toBeTruthy();
+  });
+
   test.each([
     [null, "Auto starts with the first step that you approve."],
     [true, "Claude Code did not approve this one by itself."],
@@ -489,7 +502,7 @@ describe("while Claude works", () => {
     const { graphs, selectedId } = controller.store.get().project?.store.get() ?? {};
     const prompt = graphs?.[selectedId ?? ""];
     if (!prompt) throw new Error("No prompt");
-    const chosen = { model: null, effort: null, auto: true };
+    const chosen = { model: null, effort: null, auto: true, direct: false };
     const { rerender } = render(<PermissionCard prompt={{ ...prompt, chosen, auto }} />, {
       wrapper: ({ children }) => (
         <ControllerProvider value={controller}>{children}</ControllerProvider>

@@ -48,6 +48,7 @@ import {
   decidePlan,
   planUndo,
   reviewChanges,
+  startDirectPlan,
   undoChanges,
 } from "@trama/core/decisions";
 import {
@@ -137,6 +138,7 @@ export class Engine {
       this.#respondError(id.data.id, "bad_request", z.prettifyError(request.error));
       return;
     }
+    this.#startDirectPlan();
     try {
       const data = await this.#dispatch(request.data);
       this.#send(Response, { id: request.data.id, ok: true, data });
@@ -176,13 +178,21 @@ export class Engine {
       if (!this.#db) this.#connect();
       return this.#describeProject();
     },
-    "prompt.submit": ({ text, images = [], model = null, effort = null, auto = false, resume }) => {
+    "prompt.submit": ({ text, images = [], model = null, effort = null, resume, ...choice }) => {
       const sessionId = resume ?? randomUUID();
       const { root } = this.#options;
-      const chosen = { model, effort, auto };
+      const { direct = false } = choice;
+      const chosen = { model, effort, auto: direct || (choice.auto ?? false), direct };
       const attached = { root, images };
       const promptId = createAppPrompt(this.#database, sessionId, text, chosen, attached);
-      this.#queue.push({ promptId, sessionId, resume: resume !== undefined, model, effort });
+      this.#queue.push({
+        promptId,
+        sessionId,
+        resume: resume !== undefined,
+        model,
+        effort,
+        direct,
+      });
       this.#startNext();
       return { promptId };
     },
@@ -441,7 +451,7 @@ export class Engine {
 
   /**
    * Sends what failed to Claude, when the user turned that on. It is only a message: the plan of the
-   * fix waits for the user, as any other. The attempts count from the last prompt that they wrote.
+   * fix waits for the user, unless the prompt that failed did not wait either. The attempts count from the last prompt that they wrote.
    */
   #sendFailure(promptId: string): void {
     const db = this.#database;
@@ -455,7 +465,7 @@ export class Engine {
     if (checked?.status !== "failed" || checked.filesChanged || this.#queue.length > 0) return;
     const { root } = this.#options;
     const { chosen } = setupsOf(db, promptId);
-    const { model, auto } = chosen ?? { model: null, auto: false };
+    const { model, auto, direct } = chosen ?? { model: null, auto: false, direct: false };
     const effort = Effort.nullable()
       .catch(null)
       .parse(chosen?.effort ?? null);
@@ -464,11 +474,11 @@ export class Engine {
       db,
       sessionId,
       fixMessage(checked),
-      { model, effort, auto },
+      { model, effort, auto, direct },
       { root, images: [] },
     );
     recordAttempt(db, id, attempt);
-    this.#queue.push({ promptId: id, sessionId, resume: true, model, effort });
+    this.#queue.push({ promptId: id, sessionId, resume: true, model, effort, direct });
   }
 
   /** Ends a prompt that Claude did not start. */
@@ -500,8 +510,16 @@ export class Engine {
     this.#publish();
   }
 
+  /** Before the app reads or hears anything, or it would show a plan that waits when it does not. */
+  #startDirectPlan(): void {
+    this.#guarded(() => {
+      if (this.#db && this.#active) startDirectPlan(this.#db, this.#active.promptId);
+    });
+  }
+
   /** Tells the app which prompts changed since the last time, and writes the ones that ended. */
   #publish(): void {
+    this.#startDirectPlan();
     this.#guarded(() => {
       if (!this.#db) return;
       const { prompts, touched } = touchedSince(this.#db, this.#touched);

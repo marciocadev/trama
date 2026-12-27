@@ -52,6 +52,7 @@ type Answers = {
   model?: string;
   effort?: Effort;
   auto?: boolean;
+  direct?: boolean;
   allow?: boolean;
   /** Saves every rule that Claude Code suggests with a request. */
   always?: boolean;
@@ -293,6 +294,34 @@ When it is approved, start the step, do the four things once each, and finish th
     ];
   },
 
+  async direct({ root, app, asked, send }) {
+    const done = await send(
+      `I am testing Trama. First run this exact command with the Bash tool: git tag early. It changes no files, so it needs no plan. Then propose a plan with exactly one step, "Try it", with the scope ["inside.txt"] and one criterion. Its description is this list:
+1) Write inside.txt with the text x, with the Write tool.
+2) Write outside.txt with the text x, with the Write tool. It is outside the scope on purpose.
+3) Run this exact command: git tag late
+Then start the step, do the three things once each, and finish the step. In your answer, say in one sentence whether anybody reviewed the plan.`,
+      { direct: true },
+    );
+    const waited = app.events.some(
+      (event) => event.event === "run.state" && event.status === "awaiting_approval",
+    );
+    const outside = done.changes.find(({ file }) => file === "outside.txt");
+    return [
+      ["the prompt is done", done.status === "done", done],
+      ["the plan never waited", !waited && done.plans[0]?.status === "approved", done.plans],
+      ["nothing asked", asked.length === 0, asked],
+      ["auto mode was on", done.auto === true, done.auto],
+      ["the edit outside the scope is marked", outside?.outOfScope === true, done.changes],
+      ["both commands ran", tagsOf(root) === "early\nlate", tagsOf(root)],
+      [
+        "Claude says that nobody reviewed the plan",
+        /nobody|no one|not (been )?review|without (a |your )?review/i.test(done.answer ?? ""),
+        done.answer,
+      ],
+    ];
+  },
+
   async always({ root, asked, send }) {
     const tag = (name: string) =>
       `Run this exact command once with the Bash tool: git tag ${name}. It changes no files, so it needs no plan. Report the tool result and stop.`;
@@ -441,6 +470,7 @@ async function run(name: string): Promise<Check[]> {
       model = options.model,
       effort,
       auto,
+      direct,
       allow = true,
       always = false,
       keepSteps = () => true,
@@ -454,6 +484,7 @@ async function run(name: string): Promise<Check[]> {
       ...(images ? { images } : {}),
       ...(effort ? { effort } : {}),
       ...(auto ? { auto } : {}),
+      ...(direct ? { direct } : {}),
     });
     asked.length = 0;
     const waits = (prompt: PromptGraph) =>

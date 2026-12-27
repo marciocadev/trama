@@ -127,8 +127,8 @@ const read = (file: string) => JSON.parse(readFileSync(join(plugin, file), "utf8
 const inPlugin = (value: string) => value.replaceAll("${CLAUDE_PLUGIN_ROOT}", plugin);
 const { hooks } = HooksFile.parse(read("hooks/hooks.json"));
 let toolCount = 0;
-/** What `manual` is called in the hooks, or `auto` after one of them changed it. */
-let mode = "default";
+/** What `manual` is called in the hooks, or `auto`, from the start or after one of them changed it. */
+let mode = flags["permission-mode"] === "auto" && !process.env.FAKE_NO_AUTO ? "auto" : "default";
 /** The rules of the user, such as `Bash(echo *)` or `Write`. */
 const SETTINGS = join(cwd, ".claude/settings.local.json");
 const Settings = z.object({ permissions: z.object({ allow: z.array(z.string()) }) });

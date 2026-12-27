@@ -238,11 +238,12 @@ describe("auto mode", () => {
   });
 
   /** A prompt of the app with an approved step that did not start. */
-  function approved({ auto = true, scope = ["docs/**"] } = {}) {
+  function approved({ auto = true, direct = false, scope = ["docs/**"] } = {}) {
     const project = createProject();
     const { db, root } = project;
     registerSession(db, SESSION, null);
-    const runId = createAppPrompt(db, SESSION, "Work", { model: null, effort: null, auto });
+    const chosen = { model: null, effort: null, auto, direct };
+    const runId = createAppPrompt(db, SESSION, "Work", chosen);
     beat(db, process.pid);
     const plan = project.propose([step("docs", { scope })]);
     project.approve(plan.planId);
@@ -312,6 +313,35 @@ describe("auto mode", () => {
         ? { permissionDecision: "allow" }
         : { permissionDecision: "deny", permissionDecisionReason: "Not there" },
     );
+  });
+
+  test("does not ask outside the scope when the prompt starts right away", async () => {
+    const { decision, db, root, stepId, request } = approved({ direct: true });
+    const outside = { ...write(root, "src/a.ts"), ...AUTO };
+    expect(await decision(outside)).toMatchObject({ permissionDecision: "deny" });
+    startStep(db, SESSION, stepId);
+    // Silent, so that Claude Code still protects its own files.
+    expect(await decision(outside)).toBeNull();
+    const closed = { ...write(root, ".trama/config.json"), ...AUTO };
+    expect(await decision(closed)).toMatchObject({ permissionDecision: "deny" });
+
+    const elsewhere = write(createFolder(), "a.ts");
+    for (const input of [
+      { ...write(root, ".env"), ...AUTO },
+      { ...elsewhere, ...AUTO },
+      { ...write(root, "src/a.ts"), permission_mode: "default" },
+    ]) {
+      const waiting = decision(input);
+      const asked = await request();
+      decidePermission(db, asked?.id ?? "", { allow: false, message: "Not there" });
+      expect(await waiting).toMatchObject({ permissionDecision: "deny" });
+    }
+  });
+
+  test("of a prompt that starts right away is known from the first tool on", async () => {
+    const { decision, isAuto } = approved({ direct: true });
+    await decision({ ...bash("ls"), ...AUTO });
+    expect(isAuto()).toBe(true);
   });
 
   test("blocks everything when the app is gone, because nothing else asks", async () => {

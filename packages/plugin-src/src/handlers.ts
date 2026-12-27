@@ -13,6 +13,7 @@ import {
   isInScope,
   isReadOnlyTool,
   isRunClosed,
+  isSensitive,
   isTramaPath,
   markDelivered,
   markUndosDelivered,
@@ -40,7 +41,7 @@ import {
   unfinishedSteps,
 } from "@trama/core";
 import { z } from "zod";
-import { NEXT_AFTER_DECISION } from "./next.ts";
+import { nextFor } from "./next.ts";
 import { RULES } from "./rules.ts";
 import { pollUntil } from "./wait.ts";
 
@@ -138,7 +139,7 @@ function userPromptSubmit({ db, root, input, runId }: Context): Output {
 
   for (const plan of undeliveredPlans(db, input.session_id)) {
     context.push(
-      `While you were not waiting, the user decided on a plan. ${NEXT_AFTER_DECISION[plan.status]}\n${JSON.stringify(plan)}`,
+      `While you were not waiting, the user decided on a plan. ${nextFor(db, plan)}\n${JSON.stringify(plan)}`,
     );
     markDelivered(db, plan.plan_id);
   }
@@ -158,7 +159,9 @@ function noteSetup({ db, input }: Context): void {
   if (model !== null || effort !== null) {
     recordRan(db, prompt, { model, effort: effort?.level ?? null });
   }
-  if (permission_mode !== null && choseAuto(db, session_id) && activeStep(db, session_id)) {
+  const chosen = setupsOf(db, prompt.id).chosen;
+  const counts = chosen?.auto && (chosen.direct || activeStep(db, session_id));
+  if (permission_mode !== null && counts) {
     recordAuto(db, prompt, permission_mode === "auto");
   }
 }
@@ -168,9 +171,15 @@ function choseAuto(db: Db, sessionId: string): boolean {
   return prompt !== null && setupsOf(db, prompt.id).chosen?.auto === true;
 }
 
+function choseDirect(db: Db, sessionId: string): boolean {
+  const prompt = currentPrompt(db, sessionId);
+  return prompt !== null && setupsOf(db, prompt.id).chosen?.direct === true;
+}
+
 /**
  * Whether this call is the one that turns auto mode on. Until the user has approved a step, commands
- * ask as always: one of them could change files, and no plan would explain it.
+ * ask as always: one of them could change files, and no plan would explain it. A prompt that starts
+ * right away is in auto mode already, and gets here only where Claude Code did not allow that.
  */
 function turnsAutoOn({ db, input }: Context): boolean {
   return (
@@ -226,6 +235,9 @@ async function preToolUse(context: Context): Promise<Output> {
   if (runId === null) {
     return isAuto ? decide("ask", `Outside the scope of the step "${step.title}"`) : null;
   }
+  // The user chose not to be asked, and the change is marked. Silent, so that Claude Code still
+  // checks its own protected files. It has to be on: in the manual mode a saved rule would answer.
+  if (isAuto && path !== null && !isSensitive(path) && choseDirect(db, sessionId)) return null;
   // In a run of the app "ask" is a denial, and with a silent hook a saved rule could allow the edit.
   const answer = await askInTrama(context, []);
   if (answer === null) return decide("deny", "Nobody answered in Trama, so this edit was blocked.");

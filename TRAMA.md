@@ -30,7 +30,7 @@ O repositório é um monorepo com o **app** (Tauri 2) e o **plugin** do Claude C
 
 ### Fora da v1
 
-Editor de código, terminal embutido, outros agentes além do Claude Code, contas ou sincronização em nuvem, ditado por voz, versão mobile, aprovação automática de planos.
+Editor de código, terminal embutido, outros agentes além do Claude Code, contas ou sincronização em nuvem, ditado por voz, versão mobile, aprovação automática de planos de planos sem escolha explícita do usuário.
 
 ## 2. Arquitetura
 

@@ -18,7 +18,7 @@ import {
   startStep,
 } from "@trama/core";
 import { z } from "zod";
-import { NEXT_AFTER_DECISION } from "./next.ts";
+import { nextFor } from "./next.ts";
 import { pollUntil } from "./wait.ts";
 
 type Extra = RequestHandlerExtra<ServerRequest, ServerNotification>;
@@ -133,9 +133,12 @@ async function waitForDecision(
       },
     },
   );
-  if (!decided) return { plan_id: planId, status: "pending", next: NEXT_AFTER_DECISION.pending };
+  if (!decided) {
+    const waiting = reportPlan(db, planId);
+    return { plan_id: planId, status: "pending", next: nextFor(db, waiting) };
+  }
   markDelivered(db, planId);
-  return { ...decided, next: NEXT_AFTER_DECISION[decided.status] };
+  return { ...decided, next: nextFor(db, decided) };
 }
 
 async function reportProgress(extra: Extra, seconds: number): Promise<void> {

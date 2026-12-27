@@ -34,6 +34,8 @@ const Stored = z.object({
   effort: Effort.nullable().catch(null).default(null),
   /** Whether Claude Code decides on commands. Only a clear yes turns it on. */
   auto: z.boolean().catch(false).default(false),
+  /** Whether plans start without waiting for the user. Only a clear yes turns it on. */
+  direct: z.boolean().catch(false).default(false),
   historyOpen: z.boolean().default(false),
   /** Whether the app looks for a newer version by itself. */
   findUpdates: z.boolean().catch(true).default(true),
