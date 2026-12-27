@@ -31,6 +31,7 @@ export function PermissionCard({ prompt }: { prompt: PromptGraph }) {
 /** Why a command asks, although the user left commands to Claude Code. */
 function whyInAuto({ chosen, auto }: PromptGraph): string | null {
   if (!chosen?.auto) return null;
+  if (auto === null && chosen.direct) return null;
   if (auto === null) return "Auto starts with the first step that you approve.";
   return auto
     ? "Claude Code did not approve this one by itself."

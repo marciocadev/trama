@@ -1,17 +1,21 @@
 import { describe, expect, test } from "vitest";
+import { startDirectPlan } from "../src/decisions.ts";
 import {
   createAppPrompt,
   type Db,
   finishPrompt,
+  getPlan,
   getPrompt,
   readGraph,
   recordAuto,
   recordRan,
+  reportPlan,
   setupsOf,
   touchedSince,
 } from "../src/index.ts";
-import { createProject, SESSION } from "./project.ts";
+import { createProject, SESSION, step } from "./project.ts";
 
+const NOTHING = { model: null, effort: null, auto: false, direct: false };
 const HIGH = { model: "claude-opus-5-5", effort: "high" };
 const MAX = { ...HIGH, effort: "max" };
 
@@ -23,14 +27,14 @@ function ran(db: Db, promptId: string, setup: typeof HIGH): void {
 describe("the model and the level of a prompt", () => {
   test("keep what the user chose, also when it was nothing", () => {
     const { db } = createProject();
-    const chosen = { model: "opus", effort: "max", auto: true };
+    const chosen = { model: "opus", effort: "max", auto: true, direct: false };
     expect(setupsOf(db, createAppPrompt(db, SESSION, "One", chosen))).toEqual({
       chosen,
       ran: [],
       auto: null,
     });
     expect(setupsOf(db, createAppPrompt(db, SESSION, "Two"))).toEqual({
-      chosen: { model: null, effort: null, auto: false },
+      chosen: { model: null, effort: null, auto: false, direct: false },
       ran: [],
       auto: null,
     });
@@ -74,6 +78,28 @@ describe("the model and the level of a prompt", () => {
       JSON.stringify({ model: "opus", effort: null }),
     );
     expect(setupsOf(db, promptId)).toMatchObject({ chosen: { auto: false }, auto: true });
+  });
+
+  test("start a plan without the user only when they chose that", () => {
+    const { db, propose } = createProject();
+    const submit = (direct: boolean) =>
+      createAppPrompt(db, SESSION, "Work", { ...NOTHING, auto: direct, direct });
+    const waits = submit(false);
+    const first = propose([step("one")]);
+    startDirectPlan(db, waits);
+    expect(getPlan(db, first.planId).status).toBe("pending");
+
+    const starts = submit(true);
+    startDirectPlan(db, starts);
+    const second = propose([step("one"), step("two", { depends_on: ["one"] })]);
+    startDirectPlan(db, starts);
+    startDirectPlan(db, starts);
+    expect(reportPlan(db, second.planId)).toMatchObject({
+      status: "approved",
+      left_out: [],
+      steps: [{ status: "approved" }, { status: "approved" }],
+    });
+    expect(getPrompt(db, starts)?.status).toBe("running");
   });
 
   test("need no new version of the database", () => {

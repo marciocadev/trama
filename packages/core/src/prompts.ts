@@ -34,7 +34,7 @@ export function createAppPrompt(
   db: Db,
   sessionId: string,
   text: string,
-  chosen: Chosen = { model: null, effort: null, auto: false },
+  chosen: Chosen = { model: null, effort: null, auto: false, direct: false },
   attached: { root: string; images: readonly PromptImage[] } | null = null,
 ): string {
   return transaction(db, () => {

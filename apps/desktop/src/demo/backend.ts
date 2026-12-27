@@ -11,6 +11,7 @@
  *   stopped       the engine ended by itself
  *   no_node       a project in WSL, which has no Node to run the engine
  *   running       the plan is approved, and the steps go one after the other
+ *   direct        a prompt whose plan starts without waiting for the user
  *   permission    the same, and Claude asks for permission
  *   tool          a tool of an MCP server asks before there is a plan
  *   done          finished, with changes to review and some outside the plan
@@ -31,6 +32,7 @@ const DEMO_CHECKS = { ...NO_CHECKS, command: DEMO_COMMAND };
 
 const SCENES: readonly string[] = [
   "running",
+  "direct",
   "permission",
   "tool",
   "done",

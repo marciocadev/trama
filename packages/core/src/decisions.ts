@@ -12,6 +12,7 @@ import {
   findStep,
   getPlan,
   type Plan,
+  plansOf,
   recordAsked,
   stepsOfPlan,
 } from "./plans.ts";
@@ -20,6 +21,7 @@ import type { Asked } from "./protocol.ts";
 import { writeFeedback } from "./revision.ts";
 import { isInScope } from "./scope.ts";
 import { recordEvent } from "./sessions.ts";
+import { setupsOf } from "./setups.ts";
 
 export { closeTerminalPrompt, planUndo, undoChanges } from "./undo.ts";
 
@@ -55,6 +57,18 @@ export function decidePlan(db: Db, planId: string, decision: Decision): void {
         decision satisfies never;
     }
   });
+}
+
+/**
+ * Starts the plan that waits in a prompt that the user sent to start right away. The user decided
+ * that with the prompt, in the app. Nothing that Claude can call writes that choice.
+ */
+export function startDirectPlan(db: Db, promptId: string): void {
+  if (!setupsOf(db, promptId).chosen?.direct) return;
+  const plan = plansOf(db, promptId).find(({ status }) => status === "pending");
+  if (!plan) return;
+  const stepIds = stepsOfPlan(db, plan.id).map(({ id }) => id);
+  decidePlan(db, plan.id, { kind: "approve", stepIds, droppedCriteria: [] });
 }
 
 /** Keeps what the user asked for, and returns the text of it for Claude. */

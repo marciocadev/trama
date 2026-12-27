@@ -59,6 +59,7 @@ export const Request = z.discriminatedUnion("op", [
     model: ModelValue.optional(),
     effort: Effort.optional(),
     auto: z.boolean().optional(),
+    direct: z.boolean().optional(),
     resume: z.uuid().optional(),
   }),
   z.object({ id, op: z.literal("prompt.cancel"), promptId: z.string() }),
@@ -167,6 +168,8 @@ export type Setup = z.infer<typeof Setup>;
 export const Chosen = Setup.extend({
   /** Whether Claude Code may decide on commands, once an approved step starts. */
   auto: z.boolean().default(false),
+  /** Whether plans start without waiting for the user. It includes `auto`, from the beginning. */
+  direct: z.boolean().default(false),
 });
 export type Chosen = z.infer<typeof Chosen>;
 
@@ -190,8 +193,9 @@ export const PromptSummary = z.object({
    */
   ran: z.array(Setup),
   /**
-   * Whether auto mode was on while Claude worked on a step. False when it was chosen and Claude Code
-   * did not allow it, and null when it was not chosen or no step has started.
+   * Whether auto mode was on while Claude worked on a step, or since the first tool of a `direct`
+   * prompt. False when it was chosen and Claude Code did not allow it, and null when it was not
+   * chosen or nothing of that has happened yet.
    */
   auto: z.boolean().nullable(),
 });

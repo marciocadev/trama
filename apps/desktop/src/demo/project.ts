@@ -55,10 +55,11 @@ const FAILED_OUTPUT = `✔ sends a link that expires (41 ms)
     at test/reset.test.ts:58:31
 
 3 tests, 2 passed, 1 failed`;
+const LOGIN_PROMPT = "Create a login endpoint with JWT and protect the admin routes.";
 const PASSED_OUTPUT = "✔ 3 tests passed (102 ms)";
 /** What Claude Code runs without a choice, in this demonstration. */
 const DEFAULTS = { model: "opus", effort: "medium" };
-const NOTHING: Chosen = { model: null, effort: null, auto: false };
+const NOTHING: Chosen = { model: null, effort: null, auto: false, direct: false };
 const NEWEST: Record<string, string> = {
   opus: "claude-opus-5-6",
   sonnet: "claude-sonnet-5-6",
@@ -112,7 +113,7 @@ function usageOf({ number, ran }: Pick<PromptGraph, "number" | "ran">, seconds: 
 }
 
 /** What the last prompt of the project shows. */
-export type Scene = "plan" | "running" | "permission" | "tool" | "done" | "large";
+export type Scene = "plan" | "running" | "direct" | "permission" | "tool" | "done" | "large";
 type Options = {
   emit: (event: Event) => void;
   empty: boolean;
@@ -256,8 +257,8 @@ export class DemoProject {
     };
   }
 
-  submit({ text, images = [], model, effort, auto = false, resume }: Submission) {
-    const chosen = { model: model ?? null, effort: effort ?? null, auto };
+  submit({ text, images = [], model, effort, auto = false, direct = false, resume }: Submission) {
+    const chosen = { model: model ?? null, effort: effort ?? null, auto: auto || direct, direct };
     const prompt = this.#add(text, {
       images: images.length,
       chosen,
@@ -543,7 +544,7 @@ export class DemoProject {
   /** Puts the last prompt in the middle of something. */
   #play(scene: Scene): void {
     if (scene === "done") {
-      const chosen = { model: "opus", effort: "high", auto: false };
+      const chosen = { model: "opus", effort: "high", auto: false, direct: false };
       const prompt = this.#add(RESET_PROMPT, { status: "running", chosen, ran: [setupOf(chosen)] });
       this.#propose(prompt.id, resetPlan(lastStepOf(10)), "approved");
       this.#setSteps(prompt.id, () => ({ status: "approved" }));
@@ -567,11 +568,13 @@ export class DemoProject {
       });
       return;
     }
+    if (scene === "direct") {
+      this.submit({ text: LOGIN_PROMPT, direct: true });
+      return;
+    }
     const isLarge = scene === "large";
     const prompt = this.#add(
-      isLarge
-        ? "Move every module to the new interface."
-        : "Create a login endpoint with JWT and protect the admin routes.",
+      isLarge ? "Move every module to the new interface." : LOGIN_PROMPT,
       // Not from the app: that one would hold back every prompt sent from here.
       {
         source: "terminal",
@@ -587,8 +590,7 @@ export class DemoProject {
     this.#propose(prompt.id, isLarge ? largePlan(60) : LOGIN_PLAN, "pending");
     void this.#afterPlan(prompt.id, scene === "permission");
     if (scene === "plan") return;
-    const stepIds = this.#get(prompt.id).steps.map(({ id }) => id);
-    this.decide(planIdOf(prompt.id, 1), { kind: "approve", stepIds, droppedCriteria: [] });
+    this.#approveAll(prompt.id);
   }
 
   /** The prompts of the app run one at a time. */
@@ -624,8 +626,15 @@ export class DemoProject {
       return;
     }
     this.#propose(id, LOGIN_PLAN, "pending");
-    this.#change(id, { status: "awaiting_approval" });
-    await this.#afterPlan(id, true);
+    if (!chosen?.direct) this.#change(id, { status: "awaiting_approval" });
+    const work = this.#afterPlan(id, true);
+    if (chosen?.direct) this.#approveAll(id);
+    await work;
+  }
+
+  #approveAll(promptId: string): void {
+    const stepIds = this.#get(promptId).steps.map(({ id }) => id);
+    this.decide(planIdOf(promptId, 1), { kind: "approve", stepIds, droppedCriteria: [] });
   }
 
   /** Claude looks something up before it proposes the plan. */
@@ -708,7 +717,8 @@ export class DemoProject {
       this.#work(promptId, ordinal);
       await this.#wait(promptId, 300);
     }
-    await this.#answer(promptId, "Everything you approved is done, and the tests pass.", "done");
+    const what = chosen?.direct ? "Every step" : "Everything you approved";
+    await this.#answer(promptId, `${what} is done, and the tests pass.`, "done");
   }
 
   async #askPermissions(promptId: string): Promise<void> {
@@ -751,6 +761,8 @@ export class DemoProject {
         beforeStep: false,
       },
     ];
+    // When the plan did not wait, nothing here asks.
+    if (this.#get(promptId).chosen?.direct) return;
     // In auto mode only the edit outside the scope of the step asks.
     const asked = requests.filter(({ edit }) => edit !== null || !this.#get(promptId).auto);
     this.#change(promptId, { permissions: asked });

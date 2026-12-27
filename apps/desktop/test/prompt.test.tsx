@@ -116,7 +116,7 @@ describe("prompt box", () => {
     expect(new Controller(backend, storage).draft()).toBe("For the api");
   });
 
-  const setup = () => screen.getByRole("button", { name: /^Model, effort and commands: / });
+  const setup = () => screen.getByRole("button", { name: /^Model, effort, plan and commands: / });
   const choice = (name: RegExp) => screen.getByRole("menuitemradio", { name });
   const sent = (send: { mock: { calls: unknown[][] } }) =>
     send.mock.calls.map(([, request]) => request);
@@ -236,6 +236,42 @@ describe("prompt box", () => {
     );
   });
 
+  test("the user may let plans start right away, with auto mode, and go back", async () => {
+    const { user, box, backend, storage } = await open();
+    const send = vi.spyOn(backend, "send");
+    await user.click(setup());
+    expect(choice(/^Review first/).ariaChecked).toBe("true");
+    await user.click(choice(/^Start right away/));
+    expect(setup().textContent).toBe("Default model and effort · Right away");
+    expect(new Controller(backend, storage).store.get().settings.direct).toBe(true);
+    await user.click(setup());
+    expect(choice(/^Auto/).ariaChecked).toBe("true");
+    expect(choice(/^Ask me/).matches(":disabled")).toBe(true);
+    await user.keyboard("{Escape}");
+    await user.type(box(), "Hi{Enter}");
+    await waitFor(() =>
+      expect(sent(send)).toContainEqual({
+        id: expect.any(Number),
+        op: "prompt.submit",
+        text: "Hi",
+        auto: true,
+        direct: true,
+      }),
+    );
+    await user.click(setup());
+    await user.click(choice(/^Haiku 4\.5/));
+    expect(setup().textContent).toBe("Haiku 4.5");
+    await user.click(setup());
+    expect(choice(/^Start right away/).textContent).toContain("Not in Haiku 4.5.");
+    expect(choice(/^Review first/).ariaChecked).toBe("true");
+    await user.click(choice(/^Review first/));
+    // What the user had chosen for commands is still there.
+    expect(new Controller(backend, storage).store.get().settings).toMatchObject({
+      direct: false,
+      auto: false,
+    });
+  });
+
   test("a model without auto mode asks, and says so", async () => {
     const { user, box, backend } = await open();
     const send = vi.spyOn(backend, "send");
@@ -262,16 +298,17 @@ describe("prompt box", () => {
     const { user } = await open();
     act(() => setup().focus());
     await user.keyboard("{ArrowDown}");
-    const columns = screen.getAllByRole("group").slice(-4);
+    const columns = screen.getAllByRole("group").slice(-5);
     expect(columns.map((group) => group.getAttribute("aria-label"))).toEqual([
       "Model",
-      "Commands",
+      "Plan",
       "Earlier versions",
       "Effort",
+      "Commands",
     ]);
     expect(document.activeElement).toBe(choice(/^Default model/));
     await user.keyboard("{End}");
-    expect(document.activeElement).toBe(choice(/^Max/));
+    expect(document.activeElement).toBe(choice(/^Auto/));
     // Sideways, to what is chosen in the other column, or to its first item.
     await user.keyboard("{ArrowLeft}");
     expect(document.activeElement).toBe(choice(/^Opus 5\.5/));
@@ -279,12 +316,12 @@ describe("prompt box", () => {
     expect(document.activeElement).toBe(choice(/^Default model/));
     await user.keyboard("{ArrowLeft}{ArrowRight}{ArrowRight}");
     expect(document.activeElement).toBe(choice(/^Default effort/));
-    await user.keyboard("{End}{ArrowUp}{Enter}");
+    await user.keyboard("{End}{ArrowUp}{ArrowUp}{ArrowUp}{Enter}");
     expect(setup().textContent).toBe("Default model · Extra high");
     expect(document.activeElement).toBe(setup());
   });
 
-  test("the keyboard reaches the commands below the models, and leaves them sideways", async () => {
+  test("the keyboard reaches the plan below the models, and leaves them sideways", async () => {
     const { user } = await open();
     act(() => setup().focus());
     await user.keyboard("{ArrowDown}{ArrowRight}{ArrowLeft}");
@@ -293,8 +330,8 @@ describe("prompt box", () => {
       /^Sonnet 5\.6/,
       /^Fable 5\.2/,
       /^Haiku 5\.5/,
-      /^Ask me/,
-      /^Auto/,
+      /^Review first/,
+      /^Start right away/,
     ]) {
       await user.keyboard("{ArrowDown}");
       expect(document.activeElement).toBe(choice(name));
@@ -302,7 +339,7 @@ describe("prompt box", () => {
     await user.keyboard("{ArrowRight}");
     expect(document.activeElement).toBe(choice(/^Opus 5\.5/));
     await user.keyboard("{ArrowUp}{Enter}");
-    expect(setup().textContent).toBe("Default model and effort · Auto");
+    expect(setup().textContent).toBe("Default model and effort · Right away");
   });
 });
 

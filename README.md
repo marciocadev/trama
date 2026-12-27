@@ -6,12 +6,13 @@ Trama is a desktop app for Claude Code. You write a prompt, see how Claude split
 
 - **See the plan before the code.** Each step shows which part of your prompt it comes from, or that Claude inferred it, and why.
 - **Decide before Claude edits.** Approve everything or only some steps, ask for changes, or reject the plan. Shell commands ask for your permission too, unless you choose Auto. The tools of other MCP servers ask until a step is approved, except the ones that you marked as only reading.
+- **Or let it start right away.** With "Start right away", the plan does not wait: you follow it while Claude works, review the code at the end and undo what you do not want. Commands run as with Auto, and an edit outside a step is marked instead of asking. "Review first" is how Trama starts. What a command does outside the project, such as a push, cannot be undone.
 - **Show what you mean.** Paste a screenshot in the prompt box or in a reply, drop it there, or choose a file. The images stay with the prompt, and never go to the repository.
 - **Choose how much Claude thinks.** The prompt box has the models that your Claude Code offers, with their versions, and the effort level. Each prompt says which ones it ran with.
-- **Choose who decides on commands.** With "Ask me", you answer each command in the app, once or always for that kind of command. With "Auto", Claude Code decides, once you approve a step. The plan and the edits outside it still ask you. Auto is not a guarantee of safety: a command that it lets through can change files outside the plan, and Trama shows them as out of scope.
+- **Choose who decides on commands.** With "Ask me", you answer each command in the app, once or always for that kind of command. With "Auto", Claude Code decides, once you approve a step. With "Review first", the plan and the edits outside it still ask you. Auto is not a guarantee of safety: a command that it lets through can change files outside the plan, and Trama shows them as out of scope.
 - **Read the code without leaving.** The **Code** tab has the files of the project, and marks the ones that a prompt changed. Beside each line is the step that wrote it, and on the right, why. `Ctrl+P` finds a file by its name from any tab, and `Ctrl+/` lists every shortcut (`⌘P` and `⌘/` on a Mac).
 - **Find out why a file changed.** Each step has the files it wrote, their diffs and how its criteria were checked. Changes outside the plan stand out, and any file opens in your editor at the line that changed.
-- **Comment on lines of the code.** Click on the number of a line, in a diff or in the Code tab, or drag over many. The comments wait beside the reply box, also when you close the app, and go to Claude in one message with the file, the lines and the code of each. The answer is a new plan to approve.
+- **Comment on lines of the code.** Click on the number of a line, in a diff or in the Code tab, or drag over many. The comments wait beside the reply box, also when you close the app, and go to Claude in one message with the file, the lines and the code of each. The answer is a new plan.
 - **Know what a prompt used.** Each one says how long Claude worked, the tokens of each model and an estimated cost. "Usage…" in the "…" menu adds up the week and the month of the project.
 - **Undo what you do not want.** Put back a whole step or one of its files. Trama shows what will happen first, and never writes over a file that changed since.
 
@@ -89,7 +90,7 @@ To update the plugin later, run `claude plugin update trama@trama`. If something
 Claude says how it checked each step. To see for yourself, choose **Checks…** in the "…" menu and write the command that checks the project, such as `pnpm test`. Trama runs it when a prompt that changed files ends, also one from the terminal, and the prompt shows whether it passed, with the output.
 
 - The command runs on your computer without asking each time. It stays in the settings of the app, so a repository that you clone cannot set it.
-- When it fails, **Ask Claude to fix it** writes the reply, and you send it. **Send failures to Claude by itself** also sends it, up to the number of times that you choose. You still approve each plan.
+- When it fails, **Ask Claude to fix it** writes the reply, and you send it. **Send failures to Claude by itself** also sends it, up to the number of times that you choose. You still approve each plan, unless you sent the prompt with "Start right away".
 - It stops at a time limit, or when you choose **Stop**. The next prompt waits until it ends.
 
 ## The history of a project

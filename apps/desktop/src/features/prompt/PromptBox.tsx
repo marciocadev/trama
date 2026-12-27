@@ -196,17 +196,18 @@ function ProjectMenu() {
   );
 }
 
-/** The model, the effort level and who decides on commands, for the next prompt or reply. */
+/** The model, the effort level, and who decides on plans and commands, for the next prompt or reply. */
 function SetupMenu() {
   const controller = useController();
-  const { model, effort, auto } = useApp().settings;
+  const { model, effort, auto, direct } = useApp().settings;
   const { prompts, models: offered } = useProject();
   const models = modelsToChoose(offered, model);
   const chosen = models.find(({ value }) => value === model);
   const level = levelOn(models, model, effort);
   const last = lastDefaults(prompts, model);
-  const label = choiceLabel(models, { model, effort, auto });
+  const label = choiceLabel(models, { model, effort, auto, direct });
   const canAuto = hasAuto(models, model);
+  const isDirect = direct && canAuto;
   const choose = ({ value, name }: Model) => ({
     key: value,
     label: name,
@@ -215,8 +216,8 @@ function SetupMenu() {
   });
   return (
     <Menu
-      label={`Model, effort and commands: ${label}`}
-      title="Model, effort and commands"
+      label={`Model, effort, plan and commands: ${label}`}
+      title="Model, effort, plan and commands"
       align="end"
       className={classes(MENU_PILL, "shrink-0")}
       items={[
@@ -232,25 +233,25 @@ function SetupMenu() {
           .filter(({ earlier }) => !earlier)
           .map((offer) => ({ ...choose(offer), group: "Model" })),
         {
-          key: "ask",
-          label: "Ask me",
-          detail: "You answer each one in Trama.",
-          group: "Commands",
+          key: "review",
+          label: "Review first",
+          detail: "Claude waits until you approve the plan.",
+          group: "Plan",
           below: true,
-          checked: !(auto && canAuto),
-          onSelect: () => controller.setAuto(false),
+          checked: !isDirect,
+          onSelect: () => controller.setDirect(false),
         },
         {
-          key: "auto",
-          label: "Auto",
+          key: "direct",
+          label: "Start right away",
           detail:
             chosen && !canAuto
               ? `Not in ${chosen.name}.`
-              : "Claude Code decides, once you approve a step. The plan and edits outside it still ask you.",
-          group: "Commands",
-          checked: auto && canAuto,
+              : "You see the plan while Claude works, with Auto on. Edits outside a step are marked, and do not ask.",
+          group: "Plan",
+          checked: isDirect,
           disabled: !canAuto,
-          onSelect: () => controller.setAuto(true),
+          onSelect: () => controller.setDirect(true),
         },
         ...models
           .filter(({ earlier }) => earlier)
@@ -269,6 +270,30 @@ function SetupMenu() {
             onSelect: () => controller.setEffort(value),
           };
         }),
+        {
+          key: "ask",
+          label: "Ask me",
+          detail: isDirect ? "Only with Review first." : "You answer each one in Trama.",
+          group: "Commands",
+          below: true,
+          checked: !(isDirect || (auto && canAuto)),
+          disabled: isDirect,
+          onSelect: () => controller.setAuto(false),
+        },
+        {
+          key: "auto",
+          label: "Auto",
+          detail:
+            chosen && !canAuto
+              ? `Not in ${chosen.name}.`
+              : isDirect
+                ? "Claude Code decides, from the start."
+                : "Claude Code decides, once you approve a step. The plan and edits outside it still ask you.",
+          group: "Commands",
+          checked: isDirect || (auto && canAuto),
+          disabled: !canAuto,
+          onSelect: () => controller.setAuto(true),
+        },
       ]}
     >
       {label}

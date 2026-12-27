@@ -43,6 +43,8 @@ export type ClaudeTurn = {
   /** Null leaves it to Claude Code, as the level does. */
   model: string | null;
   effort: Effort | null;
+  /** Starts in auto mode. Where that is not available, Claude Code starts in the manual one. */
+  direct: boolean;
 };
 
 export type RunResult =
@@ -128,7 +130,7 @@ export class ClaudeRun {
       ...(turn.images.length > 0 ? ["--input-format", "stream-json"] : []),
       ...["--plugin-dir", this.#plugin],
       ...[turn.resume ? "--resume" : "--session-id", turn.sessionId],
-      ...["--permission-mode", "manual"],
+      ...["--permission-mode", turn.direct ? "auto" : "manual"],
       ...["--disallowedTools", "AskUserQuestion"],
       ...(turn.model ? ["--model", turn.model] : []),
       ...(turn.effort ? ["--effort", turn.effort] : []),

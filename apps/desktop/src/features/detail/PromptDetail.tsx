@@ -11,7 +11,7 @@ import { Panel, Section } from "./DetailPanel.tsx";
 
 export function PromptDetail({ prompt }: { prompt: PromptGraph }) {
   const streamed = useProject(({ live }) => live[prompt.id]?.text ?? "");
-  const { status, failure, permissions, plans, source, usage } = prompt;
+  const { status, failure, permissions, plans, source, usage, chosen } = prompt;
   const answer = prompt.answer ?? streamed.trim();
   const plan = plans.at(-1);
   const setup = describeSetup(prompt);
@@ -32,6 +32,9 @@ export function PromptDetail({ prompt }: { prompt: PromptGraph }) {
       {plan?.summary && (
         <Section title="Plan">
           <p className="break-words text-ink-2 select-text">{plan.summary}</p>
+          {chosen?.direct && plan.status === "approved" && (
+            <p className="mt-1.5 text-small text-ink-3">Started without review, as you chose.</p>
+          )}
         </Section>
       )}
       <AskedFor prompt={prompt} />
