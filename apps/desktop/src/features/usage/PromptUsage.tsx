@@ -1,11 +1,22 @@
-import type { Usage } from "@trama/core/protocol";
+import type { StepView, Usage } from "@trama/core/protocol";
 import { useId } from "react";
 import { useController } from "../../app/controller.ts";
+import { CostParts } from "./CostParts.tsx";
+import { CostTable } from "./CostTable.tsx";
 import { UsageTable } from "./UsageTable.tsx";
-import { duration, totalPrice } from "./words.ts";
+import { addUp, duration, ESTIMATE, totalPrice } from "./words.ts";
 
 /** What one prompt used. What is not known is left out. */
-export function PromptUsage({ usage: { worked, models } }: { usage: Usage }) {
+export function PromptUsage({
+  promptId,
+  steps,
+  usage,
+}: {
+  promptId: string;
+  steps: readonly StepView[];
+  usage: Usage;
+}) {
+  const { worked, models, parts } = usage;
   const { showUsage } = useController();
   const cost = totalPrice(models);
   const title = useId();
@@ -15,11 +26,14 @@ export function PromptUsage({ usage: { worked, models } }: { usage: Usage }) {
         Usage
       </h3>
       <p className="text-ink-2">Claude worked for {duration(worked)}.</p>
-      {models.length > 0 && <UsageTable models={models} />}
+      {parts.length > 0 ? (
+        <CostTable models={addUp(parts)} />
+      ) : (
+        models.length > 0 && <UsageTable models={models} />
+      )}
+      <CostParts promptId={promptId} steps={steps} parts={parts} />
       <p className="flex flex-wrap items-baseline justify-between gap-x-3 text-small text-ink-3">
-        <span title="An estimate of Claude Code, from its own list of prices. With a subscription, you do not pay this amount.">
-          {cost && `Estimated cost: ${cost}`}
-        </span>
+        <span title={ESTIMATE}>{cost && `Estimated cost: ${cost}`}</span>
         <button
           type="button"
           onClick={() => showUsage(true)}

@@ -9,10 +9,12 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
   - `authors.ts` tells who wrote each line of a file. It has no Node imports, because the demonstration uses it.
   - `revision.ts` compares a plan with the one that the user sent back. No Node imports either.
   - `checks.ts` keeps how the checks of the project ended, and `fix.ts` writes the message for Claude. No Node imports in `fix.ts`.
+  - `costs.ts` divides the cost of a prompt between its plan, its steps and the rest. A new model needs its price there.
   - `history.ts` writes and reads `.trama/history`. What it imports never authorises an edit.
 - `packages/plugin-src`: sources of the MCP server (`mcp.ts`) and of the hooks (`hook.ts`).
 - `plugin`: the published plugin. `plugin/dist` is generated and committed.
 - `packages/engine`: one Node process per open project. Starts `claude` and serves the app (`docs/protocol.md`).
+  - `src/meter.ts` follows which step each answer of the API worked on.
   - `src/command.ts` runs the command that checks a project. It comes from the settings of the app, never from the project.
   - `test/fake-claude.ts` replaces Claude in the tests and runs the real hooks and MCP server.
 - `scripts/simulate-app.ts`: drives the engine with the real `claude`.
@@ -30,7 +32,7 @@ Trama is a desktop app (Tauri 2) and a Claude Code plugin. The user writes a pro
   - `src/features/comments` shows what the user writes about lines of the code. `src/lib/comments.ts` finds the lines again and writes the message for Claude.
   - `src/features/images` shows the images of a prompt. `src/app/images.ts` has the ones that were not sent, and `src/lib/images.ts` makes them ready for Claude.
   - `src/lib/drops.ts` and `src-tauri/src/drops.rs` give the page the files that are dropped on Linux, where WebKit hides them.
-  - `src/features/usage` shows the time, the tokens and the estimated cost of a prompt and of the project.
+  - `src/features/usage` shows the time, the tokens and the estimated cost of a prompt, of its steps and of the project.
   - `src/features/checks` shows how the checks of the project ended, and asks for their command.
   - `src/features/code` shows the files, their code and which step wrote each line. Only its `monaco.ts` knows Monaco, and loads with the tab or with a diff.
   - `src-tauri/src/wsl.rs` starts the engine inside WSL, and `login.sh` finds the user's `PATH`.

@@ -1,7 +1,7 @@
 import type { ModelUsage } from "@trama/core/protocol";
 import { fullCount, price, shortCount } from "./words.ts";
 
-const COLUMNS = [
+export const COLUMNS = [
   { key: "input", label: "Input" },
   { key: "cacheRead", label: "Cache read" },
   { key: "cacheWrite", label: "Cache write" },

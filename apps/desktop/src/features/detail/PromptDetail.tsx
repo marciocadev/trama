@@ -38,7 +38,7 @@ export function PromptDetail({ prompt }: { prompt: PromptGraph }) {
         </Section>
       )}
       <AskedFor prompt={prompt} />
-      {usage && <PromptUsage usage={usage} />}
+      {usage && <PromptUsage promptId={prompt.id} steps={prompt.steps} usage={usage} />}
       <p className="text-small text-ink-3">
         {prompt.attempt === null
           ? `Sent from ${source === "app" ? "Trama" : "the terminal"}, `

@@ -47,7 +47,14 @@ const used = (times: number, name = "Opus 5.6") => {
 function run(db: Db, total: Spent[] | null, more: Partial<Run> = {}, sessionId = SESSION): string {
   const promptId = createAppPrompt(db, sessionId, "Go");
   const now = Date.now();
-  recordUsed(db, promptId, { startedAt: now, endedAt: now, spent: total, addsUp: true, ...more });
+  recordUsed(db, promptId, {
+    startedAt: now,
+    endedAt: now,
+    spent: total,
+    responses: [],
+    addsUp: true,
+    ...more,
+  });
   finishPrompt(db, promptId, { kind: "completed", answer: "Done" });
   return promptId;
 }
@@ -75,7 +82,7 @@ describe("the tokens and the cost of a prompt", () => {
     const terminal = prompt();
     finishPrompt(db, terminal, { kind: "completed", answer: null });
     expect(usageOf(db, terminal)).toBeNull();
-    expect(usageOf(db, run(db, [spent(5)]))).toEqual({ worked: 0, models: [] });
+    expect(usageOf(db, run(db, [spent(5)]))).toEqual({ worked: 0, models: [], parts: [] });
     expect(modelsOf(db, run(db, [spent(6)]))).toEqual([used(1)]);
   });
 
@@ -119,6 +126,26 @@ describe("the tokens and the cost of a prompt", () => {
     expect(modelsOf(db, run(db, [spent(7)], old))).toEqual([used(7)]);
   });
 
+  test("are divided by its parts, which an earlier version did not keep", () => {
+    const { db } = createProject();
+    const response = {
+      ...{ kind: "plan" as const, stepId: null, model: "claude-opus-5-6", cacheWriteHour: 0 },
+      ...{ input: 2, cacheRead: 1_000, cacheWrite: 100, output: 30 },
+      ...{ isFinal: true, bySubagent: false },
+    };
+    run(db, [spent(4)], { responses: [response] });
+    const reply = run(db, [spent(6)], { responses: [response] });
+    const parts = usageOf(db, reply)?.parts;
+    expect(parts).toMatchObject([
+      { kind: "plan", models: [{ output: 30 }] },
+      { kind: "rest", models: [{ output: 30 }] },
+    ]);
+    expect(parts?.[0]?.models[0]?.cost).toBeCloseTo(0.5);
+
+    db.exec("UPDATE events SET detail = json_remove(detail, '$.parts')");
+    expect(usageOf(db, reply)).toMatchObject({ models: [used(2)], parts: [] });
+  });
+
   test("are one line for each name, and have no cost without a price", () => {
     const { db } = createProject();
     const promptId = run(db, [
@@ -145,6 +172,7 @@ describe("the time of work", () => {
       startedAt: START,
       endedAt: START + endedAt * SECOND,
       spent: null,
+      responses: [],
       addsUp: true,
     });
     return (usageOf(db, promptId)?.worked ?? 0) / SECOND;

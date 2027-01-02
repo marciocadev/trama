@@ -339,8 +339,9 @@ test("of many changes of a file, only the last one has the lines of the Code tab
   // Both changes show this line.
   expect(number("line 3")).toHaveLength(2);
   expect(boxes()).toEqual(["Comment on line 3 of tokens.ts: Say who asks."]);
-  const tables = screen.getAllByRole("table");
-  expect(tables.at(-1)?.contains(box("Comment on line 3 of tokens.ts"))).toBe(true);
+  // The one of the cost has a name.
+  const diffs = screen.getAllByRole("table").filter((table) => !table.hasAttribute("aria-label"));
+  expect(diffs.at(-1)?.contains(box("Comment on line 3 of tokens.ts"))).toBe(true);
 });
 
 describe("the list", () => {

@@ -13,6 +13,17 @@ const ModelUsage = z.object({
   costBasis: z.string().optional(),
 });
 
+/** What one answer of the API used. Claude Code repeats it with each block of the answer. */
+const Tokens = z.object({
+  input_tokens: z.number(),
+  output_tokens: z.number(),
+  cache_read_input_tokens: z.number().nullish(),
+  cache_creation_input_tokens: z.number().nullish(),
+  cache_creation: z.object({ ephemeral_1h_input_tokens: z.number() }).nullish(),
+});
+export type Tokens = z.infer<typeof Tokens>;
+
+// What only serves to divide the cost is null in a format that Trama does not know.
 const Message = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("system"),
@@ -26,21 +37,52 @@ const Message = z.discriminatedUnion("type", [
     parent_tool_use_id: z.string().nullish(),
     event: z.object({
       type: z.string(),
-      delta: z.object({ type: z.string(), text: z.string().optional() }).optional(),
+      delta: z
+        .object({ type: z.string(), text: z.string().optional() })
+        .optional()
+        // The one of `message_delta` has no type.
+        .catch(undefined),
+      message: z.object({ id: z.string() }).nullish().catch(null),
+      usage: z.object({ output_tokens: z.number() }).nullish().catch(null),
     }),
   }),
   z.object({
     type: z.literal("assistant"),
     error: z.string().optional(),
+    parent_tool_use_id: z.string().nullish(),
     message: z.object({
+      id: z.string().nullish().catch(null),
+      model: z.string().nullish().catch(null),
+      usage: Tokens.nullish().catch(null),
       content: z.array(
         z.object({
           type: z.string(),
+          id: z.string().optional(),
           name: z.string().optional(),
           input: z.record(z.string(), z.unknown()).optional(),
         }),
       ),
     }),
+  }),
+  z.object({
+    type: z.literal("user"),
+    message: z.object({
+      content: z
+        .array(
+          z.object({
+            type: z.string(),
+            tool_use_id: z.string().optional(),
+            is_error: z.boolean().nullish(),
+          }),
+        )
+        // The text of a prompt.
+        .catch([]),
+    }),
+    /** What a subagent says when it ends, among others. Its `usage` is the one of its last answer. */
+    tool_use_result: z
+      .object({ status: z.literal("completed"), resolvedModel: z.string(), usage: Tokens })
+      .nullish()
+      .catch(null),
   }),
   z.object({
     type: z.literal("rate_limit_event"),

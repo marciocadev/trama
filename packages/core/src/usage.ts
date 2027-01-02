@@ -4,10 +4,11 @@
  * or plugin can still open the database.
  */
 import { z } from "zod";
+import { type Response, splitUsage } from "./costs.ts";
 import { type Db, transaction } from "./db.ts";
 import { modelName } from "./model.ts";
 import { getPrompt, type Prompt } from "./prompts.ts";
-import type { ModelUsage, Usage, UsageTotal } from "./protocol.ts";
+import { type ModelUsage, type Usage, UsagePart, type UsageTotal } from "./protocol.ts";
 import { recordEvent } from "./sessions.ts";
 
 const USED = "prompt.used";
@@ -36,6 +37,8 @@ const Used = z
     models: z.array(Spent),
     /** What the whole conversation had spent by then. Null when nobody knows. */
     conversation: z.array(Spent).nullable(),
+    /** Version 0.8.0 and earlier did not keep them. */
+    parts: z.array(UsagePart).catch([]),
   })
   .nullable();
 type Used = z.infer<typeof Used>;
@@ -45,6 +48,8 @@ export type Run = {
   endedAt: number;
   /** Null when Claude Code did not say, as when it was killed. */
   spent: Spent[] | null;
+  /** The answers of the API that Claude Code showed. */
+  responses: readonly Response[];
   /** Whether `spent` includes the earlier prompts of the conversation. */
   addsUp: boolean;
 };
@@ -65,7 +70,7 @@ export function usageOf(db: Db, promptId: string): Usage | null {
     .prepare("SELECT detail FROM events WHERE prompt_id = ? AND kind = ?")
     .get(promptId, USED);
   const used = row ? parse(row.detail) : null;
-  return used && { worked: used.worked, models: byName(used.models) };
+  return used && { worked: used.worked, models: byName(used.models), parts: used.parts };
 }
 
 /** What the prompts that ended from `since` on used together. */
@@ -88,13 +93,15 @@ export function usageSince(db: Db, since: number): UsageTotal {
 }
 
 function measure(db: Db, prompt: Prompt, run: Run): Used {
-  const { startedAt, endedAt, spent, addsUp } = run;
+  const { startedAt, endedAt, spent, addsUp, responses } = run;
   const before = addsUp ? spentBefore(db, prompt) : [];
+  const models = spent && before ? without(spent, before) : [];
   return {
     // The clock of the computer may have gone back.
     worked: Math.max(0, endedAt - startedAt - waited(db, prompt.id, run)),
-    models: spent && before ? without(spent, before) : [],
+    models,
     conversation: addsUp ? spent : null,
+    parts: splitUsage(byName(models), responses),
   };
 }
 
