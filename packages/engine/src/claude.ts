@@ -13,6 +13,7 @@ import {
 import type { ProjectView, PromptImage } from "@trama/core/protocol";
 import { z } from "zod";
 import { findClaude } from "./find.ts";
+import { Meter } from "./meter.ts";
 import { copyPlugin, deletePlugin } from "./plugin.ts";
 import { type Message, parseMessage, spentIn } from "./stream.ts";
 import { AS_TREE, killTree } from "./tree.ts";
@@ -113,6 +114,7 @@ export class ClaudeRun {
   #loggedOut = false;
   #result: Extract<Message, { type: "result" }> | null = null;
   #worked = false;
+  readonly #meter = new Meter();
   #spent: Spent[] | null = null;
   #addsUp = true;
   #stderr = "";
@@ -151,6 +153,7 @@ export class ClaudeRun {
       startedAt: this.#startedAt,
       endedAt: Date.now(),
       spent: this.#spent,
+      responses: this.#meter.responses,
       addsUp: this.#addsUp,
     };
   }
@@ -185,6 +188,7 @@ export class ClaudeRun {
   async #receive(line: string): Promise<void> {
     const message = parseMessage(line);
     if (!message) return;
+    this.#meter.read(message);
     switch (message.type) {
       case "system":
         if (message.subtype !== "init") break;
@@ -205,6 +209,7 @@ export class ClaudeRun {
         if (spentIn(message).length > 0) this.#spent = spentIn(message);
         break;
       case "stream_event":
+      case "user":
         break;
       default:
         message satisfies never;

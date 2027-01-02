@@ -7,6 +7,7 @@ import { KINDS } from "../graph/kinds.ts";
 import { lookOf, stateOf } from "../graph/stepState.ts";
 import { NoteBox } from "../plan/NoteBox.tsx";
 import { leftOut, stepsToReview } from "../plan/review.ts";
+import { StepCost } from "../usage/StepCost.tsx";
 import { Panel, Section } from "./DetailPanel.tsx";
 import { FileList } from "./FileList.tsx";
 
@@ -18,6 +19,7 @@ export function StepDetail({ prompt, step }: { prompt: PromptGraph; step: StepVi
   const included = canChoose && !leftOut(inReview, skipped).has(step.id);
   const changes = prompt.changes.filter(({ stepId }) => stepId === step.id);
   const kind = KINDS[step.kind];
+  const used = prompt.usage?.parts.find(({ stepId }) => stepId === step.id);
   return (
     <Panel
       prompt={prompt}
@@ -77,6 +79,11 @@ export function StepDetail({ prompt, step }: { prompt: PromptGraph; step: StepVi
       {changes.length > 0 && (
         <Section title="Files">
           <FileList prompt={prompt} changes={changes} what={`S${step.ordinal}`} />
+        </Section>
+      )}
+      {used && (
+        <Section title="Usage">
+          <StepCost part={used} />
         </Section>
       )}
     </Panel>

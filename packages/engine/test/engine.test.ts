@@ -628,6 +628,33 @@ describe.concurrent("what a prompt used", () => {
     });
   });
 
+  test("is divided by its plan, its steps and the rest", async ({ open }) => {
+    const { app } = await open();
+    const { promptId } = await app.request("prompt.submit", { text: "[costs] Go" });
+    await approve(app, await app.until(promptId, pending));
+    const { usage, steps } = await app.until(promptId, ended);
+    const [one, two] = steps.map(({ id }) => id);
+    const parts = usage?.parts ?? [];
+    expect(parts.map(({ kind, stepId }) => [kind, stepId])).toEqual([
+      ["plan", null],
+      ["step", one],
+      ["step", two],
+      ["rest", null],
+    ]);
+    // Each answer reads 100. The plan, the start that was refused and the first one.
+    expect(parts.map(({ models }) => models[0]?.cacheRead)).toEqual([300, 300, 200, 8_200]);
+    // The output of the end, and not the one of the beginning.
+    expect(parts.slice(0, 3).map(({ models }) => models[0]?.output)).toEqual([15, 15, 10]);
+    // The subagent: its first answer, and the last one that only its result has.
+    expect(parts[1]?.models[1]).toMatchObject({ name: "Haiku 4.5", input: 4, output: 20 });
+    expect(parts.map(({ subagents }) => subagents !== null)).toEqual([false, true, false, false]);
+    for (const model of usage?.models ?? []) {
+      const own = parts.flatMap(({ models }) => models.filter(({ name }) => name === model.name));
+      expect(own.reduce((sum, { cost }) => sum + (cost ?? 0), 0)).toBeCloseTo(model.cost ?? 0);
+      expect(own.reduce((sum, { output }) => sum + output, 0)).toBe(model.output);
+    }
+  });
+
   test("is right with a Claude Code that starts the count again", async ({ open }) => {
     const { app } = await open({ FAKE_VERSION: "2.1.276" });
     const first = await send(app, "[resumed]");

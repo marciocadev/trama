@@ -224,13 +224,73 @@ const mcp = new Client({ name: "fake-claude", version: "0" });
 
 type ToolResult = { ok: boolean; text: string };
 
+const MAIN_ANSWER = {
+  input_tokens: 0,
+  output_tokens: 1,
+  cache_read_input_tokens: 100,
+  cache_creation_input_tokens: 10,
+  cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 10 },
+};
+let answerCount = 0;
+/** One answer of the API: a message for each block, which only says how the output began. */
+function answerWith(content: object[], usage: object = MAIN_ANSWER) {
+  answerCount += 1;
+  const message = { id: `msg-${process.pid}-${answerCount}`, model: setup.model };
+  const stream = (event: object) => emit({ type: "stream_event", parent_tool_use_id: null, event });
+  stream({ type: "message_start", message: { ...message, usage } });
+  for (const block of content) {
+    emit({
+      type: "assistant",
+      parent_tool_use_id: null,
+      message: { ...message, usage, content: [block] },
+    });
+  }
+  stream({
+    type: "message_delta",
+    delta: { stop_reason: "tool_use" },
+    usage: { output_tokens: 5 },
+  });
+}
+
+const reportTool = (id: string, ok: boolean, more: object = {}) =>
+  emit({
+    type: "user",
+    parent_tool_use_id: null,
+    message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: !ok }] },
+    ...more,
+  });
+
+async function useTool(...call: Parameters<typeof runTool>): Promise<ToolResult> {
+  toolCount += 1;
+  const id = `tool-${process.pid}-${toolCount}`;
+  const [name, input] = call;
+  answerWith([{ type: "thinking" }, { type: "tool_use", id, name, input }]);
+  const result = await runTool(...call);
+  reportTool(id, result.ok);
+  return result;
+}
+
+/** A subagent that answers twice. As in Claude Code, the last answer is only in its result. */
+function delegate() {
+  const id = `agent-${process.pid}`;
+  const model = "claude-haiku-4-5";
+  const usage = { input_tokens: 2, output_tokens: 1, cache_creation_input_tokens: 200 };
+  answerWith([{ type: "tool_use", id, name: "Agent", input: {} }]);
+  const content = [{ type: "tool_use", id: `${id}-read`, name: "Read", input: {} }];
+  const message = { id: `msg-${id}`, model, usage, content };
+  emit({ type: "assistant", parent_tool_use_id: id, message });
+  const last = { ...usage, output_tokens: 8, cache_creation_input_tokens: 250 };
+  reportTool(id, true, {
+    tool_use_result: { status: "completed", resolvedModel: model, usage: last },
+  });
+}
+
 /** The way of a tool call: hook, permission, execution, hook. */
-async function useTool(
+async function runTool(
   name: string,
   input: Record<string, unknown>,
   execute: (input: Record<string, unknown>) => ToolResult | Promise<ToolResult>,
 ): Promise<ToolResult> {
-  toolCount += 1;
   const call = {
     ...setup,
     permission_mode: mode,
@@ -238,7 +298,6 @@ async function useTool(
     tool_input: input,
     tool_use_id: `tool-${process.pid}-${toolCount}`,
   };
-  emit({ type: "assistant", message: { content: [{ type: "tool_use", name, input }] } });
 
   const before = (await runHook("PreToolUse", call))?.hookSpecificOutput;
   if (before?.permissionDecision === "deny") {
@@ -363,6 +422,19 @@ const SCENARIOS: Record<string, (prompt: string) => Promise<string>> = {
     for (const step of plan.steps) {
       const folder = step.title === "docs" ? "docs" : "src";
       await doStep(step, () => write(`${folder}/${step.title}.txt`, `${step.title}\n`));
+    }
+    return say("All done.");
+  },
+
+  /** A start that the rules refuse, a step with a subagent, and one without. */
+  costs: async () => {
+    const plan = await propose([{ ref: "one" }, { ref: "two" }]);
+    await trama("step_start", { step_id: "ghost" });
+    for (const step of plan.steps) {
+      await doStep(step, async () => {
+        if (step.title === "one") delegate();
+        await write(`${step.title}.txt`, `${step.title}\n`);
+      });
     }
     return say("All done.");
   },
@@ -514,7 +586,7 @@ const SCENARIOS: Record<string, (prompt: string) => Promise<string>> = {
   },
 };
 
-/** What each answer uses. The subagent only shows up in `modelUsage`. */
+/** What each run uses. What no message says is in here too. */
 const USED = {
   [setup.model]: { inputTokens: 10, outputTokens: 200, cacheReadInputTokens: 9_000, costUSD: 0.25 },
   "claude-haiku-4-5": { inputTokens: 5, outputTokens: 20, cacheReadInputTokens: 0, costUSD: 0.01 },

@@ -196,6 +196,17 @@ const SCENARIOS: Record<string, (session: Session) => Promise<Check[]>> = {
     return [
       ["every prompt says what it used", all.every((prompt) => output(prompt) > 0), observed],
       ["and what it cost", costs.every((cost) => cost > 0), costs],
+      [
+        "the parts add up to the cost, and a step has its own",
+        plan.usage?.parts.some(({ kind, models }) => kind === "step" && models[0]?.cost) === true &&
+          all.every(({ usage }) => {
+            const costOf = (models: readonly { cost: number | null }[]) =>
+              models.reduce((sum, { cost }) => sum + (cost ?? 0), 0);
+            const parts = costOf(usage?.parts.flatMap(({ models }) => models) ?? []);
+            return Math.abs(parts - costOf(usage?.models ?? [])) < 1e-9;
+          }),
+        plan.usage?.parts,
+      ],
       // With the first one inside, it would have read the conversation twice.
       ["a reply has only its own use", read(second) < read(first) * 1.5, observed],
       [

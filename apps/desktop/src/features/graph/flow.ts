@@ -4,6 +4,7 @@ import { OUTSIDE_NODE, PROMPT_NODE } from "../../app/view.ts";
 import { newestFirst } from "../../lib/order.ts";
 import { countLines, groupByFile, type LineCount } from "../detail/files.ts";
 import { leftOut, stepsToReview } from "../plan/review.ts";
+import { nodePrice } from "../usage/words.ts";
 import type { Shape } from "./layout.ts";
 import { type StepState, stateOf } from "./stepState.ts";
 
@@ -18,6 +19,8 @@ export type PromptData = {
   steps: number;
   done: number;
   lines: LineCount | null;
+  /** What it is estimated to have cost. Null when that is not known. */
+  cost: string | null;
 };
 export type StepData = {
   promptId: string;
@@ -33,6 +36,7 @@ export type StepData = {
   undoneFiles: number;
   lines: LineCount | null;
   outOfScope: boolean;
+  cost: string | null;
 };
 export type ExternalData = {
   promptId: string;
@@ -132,6 +136,9 @@ export function promptFlow(
           undoneFiles: files.filter(({ undone }) => undone).length,
           lines: countLines(mine),
           outOfScope: mine.some(({ outOfScope }) => outOfScope),
+          cost: nodePrice(
+            prompt.usage?.parts.find(({ stepId }) => stepId === step.id)?.models ?? [],
+          ),
         },
       };
     }),
@@ -223,5 +230,6 @@ function promptData(prompt: PromptGraph): PromptData {
     steps: status === "awaiting_approval" ? steps.length : accepted.length,
     done: accepted.filter((step) => step.status === "done").length,
     lines: countLines(changes.filter(({ undone }) => !undone)),
+    cost: nodePrice(prompt.usage?.models ?? []),
   };
 }

@@ -98,7 +98,7 @@ const setupOf = ({ model, effort }: Setup): Setup => {
 };
 
 /** What a prompt of so many seconds used. One in three had help from a small model. */
-function usageOf({ number, ran }: Pick<PromptGraph, "number" | "ran">, seconds: number): Usage {
+function usageOf({ number, ran, steps }: PromptGraph, seconds: number): Usage {
   const spent = (model: string, times: number) => ({
     name: modelName(model),
     input: Math.round(12 * times),
@@ -109,7 +109,55 @@ function usageOf({ number, ran }: Pick<PromptGraph, "number" | "ran">, seconds: 
   });
   const models = [spent(ran.at(-1)?.model ?? "", seconds)];
   if (number % 3 === 0) models.push(spent("claude-haiku-5-5", seconds / 12));
-  return { worked: seconds * 1_000, models };
+  return { worked: seconds * 1_000, models, parts: partsOf(models, steps) };
+}
+
+/** A third before the first step, and the rest shared by the steps. Helpers work in the steps. */
+function partsOf(models: Usage["models"], steps: PromptGraph["steps"]): Usage["parts"] {
+  // A constraint never starts, so it has no cost of its own.
+  const worked = steps.filter(
+    ({ kind, status }) => kind !== "constraint" && ["done", "failed"].includes(status),
+  );
+  const share = (model: Usage["models"][number], times: number) => {
+    const of = (count: number) => count * times;
+    const cost = of(model.cost ?? 0);
+    return {
+      name: model.name,
+      input: Math.round(of(model.input)),
+      cacheRead: Math.round(of(model.cacheRead)),
+      cacheWrite: Math.round(of(model.cacheWrite)),
+      output: Math.round(of(model.output)),
+      cost,
+      costs: {
+        input: cost * 0.01,
+        cacheRead: cost * 0.21,
+        cacheWrite: cost * 0.38,
+        output: cost * 0.4,
+      },
+    };
+  };
+  const [main, helper] = models;
+  if (!main) return [];
+  if (worked.length === 0) {
+    return [
+      { kind: "plan", stepId: null, models: models.map((all) => share(all, 1)), subagents: null },
+    ];
+  }
+  const weight = (worked.length * (worked.length + 1)) / 2;
+  return [
+    { kind: "plan", stepId: null, models: [share(main, 0.3)], subagents: null },
+    ...worked.map(({ id }, index) => {
+      const times = (index + 1) / weight;
+      const help = helper && share(helper, times);
+      return {
+        kind: "step" as const,
+        stepId: id,
+        models: [share(main, 0.6 * times), ...(help ? [help] : [])],
+        subagents: help?.cost ?? null,
+      };
+    }),
+    { kind: "rest", stepId: null, models: [share(main, 0.1)], subagents: null },
+  ];
 }
 
 /** What the last prompt of the project shows. */
@@ -514,10 +562,15 @@ export class DemoProject {
       ran: past.imported ? [] : [setupOf(NOTHING)],
       ...(sessionId ? { sessionId } : {}),
     });
-    if (past.source !== "terminal" && !past.imported && past.status !== "failed") {
-      this.#change(prompt.id, { usage: usageOf(prompt, 40 + ((prompt.number * 37) % 190)) });
+    const setUsage = () => {
+      if (past.source === "terminal" || past.imported || past.status === "failed") return;
+      const usage = usageOf(this.#get(prompt.id), 40 + ((prompt.number * 37) % 190));
+      this.#change(prompt.id, { usage });
+    };
+    if (!steps) {
+      setUsage();
+      return;
     }
-    if (!steps) return;
     const plan = steps.map(
       (title, index): PlannedStep => ({
         title,
@@ -532,6 +585,7 @@ export class DemoProject {
     this.#propose(prompt.id, plan, past.status === "rejected" ? "rejected" : "approved");
     const status = past.status === "done" ? "done" : "approved";
     this.#setSteps(prompt.id, () => (past.status === "rejected" ? {} : { status }));
+    setUsage();
     if (past.imported) {
       // The history of the repository keeps the files, and not the code.
       this.#record(prompt.id, this.#get(prompt.id).steps[0]?.id ?? null, [
@@ -558,7 +612,7 @@ export class DemoProject {
           : {},
       );
       const finishedAt = Date.now();
-      const usage = usageOf(prompt, 252);
+      const usage = usageOf(this.#get(prompt.id), 252);
       this.#change(prompt.id, { status: "done", answer: RESET_ANSWER, finishedAt, usage });
       this.#setCheck(prompt.id, {
         status: "failed",

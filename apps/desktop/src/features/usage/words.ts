@@ -1,4 +1,4 @@
-import type { ModelUsage } from "@trama/core/protocol";
+import type { ModelShare, ModelUsage, UsagePart } from "@trama/core/protocol";
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits: 3 });
 const exact = new Intl.NumberFormat("en");
@@ -34,6 +34,41 @@ export function totalPrice(models: readonly ModelUsage[]): string | null {
     ? total
     : `${total}, without ${new Intl.ListFormat("en").format(without)}`;
 }
+
+export const ESTIMATE =
+  "An estimate of Claude Code, from its own list of prices. With a subscription, you do not pay this amount.";
+
+/** "~$0.42", or null when a part of it has no price: a node has no room to say which. */
+export function nodePrice(models: readonly ModelUsage[]): string | null {
+  if (models.length === 0 || models.some(({ cost }) => cost === null)) return null;
+  const cost = models.reduce((sum, model) => sum + (model.cost ?? 0), 0);
+  return cost < 0.01 ? "<$0.01" : `~${price(cost)}`;
+}
+
+/** The parts of a prompt together, by model. */
+export function addUp(parts: readonly UsagePart[]): ModelShare[] {
+  const models = new Map<string, ModelShare>();
+  for (const share of parts.flatMap((part) => part.models)) {
+    const sum = models.get(share.name);
+    models.set(share.name, sum ? add(sum, share) : share);
+  }
+  return [...models.values()].sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1));
+}
+
+const add = (a: ModelShare, b: ModelShare): ModelShare => ({
+  name: a.name,
+  ...addCounts(a, b),
+  cost: a.cost === null || b.cost === null ? null : a.cost + b.cost,
+  costs: a.costs && b.costs && addCounts(a.costs, b.costs),
+});
+
+type Counts = NonNullable<ModelShare["costs"]>;
+const addCounts = (a: Counts, b: Counts): Counts => ({
+  input: a.input + b.input,
+  cacheRead: a.cacheRead + b.cacheRead,
+  cacheWrite: a.cacheWrite + b.cacheWrite,
+  output: a.output + b.output,
+});
 
 export type Period = { title: string; since: number; from: string };
 

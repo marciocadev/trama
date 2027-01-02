@@ -13,7 +13,7 @@ Trama is a desktop app for Claude Code. You write a prompt, see how Claude split
 - **Read the code without leaving.** The **Code** tab has the files of the project, and marks the ones that a prompt changed. Beside each line is the step that wrote it, and on the right, why. `Ctrl+P` finds a file by its name from any tab, and `Ctrl+/` lists every shortcut (`⌘P` and `⌘/` on a Mac).
 - **Find out why a file changed.** Each step has the files it wrote, their diffs and how its criteria were checked. Changes outside the plan stand out, and any file opens in your editor at the line that changed.
 - **Comment on lines of the code.** Click on the number of a line, in a diff or in the Code tab, or drag over many. The comments wait beside the reply box, also when you close the app, and go to Claude in one message with the file, the lines and the code of each. The answer is a new plan.
-- **Know what a prompt used.** Each one says how long Claude worked, the tokens of each model and an estimated cost. "Usage…" in the "…" menu adds up the week and the month of the project.
+- **Know what a prompt used.** Each one says how long Claude worked, the tokens of each model and an estimated cost, and the graph shows how much of it each step took. "Usage…" in the "…" menu adds up the week and the month of the project.
 - **Undo what you do not want.** Put back a whole step or one of its files. Trama shows what will happen first, and never writes over a file that changed since.
 
 ![The same prompt when it is done, with the files of a step](docs/images/done.png)

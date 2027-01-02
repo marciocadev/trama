@@ -6,6 +6,7 @@ import { OUTSIDE_NODE, PROMPT_NODE } from "../../app/view.ts";
 import { classes } from "../../ui/classes.ts";
 import { Lines } from "../../ui/Lines.tsx";
 import { StateLabel, Status } from "../../ui/Status.tsx";
+import { ESTIMATE } from "../usage/words.ts";
 import type { ExternalData, OutsideData, PromptData, StepData } from "./flow.ts";
 import { useIsHighlighted } from "./highlight.ts";
 import { KINDS } from "./kinds.ts";
@@ -57,7 +58,7 @@ function useIsOpen(promptId: string, node: string): boolean {
 }
 
 const PromptNode = memo(({ id, data }: NodeProps<Node<PromptData>>) => {
-  const { promptId, number, text, status, failure, asks, steps, done, lines } = data;
+  const { promptId, number, text, status, failure, asks, steps, done, lines, cost } = data;
   const open = useIsOpen(promptId, id);
   const activity = useProject(({ live }) => live[promptId]?.activity ?? null);
   const progress =
@@ -73,14 +74,28 @@ const PromptNode = memo(({ id, data }: NodeProps<Node<PromptData>>) => {
         ) : (
           <span className="truncate">{steps > 0 && progress}</span>
         )}
-        {lines && <Lines {...lines} />}
+        <span className="flex shrink-0 items-center gap-2">
+          <Cost cost={cost} />
+          {lines && <Lines {...lines} />}
+        </span>
       </span>
     </Box>
   );
 });
 
+function Cost({ cost }: { cost: string | null }) {
+  return (
+    cost && (
+      <span title={ESTIMATE} className="shrink-0 tabular-nums">
+        <span className="sr-only">Estimated cost: </span>
+        {cost}
+      </span>
+    )
+  );
+}
+
 const StepNode = memo(({ id, data }: NodeProps<Node<StepData>>) => {
-  const { promptId, ordinal, title, kind, state, included, outOfScope } = data;
+  const { promptId, ordinal, title, kind, state, included, outOfScope, cost } = data;
   const controller = useController();
   const open = useIsOpen(promptId, id);
   const highlighted = useIsHighlighted(id);
@@ -122,18 +137,21 @@ const StepNode = memo(({ id, data }: NodeProps<Node<StepData>>) => {
         >
           <span className="flex items-center justify-between gap-2">
             <StateLabel look={included === false ? lookOf("skipped") : lookOf(state)} />
-            {noted && (
-              <span className="flex shrink-0 items-center gap-1 text-ink-2">
-                <MessageSquareText size={12} aria-hidden="true" />
-                Your note
-              </span>
-            )}
-            {outOfScope && (
-              <span className="flex shrink-0 items-center gap-1 text-alert">
-                <TriangleAlert size={12} aria-hidden="true" />
-                Out of scope
-              </span>
-            )}
+            <span className="flex shrink-0 items-center gap-2">
+              <Cost cost={cost} />
+              {noted && (
+                <span className="flex shrink-0 items-center gap-1 text-ink-2">
+                  <MessageSquareText size={12} aria-hidden="true" />
+                  Your note
+                </span>
+              )}
+              {outOfScope && (
+                <span className="flex shrink-0 items-center gap-1 text-alert">
+                  <TriangleAlert size={12} aria-hidden="true" />
+                  Out of scope
+                </span>
+              )}
+            </span>
           </span>
           <Facts {...data} />
         </Box>

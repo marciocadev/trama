@@ -2,6 +2,7 @@ export * from "./authors.ts";
 export * from "./changes.ts";
 export * from "./checks.ts";
 export * from "./contents.ts";
+export * from "./costs.ts";
 export * from "./db.ts";
 export * from "./fix.ts";
 export * from "./git.ts";

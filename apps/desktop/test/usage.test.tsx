@@ -2,13 +2,21 @@
 import "./setup.ts";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ModelUsage, UsageTotal } from "@trama/core/protocol";
+import type { ModelUsage, UsagePart, UsageTotal } from "@trama/core/protocol";
 import { describe, expect, test, vi } from "vitest";
 import { App } from "../src/app/App.tsx";
 import { Controller, ControllerProvider } from "../src/app/controller.ts";
 import { createDemo } from "../src/demo/backend.ts";
 import { PromptUsage } from "../src/features/usage/PromptUsage.tsx";
-import { duration, periods, price, shortCount, totalPrice } from "../src/features/usage/words.ts";
+import {
+  addUp,
+  duration,
+  nodePrice,
+  periods,
+  price,
+  shortCount,
+  totalPrice,
+} from "../src/features/usage/words.ts";
 
 const model = (name: string, cost: number | null): ModelUsage => ({
   name,
@@ -88,17 +96,60 @@ describe("a prompt", () => {
     await open();
     expect(detail().getByText("Claude worked for 4 min 12 s.")).toBeTruthy();
     const rows = usage().getAllByRole("row").map(cells);
-    expect(rows[0]).toEqual(["Tokens", "Input", "Cache read", "Cache write", "Output"]);
-    expect(rows[1]).toEqual(["Opus 5.6", "3.02K", "1.23M", "103K", "24.2K"]);
+    expect(rows[0]).toEqual(["Model", "Tokens", "Estimated cost"]);
+    expect(rows[1]).toEqual(["Opus 5.6", "$1.54"]);
+    expect(rows.slice(2, 6).map(([label, tokens]) => [label, tokens])).toEqual([
+      ["Input", "3.02K"],
+      ["Cache read", "1.23M"],
+      ["Cache write", "103K"],
+      ["Output", "24.2K"],
+    ]);
     expect(detail().getByTitle("1,227,240")).toBeTruthy();
     expect(detail().getByText(/^Estimated cost: \$1\.\d\d$/)).toBeTruthy();
   });
 
+  test("says which step cost what, in the graph and in the detail", async () => {
+    const { user } = await open();
+    const list = within(usage().getByRole("list", { name: "Estimated cost by step" }));
+    const items = list.getAllByRole("listitem").map(({ textContent }) => textContent);
+    expect(items[0]).toBe("Before the first step$0.46");
+    expect(items.at(-1)).toBe("Between steps, and the answer$0.15");
+
+    const [first] = list.getAllByRole("button");
+    if (!first) throw new Error("No step has a cost.");
+    const cost = /\$[\d.]+$/.exec(items[1] ?? "")?.[0] ?? "";
+    expect(screen.getAllByText(`~${cost}`).length).toBeGreaterThan(0);
+    await user.click(first);
+    expect(
+      await detail().findByText((text) => text.startsWith(`Estimated cost: ${cost}`)),
+    ).toBeTruthy();
+    expect(detail().getByRole("table", { name: "Estimated cost by type of token" })).toBeTruthy();
+  });
+
+  test("adds its parts up, and has no cost when one of them has none", () => {
+    const costs = { input: 0.1, cacheRead: 0.1, cacheWrite: 0.1, output: 0.1 };
+    const part = (cost: number | null, kind: "plan" | "rest" = "plan"): UsagePart => ({
+      kind,
+      stepId: null,
+      models: [{ ...model("Opus 5.6", cost), costs: cost === null ? null : costs }],
+      subagents: null,
+    });
+    expect(addUp([part(0.4), part(0.4, "rest")])).toMatchObject([
+      { input: 24, cost: 0.8, costs: { input: 0.2 } },
+    ]);
+    expect(addUp([part(0.4), part(null, "rest")])).toMatchObject([{ cost: null, costs: null }]);
+    expect(nodePrice([model("Opus 5.6", 0.4), model("mine", null)])).toBeNull();
+    expect(nodePrice([])).toBeNull();
+    expect(nodePrice([model("Opus 5.6", 0.4)])).toBe("~$0.40");
+    expect(nodePrice([model("Opus 5.6", 0.001)])).toBe("<$0.01");
+  });
+
   test("whose tokens are not known only says its time", () => {
     const { backend, storage } = createDemo("empty");
+    const usageOnly = { worked: 40_000, models: [], parts: [] };
     render(
       <ControllerProvider value={new Controller(backend, storage)}>
-        <PromptUsage usage={{ worked: 40_000, models: [] }} />
+        <PromptUsage steps={[]} promptId="one" usage={usageOnly} />
       </ControllerProvider>,
     );
     expect(usage().getByText("Claude worked for 40 s.")).toBeTruthy();

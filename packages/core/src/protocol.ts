@@ -336,15 +336,43 @@ export const ModelUsage = z.object({
 });
 export type ModelUsage = z.infer<typeof ModelUsage>;
 
+/** What one part of a prompt used of a model. */
+export const ModelShare = ModelUsage.extend({
+  /** What is inside `cost`. Null when Trama does not know the prices of the model, as `cost` is. */
+  costs: z
+    .object({
+      input: z.number(),
+      cacheRead: z.number(),
+      cacheWrite: z.number(),
+      output: z.number(),
+    })
+    .nullable(),
+});
+export type ModelShare = z.infer<typeof ModelShare>;
+
+export const UsagePart = z.object({
+  /** `plan`: before the first step. `rest`: between steps, the final answer and what has no place. */
+  kind: z.enum(["plan", "step", "rest"]),
+  /** Null when it is not a step. It may be one of an earlier prompt. */
+  stepId: z.string().nullable(),
+  /** With the subagents that started there. */
+  models: z.array(ModelShare),
+  /** How much of the cost is from subagents. Null when there were none, or it is not known. */
+  subagents: z.number().nullable(),
+});
+export type UsagePart = z.infer<typeof UsagePart>;
+
 export const Usage = z.object({
   /** In milliseconds, without the time that Claude waited for the user. */
   worked: z.number(),
   /** With the subagents. The dearest comes first. Empty when that is not known. */
   models: z.array(ModelUsage),
+  /** Where that went. They add up to `models`. Empty when it is not known. */
+  parts: z.array(UsagePart),
 });
 export type Usage = z.infer<typeof Usage>;
 
-export const UsageTotal = Usage.extend({
+export const UsageTotal = Usage.omit({ parts: true }).extend({
   /** How many prompts are in `models`. */
   prompts: z.number(),
   /** How many ended and are not there, such as the ones of the terminal. */

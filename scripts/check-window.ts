@@ -197,6 +197,7 @@ async function use(window: AppWindow, project: string): Promise<void> {
   for (const title of ["model", "route", "docs"]) {
     await window.until(`"${title}" ends`, stepSays(title, "Done"));
   }
+  await window.until("a step says its cost", `${step("route")}?.innerText.includes("~$0.")`);
   expect("the file of a step", readFileSync(join(project, "src/route.txt"), "utf8"), "route\n");
   await expectNoErrors();
 
